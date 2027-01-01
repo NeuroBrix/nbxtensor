@@ -149,7 +149,7 @@ def _run_fused(x_np, packed, scales, mins, K, N):
     x = _nbx(x_np)
     wq, sc, mn = _nbx(packed), _nbx(scales), _nbx(mins)
     DeviceAllocator.set_device(x._device_idx)
-    out = _nt.empty((N,), dtype=DType.float32, device="cuda")
+    out = _nt.empty((N,), dtype=DType.float32, device=x._device_idx)
     dequant_gemv_int4_kernel[(triton.cdiv(N, BLOCK_N),)](
         x, wq, sc, mn, out, K, N,
         wq.stride(0), wq.stride(1), sc.stride(0), sc.stride(1),
@@ -215,7 +215,7 @@ def test_dequant_weights_match_float64(K, N) -> None:
     packed, scales, mins = _pack_int4_g128(w)
     wq, sc, mn = _nbx(packed), _nbx(scales), _nbx(mins)
     DeviceAllocator.set_device(wq._device_idx)
-    dense = _nt.empty((K, N), dtype=DType.float32, device="cuda")
+    dense = _nt.empty((K, N), dtype=DType.float32, device=wq._device_idx)
     dequant_int4_kernel[(triton.cdiv(K, BLOCK_K), triton.cdiv(N, BLOCK_N))](
         wq, sc, mn, dense, K, N,
         wq.stride(0), wq.stride(1), sc.stride(0), sc.stride(1),

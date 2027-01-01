@@ -92,7 +92,7 @@ import sys
 from nbxtensor.tensor import Tensor
 import nbxtensor.tensor as _nt
 from nbxtensor.dtype.nbx_dtype import DType
-x = _nt.empty((40000,), dtype=DType.float32, device='cuda')
+x = _nt.empty((40000,), dtype=DType.float32, device=0)
 for _ in range(50):
     x.fill_(1.0)
 print("fifty done", file=sys.stderr)

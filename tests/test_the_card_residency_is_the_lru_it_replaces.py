@@ -33,7 +33,7 @@ def test_slots_follow_the_lru_and_hold_the_routed_experts():
     from nbxtensor._impl.ops.moe_device_residency import expert_slot_assign_kernel, expert_miss_copy_kernel
     rng = np.random.default_rng(3)
     L, E, S, K, n = 3, 16, 10, 4, 1000                     # n elements per projection
-    dev = "cuda:0"
+    dev = 0
     def pinned(a):
         t = Tensor.empty_host((n,), DType.float16, pinned=True)
         np.frombuffer((ctypes.c_uint16 * n).from_address(t.data_ptr()), dtype=np.float16)[:] = a

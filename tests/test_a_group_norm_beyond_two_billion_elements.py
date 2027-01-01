@@ -23,18 +23,24 @@ from nbxtensor import ones
 N, C, HW, GROUPS = 1, 64, 40_000_000, 8      # chan_start is a multiple of 8: 56 * HW = 2.24e9 > 2^31 (the first form, HW=35.2e6, never crossed it: 56 * 35.2e6 = 1.97e9 - a test green on the old tree, vacuous)
 
 
-def _cuda_free_bytes():
+def _device_free_bytes():
     try:
-        import ctypes
-        cuda = ctypes.CDLL("libcudart.so")
-        free, total = ctypes.c_size_t(), ctypes.c_size_t()
-        return free.value if cuda.cudaMemGetInfo(ctypes.byref(free), ctypes.byref(total)) == 0 else 0
-    except OSError:
+        import nbxtensor.memory as _mem
+        free = _mem.device_free_bytes()
+        return int(free) if free and free > 0 else 0
+    except Exception:
         return 0
 
 
-@pytest.mark.skipif(_cuda_free_bytes() < 10 * 2 ** 30, reason="needs a CUDA card with >= 10 GB free")
 def test_channels_past_the_int32_boundary_are_normalised():
+    try:
+        import nbxtensor.memory as _mem
+        _mem.release_cached()
+    except Exception:
+        pass
+    free = _device_free_bytes()
+    if free < 10 * 2 ** 30:
+        pytest.skip(f"needs 10.0 GB free on the device; {free / 2 ** 30:.1f} GB free")
     x = ones((N, C, HW), dtype="float16")
     y = _nbx_norm_wrappers.group_norm_wrapper(x, GROUPS, None, None, 1e-5)
     y = y[0] if isinstance(y, tuple) else y          # the wrapper returns (y, mean, rstd)

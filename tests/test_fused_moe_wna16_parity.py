@@ -120,7 +120,7 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
         mns.append(mn_t)
         # oracle dense fp32 from the FAMILY's own dequant kernel
         dense = _nt.empty((K, N), dtype=DType.float32,
-                                device="cuda")
+                                device=0)
         dequant_int4_kernel[(triton.cdiv(K, 128), triton.cdiv(N, 64))](
             qw_t, sc_t, mn_t, dense, K, N,
             qw_t.stride(0), qw_t.stride(1), sc_t.stride(0), sc_t.stride(1),
@@ -145,7 +145,7 @@ def _run_case(M, K, N, E, top_k, mul_routed, seed):
 
     def out_buf():
         o = _nt.empty((n_valid, N), dtype=DType.float16,
-                            device="cuda")
+                            device=0)
         return o
 
     out_w4 = out_buf()

@@ -56,7 +56,7 @@ def _every_candidate(configs, launch, out):
 
 def _empty_like_dtype(shape, a):
     from nbxtensor.tensor import Tensor
-    return _nt.empty(shape, device="cuda:0", dtype=a.nbx_dtype)
+    return _nt.empty(shape, device=a.device, dtype=a.nbx_dtype)
 
 
 CONV_SHAPES = [(1, 64, 32, 32, 64, np.float16), (2, 32, 16, 16, 48, np.float16), (1, 32, 16, 16, 32, np.float32)]

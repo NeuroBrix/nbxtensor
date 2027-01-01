@@ -23,7 +23,7 @@ def _cards(n):
         if DeviceAllocator.device_count() < n:
             pytest.skip(f"{n} accelerator(s) needed, {DeviceAllocator.device_count()} visible")
         DeviceAllocator.set_device(0)
-        _nt.zeros((1,), dtype=DType.float16, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float16, device=0)
     except Exception as e:                                   # a card-less machine
         pytest.skip(f"no accelerator: {e}")
 

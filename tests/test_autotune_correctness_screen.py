@@ -43,7 +43,7 @@ def _has_gpu():
     nbx = pytest.importorskip("nbxtensor.tensor")
     empty, f32 = nbx.empty, _nbx_dtype.DType.float32   # renamed symbols raise here
     try:
-        empty((1,), f32, "cuda:0")
+        empty((1,), f32, 0)
         return True
     except Exception:
         return False

@@ -15,7 +15,7 @@ LAYERS, PAGES, HEADS, TOKENS, DK, DV = 3, 6, 2, 16, 64, 32
 def _accelerator():
     try:
         DeviceAllocator.set_device(0)
-        _nt.zeros((1,), dtype=DType.float16, device="cuda:0")
+        _nt.zeros((1,), dtype=DType.float16, device=0)
     except Exception as e:                                  # no accelerator: a card-less machine
         pytest.skip(f"no accelerator: {e}")
 

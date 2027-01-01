@@ -110,7 +110,7 @@ def _host_weights(seed, pinned=("w0",)):
 def test_the_prefetcher_copies_each_key_once_to_the_device(depth):
     from nbxtensor.backend.device_facts import host_shares_memory_with_device
     from nbxtensor.memory.prefetch import LayerPrefetcher
-    with LayerPrefetcher(depth, "cuda:0") as lp:
+    with LayerPrefetcher(depth, 0) as lp:
         assert bool(lp.copy_stream_handle) is (depth > 0 and not host_shares_memory_with_device())
         for key in range(3):
             arrs, hosts = _host_weights(key)
