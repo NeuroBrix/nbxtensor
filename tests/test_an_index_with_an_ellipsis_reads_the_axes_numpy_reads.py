@@ -10,8 +10,8 @@ import math
 import numpy as np
 import pytest
 
+from _interp_buffer import bf16_bits_to_f32, f32_to_bf16_bits
 from _no_device import forbid_the_device
-from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
 

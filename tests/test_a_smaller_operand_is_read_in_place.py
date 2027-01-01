@@ -155,34 +155,77 @@ def _laid(layout, row, column, whole):
     return a, b, _card(a.T).transpose(0, 1) if layout == "transposed" else _card(a)
 
 
-def _reference_int_pow_scalar(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Exact modular integer exponentiation matching two's-complement fixed-width arithmetic."""
+def _reference_python_scalar(name: str, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Independent pure-Python scalar oracle for all elementwise operations on a small broadcast sub-slice."""
     dt = a.dtype
-    bits = dt.itemsize * 8
-    mask = (1 << bits) - 1
-    signed = np.issubdtype(dt, np.signedinteger)
-    sign_bit = 1 << (bits - 1)
     x, y = np.broadcast_arrays(a, b)
-    out = np.empty(x.shape, dtype=dt)
+    out_dt = np.bool_ if (name in COMPARE or name in LOGICAL) else dt
+    out = np.empty(x.shape, dtype=out_dt)
+    is_int = np.issubdtype(dt, np.integer)
+    bits = dt.itemsize * 8 if is_int else 0
+    mask = (1 << bits) - 1 if is_int else 0
+    signed = np.issubdtype(dt, np.signedinteger) if is_int else False
+    sign_bit = (1 << (bits - 1)) if is_int else 0
+
+    def _wrap(v: int) -> int:
+        v &= mask
+        if signed and (v & sign_bit):
+            v -= 1 << bits
+        return v
+
     for idx in np.ndindex(x.shape):
-        xv, yv = int(x[idx]), int(y[idx])
-        if signed and yv < 0:
-            if xv == 1:
-                val = 1
-            elif xv == -1:
-                val = -1 if (yv & 1) else 1
+        xv = x[idx].item()
+        yv = y[idx].item()
+        if name == "eq":
+            val = xv == yv
+        elif name == "ne":
+            val = xv != yv
+        elif name == "lt":
+            val = xv < yv
+        elif name == "le":
+            val = xv <= yv
+        elif name == "gt":
+            val = xv > yv
+        elif name == "ge":
+            val = xv >= yv
+        elif name == "logical_and":
+            val = bool(xv) and bool(yv)
+        elif name == "logical_or":
+            val = bool(xv) or bool(yv)
+        elif name == "logical_xor":
+            val = bool(xv) ^ bool(yv)
+        elif name == "maximum":
+            val = xv if xv >= yv else yv
+        elif name == "minimum":
+            val = xv if xv <= yv else yv
+        elif name == "floor_divide":
+            val = xv // yv
+        elif name == "remainder":
+            val = xv % yv
+        elif name == "truncated":
+            q = abs(xv) // abs(yv)
+            val = -q if ((xv < 0) ^ (yv < 0)) else q
+        elif name == "bitwise_and":
+            val = xv & yv
+        elif name == "bitwise_or":
+            val = xv | yv
+        elif name == "bitwise_left_shift":
+            val = _wrap(xv << yv)
+        elif name == "bitwise_right_shift":
+            val = _wrap(xv >> yv)
+        elif name == "pow":
+            if signed and yv < 0:
+                val = 1 if xv == 1 else ((-1 if (yv & 1) else 1) if xv == -1 else 0)
             else:
-                val = 0
+                val = _wrap(pow(xv, yv, 1 << bits))
         else:
-            val = pow(xv, yv, 1 << bits) & mask
-            if signed and (val & sign_bit):
-                val -= 1 << bits
-        out[idx] = dt.type(val)
+            raise ValueError(name)
+        out[idx] = np.dtype(out_dt).type(val)
     return out
 
 
 def test_numpy_oracle_matches_torch_on_all_cases():
-    """Verify the pure-NumPy elementwise oracle against exact analytical identities on all cases and layouts."""
+    """Verify the pure-NumPy elementwise oracle against an independent pure-Python scalar oracle on all cases."""
     checked = 0
     for name, _call, dtype in CASES:
         row, column = _values(dtype, (1, COLUMNS), 1), _values(dtype, (ROWS, 1), 2)
@@ -200,20 +243,11 @@ def test_numpy_oracle_matches_torch_on_all_cases():
                 b = np.abs(b)
             got = _numpy_oracle(name, a, b)
             assert got.shape == (ROWS, COLUMNS), (name, dtype.__name__, layout)
-            if name in COMPARE or name in LOGICAL:
-                assert got.dtype == np.bool_, (name, dtype.__name__, layout)
-            else:
-                assert got.dtype == np.dtype(dtype), (name, dtype.__name__, layout)
-            if name == "floor_divide" and np.issubdtype(dtype, np.integer):
-                rem = _numpy_oracle("remainder", a, b)
-                assert np.array_equal(got * b + rem, np.broadcast_to(a, got.shape))
-            elif name == "truncated":
-                x_b, y_b = np.broadcast_arrays(a, b)
-                assert np.array_equal(np.abs(got), np.abs(x_b) // np.abs(y_b))
-            elif name == "pow":
-                ref_sub = _reference_int_pow_scalar(a[:4, :4] if a.shape[0] > 1 and a.shape[1] > 1 else a[:4, :1] if a.shape[1] == 1 else a[:1, :4],
-                                                    b[:4, :4] if b.shape[0] > 1 and b.shape[1] > 1 else b[:4, :1] if b.shape[1] == 1 else b[:1, :4])
-                assert np.array_equal(got[:ref_sub.shape[0], :ref_sub.shape[1]], ref_sub)
+            sub_a = a[:min(4, a.shape[0]), :min(4, a.shape[1])]
+            sub_b = b[:min(4, b.shape[0]), :min(4, b.shape[1])]
+            ref_sub = _reference_python_scalar(name, sub_a, sub_b)
+            assert got.dtype == ref_sub.dtype, (name, dtype.__name__, layout)
+            assert np.array_equal(got[:ref_sub.shape[0], :ref_sub.shape[1]], ref_sub), (name, dtype.__name__, layout)
             checked += 1
     assert checked == len(CASES) * 4
 

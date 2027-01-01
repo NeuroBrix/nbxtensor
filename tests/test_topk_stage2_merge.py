@@ -26,10 +26,14 @@ import ctypes
 import inspect
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 
+from _interp_buffer import bf16_bits_to_f32, f32_to_bf16_bits
 from _library_path import child_env
+
+HERE = Path(__file__).resolve().parent
 
 try:
     import pytest
@@ -55,7 +59,6 @@ import triton
 from nbxtensor._impl.ops import elementwise_wrappers as _nbx_elementwise_wrappers
 from nbxtensor._impl.ops import topk as _nbx_topk
 import nbxtensor as _nbx
-from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.tensor import Tensor
@@ -223,64 +226,8 @@ import os
 os.environ["TRITON_INTERPRET"] = "1"
 import numpy as np
 import triton
+from _interp_buffer import _InterpBuffer, bf16_bits_to_f32, empty_buf, f32_to_bf16_bits
 from nbxtensor._impl.ops.topk import topk_stage1_kernel, topk_stage2_kernel
-from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
-
-class _InterpStorage:
-    def __init__(self, arr):
-        self._arr = arr
-    def data_ptr(self):
-        return self._arr.ctypes.data
-    def cpu(self):
-        return self
-    def copy_(self, other):
-        if other._arr is not self._arr:
-            np.copyto(self._arr, other._arr)
-
-class _InterpBuffer:
-    def __init__(self, arr, dtype_name=None, offset=0, shape=None, strides=None, storage=None):
-        self._arr = arr
-        self._dtype_name = dtype_name or str(arr.dtype)
-        self._offset = offset
-        self._shape = tuple(arr.shape) if shape is None else tuple(shape)
-        self._strides = tuple(s // arr.itemsize for s in arr.strides) if strides is None else tuple(strides)
-        self._storage = _InterpStorage(arr) if storage is None else storage
-    @property
-    def dtype(self):
-        return self._dtype_name
-    @property
-    def shape(self):
-        return self._shape
-    def dim(self):
-        return len(self._shape)
-    def size(self, dim=None):
-        return self._shape if dim is None else self._shape[dim]
-    def stride(self, dim=None):
-        return self._strides if dim is None else self._strides[dim]
-    def storage_offset(self):
-        return self._offset
-    def data_ptr(self):
-        return self._storage.data_ptr() + self._offset * self._arr.itemsize
-    def untyped_storage(self):
-        return self._storage
-    def new_empty(self, *_a, **_k):
-        return _InterpBuffer(self._arr, self._dtype_name, storage=self._storage)
-    def set_(self, storage, offset, size, stride):
-        self._arr = storage._arr
-        self._storage = storage
-        self._offset = offset
-        self._shape = tuple(size)
-        self._strides = tuple(stride)
-        return self
-    def to_f32(self):
-        if self._dtype_name == "bfloat16":
-            return bf16_bits_to_f32(self._arr).reshape(self._shape)
-        return self._arr.astype(np.float32).reshape(self._shape)
-
-def _empty_buf(shape, dtype_name):
-    if dtype_name == "bfloat16":
-        return _InterpBuffer(np.empty(shape, dtype=np.uint16), "bfloat16")
-    return _InterpBuffer(np.empty(shape, dtype=np.dtype(dtype_name)), dtype_name)
 
 def _from_f32(arr_f32, dtype_name):
     a = np.ascontiguousarray(arr_f32, dtype=np.float32)
@@ -298,23 +245,23 @@ def run_hierarchical(x_buf, k, chunk_size, merge_chunk, largest):
     B, N = x_buf.shape
     dt = x_buf.dtype
     chunk_num = triton.cdiv(N, chunk_size)
-    s1_v = _empty_buf((B * chunk_num * k,), dt)
-    s1_i = _empty_buf((B * chunk_num * k,), "int64")
+    s1_v = empty_buf((B * chunk_num * k,), dt)
+    s1_i = empty_buf((B * chunk_num * k,), "int64")
     topk_stage1_kernel[(B, chunk_num)](s1_v, s1_i, x_buf, k, N, chunk_size, largest)
     if chunk_num == 1:
-        return s1_v.to_f32().reshape(B, k), s1_i._arr.reshape(B, k)
+        return s1_v.to_f32().reshape(B, k), s1_i.numpy().reshape(B, k)
     cur_v, cur_i, cur_n = s1_v, s1_i, chunk_num * k
     while True:
         if cur_n <= merge_chunk:
             blk = triton.next_power_of_2(cur_n)
-            out_v = _empty_buf((B, k), dt)
-            out_i = _empty_buf((B, k), "int64")
+            out_v = empty_buf((B, k), dt)
+            out_i = empty_buf((B, k), "int64")
             topk_stage2_kernel[(B, 1)](out_v, out_i, cur_v, cur_i, k, cur_n, blk, largest)
-            return out_v.to_f32().reshape(B, k), out_i._arr.reshape(B, k)
+            return out_v.to_f32().reshape(B, k), out_i.numpy().reshape(B, k)
         mc = triton.cdiv(cur_n, merge_chunk)
         nxt_n = mc * k
-        nxt_v = _empty_buf((B * nxt_n,), dt)
-        nxt_i = _empty_buf((B * nxt_n,), "int64")
+        nxt_v = empty_buf((B * nxt_n,), dt)
+        nxt_i = empty_buf((B * nxt_n,), "int64")
         topk_stage2_kernel[(B, mc)](nxt_v, nxt_i, cur_v, cur_i, k, cur_n, merge_chunk, largest)
         cur_v, cur_i, cur_n = nxt_v, nxt_i, nxt_n
 
@@ -374,7 +321,7 @@ for dt in ("float32", "float16", "bfloat16"):
 
 print("INTERPRETER_OK")
 """
-    env = child_env(CUDA_VISIBLE_DEVICES="", TRITON_INTERPRET="1")
+    env = child_env(HERE, CUDA_VISIBLE_DEVICES="", TRITON_INTERPRET="1")
     res = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120)
     assert res.returncode == 0, f"interpreter failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
     assert "INTERPRETER_OK" in res.stdout

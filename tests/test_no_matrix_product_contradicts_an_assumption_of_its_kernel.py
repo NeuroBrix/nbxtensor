@@ -14,7 +14,7 @@ interpreter ("Assume failed", red); a step other than the row-major one makes Tr
 same product (red); a repeated row walked by its step of 0 is refused (red); its copy left out of the cost, or counted
 where an axis of one element needs none (red).
 
-Without torch (the interpreter's buffers; the library never imports it) the interpreter's part skips by name."""
+The interpreter runs directly on NumPy host buffers with no GPU or external tensor library required."""
 import json
 import subprocess
 import sys
@@ -33,7 +33,6 @@ HERE = Path(__file__).resolve().parent
 
 @pytest.fixture(scope="module")
 def interpreted():
-    pytest.importorskip("torch", reason="Triton's interpreter reads torch CPU buffers")
     child = subprocess.run([sys.executable, str(HERE / "_matrix_product_interpreter_run.py")], capture_output=True,
                            text=True, timeout=900, env=child_env(HERE, TRITON_INTERPRET="1"))
     assert child.returncode == 0, child.stderr[-3000:]

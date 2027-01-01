@@ -15,75 +15,12 @@ import types
 
 import numpy as np
 
+from _interp_buffer import _InterpBuffer
 from _matrix_product_cases import CASES, W, case
 from _product_shape_cases import SHAPE_CASES, shape_case
 from nbxtensor.tensor import Tensor
 
 seen = []
-
-
-class _InterpStorage:
-    def __init__(self, arr):
-        self._arr = arr
-
-    def data_ptr(self):
-        return self._arr.ctypes.data
-
-    def cpu(self):
-        return self
-
-    def copy_(self, other):
-        if other._arr is not self._arr:
-            np.copyto(self._arr, other._arr)
-
-
-class _InterpBuffer:
-    """Host memory buffer exposing the minimal protocol Triton's CPU interpreter expects."""
-
-    def __init__(self, arr, dtype_name=None, offset=0, shape=None, strides=None):
-        self._arr = arr
-        self._dtype_name = dtype_name or str(arr.dtype)
-        self._offset = offset
-        self._shape = tuple(arr.shape) if shape is None else tuple(shape)
-        self._strides = tuple(s // arr.itemsize for s in arr.strides) if strides is None else tuple(strides)
-        self._storage = _InterpStorage(arr)
-
-    @property
-    def dtype(self):
-        return self._dtype_name
-
-    @property
-    def shape(self):
-        return self._shape
-
-    def size(self, dim=None):
-        return self._shape if dim is None else self._shape[dim]
-
-    def stride(self, dim=None):
-        return self._strides if dim is None else self._strides[dim]
-
-    def storage_offset(self):
-        return self._offset
-
-    def data_ptr(self):
-        return self._arr.ctypes.data + self._offset * self._arr.itemsize
-
-    def untyped_storage(self):
-        return self._storage
-
-    def new_empty(self, *_a, **_k):
-        return _InterpBuffer(self._arr, self._dtype_name)
-
-    def set_(self, storage, offset, size, stride):
-        self._arr = storage._arr
-        self._storage = storage
-        self._offset = offset
-        self._shape = tuple(size)
-        self._strides = tuple(stride)
-        return self
-
-    def numpy(self):
-        return self._arr
 
 
 def _placed(x):
