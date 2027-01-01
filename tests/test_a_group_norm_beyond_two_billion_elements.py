@@ -24,19 +24,26 @@ N, C, HW, GROUPS = 1, 64, 40_000_000, 8      # chan_start is a multiple of 8: 56
 
 
 def _device_free_bytes():
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import nbxtensor.memory as _mem
+        if _dev.count() == 0:
+            return 0
         free = _mem.device_free_bytes()
-        return int(free) if free and free > 0 else 0
-    except Exception:
+    except NoGpuRuntime:
         return 0
+    return int(free) if free and free > 0 else 0
 
 
 def test_channels_past_the_int32_boundary_are_normalised():
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import nbxtensor.memory as _mem
-        _mem.release_cached()
-    except Exception:
+        if _dev.count() > 0:
+            _mem.release_cached()
+    except NoGpuRuntime:
         pass
     free = _device_free_bytes()
     if free < 10 * 2 ** 30:

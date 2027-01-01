@@ -2000,6 +2000,13 @@ _BUILD = os.environ.get("NBX_LAUNCH_TRACE")     # a file: one line per launch, "
 # one recorded step and cleared after: the hot path pays one global read and a None test.
 _RECORDER = None
 _OP_PLAN_RECORDER = None
+_AUTOTUNE_SWEEP_EPOCH = 0
+
+
+def _note_autotune_sweep() -> None:
+    """Record that an autotuner sweep or benchmark ran so an active `record_op_plan` retries on the next call."""
+    global _AUTOTUNE_SWEEP_EPOCH
+    _AUTOTUNE_SWEEP_EPOCH += 1
 
 
 def native_replay_allowed() -> bool:
@@ -2130,10 +2137,13 @@ def record_op_plan(op_id: int, dev_idx: int, dt_id: int, shape_extra: tuple, in_
     if watch is not None:
         _DA.install_interceptor(watch)
     captured = []
+    sweep_before = _AUTOTUNE_SWEEP_EPOCH
     _OP_PLAN_RECORDER = captured
     try:
         out = fn()
         _OP_PLAN_RECORDER = None
+        if _AUTOTUNE_SWEEP_EPOCH != sweep_before:
+            return out
         return _register_recorded_plan(op_id, dev_idx, dt_id, shape_extra, in_tensors, no_plan_key, captured, out, watch)
     finally:
         _OP_PLAN_RECORDER = None
@@ -3871,6 +3881,7 @@ def do_bench(fn, warmup=25, rep=100, grad_to_none=None, quantiles=None, return_m
     `size_repetitions_by`: "repetition" (a run's first tuning) or "kernel" (certification's count, kept comparable)."""
     if size_repetitions_by not in ("repetition", "kernel"):
         raise ValueError(f"size_repetitions_by={size_repetitions_by!r}: 'repetition' or 'kernel'")
+    _note_autotune_sweep()
     import time
     from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.backend import completion_bound as _completion

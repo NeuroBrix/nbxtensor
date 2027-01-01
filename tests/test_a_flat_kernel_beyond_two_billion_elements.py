@@ -25,12 +25,16 @@ BOUNDARY = 2 ** 31
 
 
 def _device_free_bytes():
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import nbxtensor.memory as _mem
+        if _dev.count() == 0:
+            return 0
         free = _mem.device_free_bytes()
-        return int(free) if free and free > 0 else 0
-    except Exception:
+    except NoGpuRuntime:
         return 0
+    return int(free) if free and free > 0 else 0
 
 
 def _at(t, flat_index):
@@ -65,10 +69,13 @@ def _require_room():
     # the pool on and 15.47 GB with `NBX_ALLOC_POOL=0` - the same 8.4 GB, parked.
     # Flushing first makes the question answerable by the driver again, and
     # releasing the cache before a multi-gigabyte allocation is right anyway.
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import nbxtensor.memory as _mem
-        _mem.release_cached()
-    except Exception:
+        if _dev.count() > 0:
+            _mem.release_cached()
+    except NoGpuRuntime:
         pass
     free = _device_free_bytes()
     if free < NEEDED_BYTES:

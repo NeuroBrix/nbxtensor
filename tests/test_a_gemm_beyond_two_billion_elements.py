@@ -45,12 +45,16 @@ def _device_free_bytes():
     `DeviceAllocator.device_free_bytes` answers on every backend the library supports, which is
     the right authority for a question about the library's own device.
     """
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        from nbxtensor.memory.allocator import DeviceAllocator
-        free = DeviceAllocator.device_free_bytes(None)
-        return int(free) if free and free > 0 else 0
-    except Exception:                                    # noqa: BLE001
+        if _dev.count() == 0:
+            return 0
+        free = _mem.device_free_bytes()
+    except NoGpuRuntime:
         return 0
+    return int(free) if free and free > 0 else 0
 
 
 #: A (M x K) and C (M x N), both fp16, live at once; B is negligible.
@@ -75,10 +79,13 @@ def _require_room():
     # the pool on and 15.47 GB with `NBX_ALLOC_POOL=0` - the same 8.4 GB, parked.
     # Flushing first makes the question answerable by the driver again, and
     # releasing the cache before a multi-gigabyte allocation is right anyway.
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.release_cached()
-    except Exception:
+        if _dev.count() > 0:
+            _mem.release_cached()
+    except NoGpuRuntime:
         pass
     free = _device_free_bytes()
     if free < NEEDED_BYTES:

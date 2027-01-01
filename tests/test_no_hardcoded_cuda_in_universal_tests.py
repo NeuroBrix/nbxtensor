@@ -16,6 +16,7 @@ this guard file itself):
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
@@ -40,6 +41,9 @@ CUDA_ONLY_CARD_TEST_FILES: dict[str, str] = {
     ),
     "tests/test_device_rng_graph_capture.py": (
         "CUDA stream capture proof guarded by @pytest.mark.skipif(not _has_cuda(), ...)"
+    ),
+    "tests/test_a_decode_step_replayed_after_a_parked_cache_gives_the_eager_bytes.py": (
+        "CUDA stream capture proof guarded by @pytest.mark.skipif(_rt.gpu_backend() != 'cuda' ...)"
     ),
     "tests/test_no_tensor_item_during_graph_recording.py": (
         "CUDA graph recording proof guarded by @pytest.mark.skipif(not _has_cuda(), ...)"
@@ -140,6 +144,27 @@ UNIT_CONTRACT_OR_FAKE_CARD_FILES: dict[str, str] = {
     "tests/test_topk_stage2_merge.py": (
         "unit test using _FakeTensor double"
     ),
+    "tests/test_a_block_of_a_replaced_runtime_never_frees_a_live_tensor_s.py": (
+        "unit test using fake runtime and _NATIVE.fast_empty with simulated device label"
+    ),
+    "tests/test_a_copy_between_two_cards_waits_for_its_source_and_keeps_it_alive.py": (
+        "unit test using raw-pointer Tensor double with positional cuda device string"
+    ),
+    "tests/test_a_device_context_is_given_back_whole.py": (
+        "unit test using raw-pointer Tensor doubles with monkeypatched DeviceAllocator"
+    ),
+    "tests/test_a_tensor_names_the_device_its_memory_is_on.py": (
+        "unit contract test constructing zero-size raw Tensor under monkeypatched gpu_backend"
+    ),
+    "tests/test_device_select_specifiers.py": (
+        "unit contract table of device specifier strings (metal:0, cuda:1, rocm:2)"
+    ),
+    "tests/test_dtype_device_none_shadowing.py": (
+        "unit test using zero-pointer fake Tensor and device string contract checks"
+    ),
+    "tests/test_pinned_host_allocator.py": (
+        "unit test using raw-pointer Tensor doubles over fake stream ops"
+    ),
     "tests/test_vector_norm_axes_and_device_label.py": (
         "unit contract test verifying device_label refuses string cuda:0"
     ),
@@ -181,8 +206,17 @@ def scan_rule_a_source(source: str, filename: str = "<memory>") -> list[tuple[in
     return sorted(hits)
 
 
+_CUDA_INDEX_RE = re.compile(r"^cuda:\d+$")
+_TENSOR_CONSTRUCTORS_AND_TRANSFERS = frozenset({
+    "Tensor", "from_raw", "from_numpy", "from_dlpack",
+    "empty", "zeros", "ones", "full", "arange", "linspace", "eye",
+    "rand", "randn", "tensor", "to", "as_tensor",
+})
+
+
 def scan_rule_b_source(source: str, filename: str = "<memory>") -> list[tuple[int, str]]:
-    """Find hardcoded "cuda:0" string literals or device="cuda" call keyword arguments."""
+    """Find hardcoded "cuda:N" literals, f-strings `f"cuda:{...}"`, keyword `device="cuda"`,
+    or positional `"cuda"` arguments in tensor constructors/transfers."""
     tree = ast.parse(source, filename=filename)
     doc_ids = _docstring_constant_ids(tree)
     hits: list[tuple[int, str]] = []
@@ -191,10 +225,22 @@ def scan_rule_b_source(source: str, filename: str = "<memory>") -> list[tuple[in
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
             and id(node) not in doc_ids
-            and node.value == "cuda:0"
+            and _CUDA_INDEX_RE.match(node.value)
         ):
-            hits.append((node.lineno, 'string literal "cuda:0"'))
+            hits.append((node.lineno, f'string literal "{node.value}"'))
+        elif isinstance(node, ast.JoinedStr) and node.values:
+            first = node.values[0]
+            if (
+                isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+                and first.value.startswith("cuda:")
+            ):
+                hits.append((node.lineno, 'f-string "cuda:{...}"'))
         elif isinstance(node, ast.Call):
+            fn_name = (
+                node.func.id if isinstance(node.func, ast.Name)
+                else (node.func.attr if isinstance(node.func, ast.Attribute) else None)
+            )
             for kw in node.keywords:
                 if (
                     kw.arg == "device"
@@ -202,6 +248,10 @@ def scan_rule_b_source(source: str, filename: str = "<memory>") -> list[tuple[in
                     and kw.value.value == "cuda"
                 ):
                     hits.append((node.lineno, 'keyword argument device="cuda"'))
+            if fn_name in _TENSOR_CONSTRUCTORS_AND_TRANSFERS:
+                for arg in node.args:
+                    if isinstance(arg, ast.Constant) and arg.value == "cuda":
+                        hits.append((node.lineno, f'positional argument "cuda" in {fn_name}(...)'))
     return sorted(hits)
 
 
@@ -363,3 +413,43 @@ def test_cuda_only():
     return "cuda:0"
 """
     assert has_explicit_cuda_skipif_guard(guarded_runtime)
+
+
+def test_scanner_catches_positional_cuda_cuda_n_and_fstring_and_ignores_docstrings() -> None:
+    pos_cuda = """
+from nbxtensor import Tensor
+def test_universal(h):
+    return Tensor.from_raw(h._data_ptr, (), h._dtype, "cuda", base=h)
+"""
+    assert scan_rule_b_source(pos_cuda) == [(4, 'positional argument "cuda" in from_raw(...)')]
+
+    cuda_n = """
+from nbxtensor import zeros
+def test_universal():
+    return zeros((4,), device="cuda:2")
+"""
+    assert scan_rule_b_source(cuda_n) == [(4, 'string literal "cuda:2"')]
+
+    fstr_cuda = """
+from nbxtensor import ones
+def test_universal(dev):
+    return ones((4,), device=f"cuda:{dev}")
+"""
+    assert scan_rule_b_source(fstr_cuda) == [(4, 'f-string "cuda:{...}"')]
+
+    doc_with_all = '''"""Docstring mentioning "cuda:1" and f"cuda:{dev}" and Tensor(..., "cuda")."""
+def test_clean():
+    """Another docstring with "cuda:2" and libcudart.so."""
+    return 0
+'''
+    assert scan_rule_b_source(doc_with_all) == []
+    assert scan_rule_a_source(doc_with_all) == []
+
+    cuda_only_skipif = """
+import pytest
+@pytest.mark.skipif(_rt.gpu_backend() != "cuda", reason="CUDA only")
+def test_cuda_feature(dev):
+    return f"cuda:{dev}"
+"""
+    assert has_explicit_cuda_skipif_guard(cuda_only_skipif)
+    assert scan_rule_b_source(cuda_only_skipif) == [(5, 'f-string "cuda:{...}"')]

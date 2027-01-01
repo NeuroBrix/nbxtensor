@@ -195,3 +195,23 @@ def test_without_nvml_the_launch_s_card_alone_said_once_by_name(host, monkeypatc
     assert "launch's own card 0 alone" in err
     assert ew_proof_child.proof_device() == (0, -1)
     assert capsys.readouterr().err == ""
+
+
+def test_host_fixture_isolates_preexisting_pool_on_chosen_card_and_return_to_driver(monkeypatch, request):
+    """Pre-existing parent pool segment on the chosen worker card (1) and reclaim_idle > 0 must both be isolated by
+    `host()` without touching `_rt.device_memory` or draining the pre-existing pool."""
+    dirty_pool = SegmentPool()
+    dirty_pool.add_free_segment(1, 0x200000, 1024 * 1024, 1024 * 1024)
+    monkeypatch.setattr(DeviceAllocator, "_POOL", dirty_pool)
+    monkeypatch.setattr(_rt, "device_memory", lambda: (_ for _ in ()).throw(AssertionError("device_memory called")))
+    request.getfixturevalue("host")
+    assert DeviceAllocator._POOL is not dirty_pool
+    ew_proof_child.declare_proof_cards([0, 1, 2, 3])
+    assert _started_env(monkeypatch)["CUDA_VISIBLE_DEVICES"] == "3"
+    assert 0x200000 in dirty_pool.blocks and dirty_pool.cached[1] == 1024 * 1024
+
+    # Undeclared card 0 is full (341 MiB free): reclaim_idle > 0 triggers return_to_driver(0), which host() must isolate.
+    ew_proof_child.declare_proof_cards(None)
+    monkeypatch.setattr(DeviceAllocator, "reclaim_idle", staticmethod(lambda _c: 1024))
+    with pytest.raises(_errors.ProofCouldNotRun, match="proof card 0"):
+        _started_env(monkeypatch)

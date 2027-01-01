@@ -104,10 +104,13 @@ def _seed(tuned) -> None:
     if getattr(tuned, "_nbx_seeded", False):   # set by `seed_late` and `seed`; read here first to spare the imports
         if "_nbx_seeded_dir" not in vars(tuned):
             return
-        _atc_mod = sys.modules.get("nbxtensor.ops.autotune_cache")
-        if _atc_mod is None:
-            from nbxtensor.ops import autotune_cache as _atc_mod
-        if tuned._nbx_seeded_dir == _atc_mod._dir():
+        try:
+            _atc_mod = sys.modules.get("nbxtensor.ops.autotune_cache")
+            if _atc_mod is None:
+                from nbxtensor.ops import autotune_cache as _atc_mod
+            if tuned._nbx_seeded_dir == _atc_mod._dir():
+                return
+        except Exception:                      # the replay cache is an optimisation, never a failure source
             return
         tuned._nbx_seeded = False
     from nbxtensor.ops import autotune_cache as _atc
@@ -306,6 +309,9 @@ def _sweep(tuned, launch, args, kwargs):
     back, which breaks a plan), then the kept setting is launched once, recorded, from the state the caller gave - a
     kernel that writes over an input it reads (`restore_value`, `reset_to_zero`) has already run on it."""
     from nbxtensor.memory.allocator import DeviceAllocator
+    _launcher = sys.modules.get("nbxtensor.backend.launcher")
+    if _launcher is not None:
+        _launcher._note_autotune_sweep()
     plan = sys.modules.get("nbxtensor.backend.frozen_plan")        # never loaded: nothing records
     recorded = plan is not None and plan.STATE.recording
     with (plan.recording_suspended() if recorded else contextlib.nullcontext()), \

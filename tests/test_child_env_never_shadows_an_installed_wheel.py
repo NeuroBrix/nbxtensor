@@ -27,6 +27,15 @@ ALLOWED_FILES = {
 }
 
 
+def _str_references_src(raw: str) -> bool:
+    """Return True if string literal or f-string fragment `raw` names a `src` path entry."""
+    norm = raw.replace("\\", "/")
+    for piece in norm.replace(";", ":").split(":"):
+        if piece == "src" or piece.endswith("/src"):
+            return True
+    return False
+
+
 def _expr_references_src(node: ast.AST, env_defs: dict[str, list[ast.AST]], visited: set[str]) -> bool:
     """Return True if AST expression `node` references the repository `src` directory."""
     for sub in ast.walk(node):
@@ -41,11 +50,62 @@ def _expr_references_src(node: ast.AST, env_defs: dict[str, list[ast.AST]], visi
         elif isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.Div):
             if isinstance(sub.right, ast.Constant) and sub.right.value == "src":
                 return True
+        elif isinstance(sub, ast.JoinedStr):
+            for part in sub.values:
+                if isinstance(part, ast.Constant) and isinstance(part.value, str) and _str_references_src(part.value):
+                    return True
         elif isinstance(sub, ast.Constant) and isinstance(sub.value, str):
-            val = sub.value.replace("\\", "/")
-            if val == "src" or val.endswith("/src"):
+            if _str_references_src(sub.value):
                 return True
     return False
+
+
+def _collect_scope_defs(stmts: list[ast.stmt], defs: dict[str, list[ast.AST]]) -> None:
+    """Collect variable bindings in `stmts` including `if`/`with`/`for`/`while`/`try` blocks,
+    without descending into nested function or class scopes."""
+    for stmt in stmts:
+        if isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    defs.setdefault(target.id, []).append(stmt.value)
+        elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
+            if isinstance(stmt.target, ast.Name):
+                defs.setdefault(stmt.target.id, []).append(stmt.value)
+        elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
+            _collect_scope_defs(stmt.body, defs)
+            if getattr(stmt, "orelse", None):
+                _collect_scope_defs(stmt.orelse, defs)
+        elif isinstance(stmt, ast.Try):
+            _collect_scope_defs(stmt.body, defs)
+            for h in stmt.handlers:
+                _collect_scope_defs(h.body, defs)
+            _collect_scope_defs(stmt.orelse, defs)
+            _collect_scope_defs(stmt.finalbody, defs)
+
+
+def _param_default_defs(func: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, list[ast.AST]]:
+    """Map parameter names of `func` to their default value AST expressions."""
+    defs: dict[str, list[ast.AST]] = {}
+    pos_args = list(func.args.posonlyargs) + list(func.args.args)
+    if func.args.defaults:
+        for arg, default in zip(pos_args[-len(func.args.defaults):], func.args.defaults):
+            defs.setdefault(arg.arg, []).append(default)
+    for arg, default in zip(func.args.kwonlyargs, func.args.kw_defaults):
+        if default is not None:
+            defs.setdefault(arg.arg, []).append(default)
+    return defs
+
+
+def _iter_shallow_nodes(stmt: ast.stmt):
+    """Yield AST nodes in `stmt` without descending into nested function/class bodies."""
+    stack: list[ast.AST] = [stmt]
+    while stack:
+        node = stack.pop()
+        yield node
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            stack.append(child)
 
 
 def _find_hardcoded_src_pythonpath(source: str, filename: str = "<memory>") -> list[tuple[int, str]]:
@@ -55,12 +115,13 @@ def _find_hardcoded_src_pythonpath(source: str, filename: str = "<memory>") -> l
 
     def _scan_scope(stmts: list[ast.stmt], outer_defs: dict[str, list[ast.AST]]) -> None:
         local_defs: dict[str, list[ast.AST]] = {k: list(v) for k, v in outer_defs.items()}
+        # Pre-collect all bindings in this scope (including later constants and if/with blocks)
+        _collect_scope_defs(stmts, local_defs)
+
         for stmt in stmts:
             if isinstance(stmt, ast.Assign):
                 for target in stmt.targets:
-                    if isinstance(target, ast.Name):
-                        local_defs.setdefault(target.id, []).append(stmt.value)
-                    elif (
+                    if (
                         isinstance(target, ast.Subscript)
                         and isinstance(target.slice, ast.Constant)
                         and target.slice.value == "PYTHONPATH"
@@ -75,19 +136,24 @@ def _find_hardcoded_src_pythonpath(source: str, filename: str = "<memory>") -> l
                 ):
                     if _expr_references_src(stmt.value, local_defs, set()):
                         hits.append((stmt.lineno, "augmented assignment to PYTHONPATH references src"))
-            elif isinstance(stmt, ast.AnnAssign) and stmt.value is not None:
-                if isinstance(stmt.target, ast.Name):
-                    local_defs.setdefault(stmt.target.id, []).append(stmt.value)
 
-            # Inspect calls within this statement (without descending into nested defs yet)
-            for node in ast.walk(stmt):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node is not stmt:
-                    continue
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                # Scan default values in outer scope, then scan body with parameter defaults bound
+                fn_defs = {k: list(v) for k, v in local_defs.items()}
+                for k, v in _param_default_defs(stmt).items():
+                    fn_defs.setdefault(k, []).extend(v)
+                _scan_scope(stmt.body, fn_defs)
+                continue
+            if isinstance(stmt, ast.ClassDef):
+                _scan_scope(stmt.body, local_defs)
+                continue
+
+            # Inspect expressions in this statement without descending into nested defs
+            for node in _iter_shallow_nodes(stmt):
                 if isinstance(node, ast.Call):
                     for kw in node.keywords:
                         if kw.arg == "PYTHONPATH" and _expr_references_src(kw.value, local_defs, set()):
                             hits.append((node.lineno, "PYTHONPATH keyword argument references src"))
-                    # monkeypatch.setenv("PYTHONPATH", ...) / os.environ.setdefault("PYTHONPATH", ...)
                     if (
                         len(node.args) >= 2
                         and isinstance(node.args[0], ast.Constant)
@@ -104,21 +170,7 @@ def _find_hardcoded_src_pythonpath(source: str, filename: str = "<memory>") -> l
                         ):
                             hits.append((node.lineno, "PYTHONPATH dict literal references src"))
 
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                _scan_scope(stmt.body, local_defs)
-            elif isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith)):
-                _scan_scope(stmt.body, local_defs)
-                if hasattr(stmt, "orelse") and stmt.orelse:
-                    _scan_scope(stmt.orelse, local_defs)
-            elif isinstance(stmt, ast.Try):
-                _scan_scope(stmt.body, local_defs)
-                for h in stmt.handlers:
-                    _scan_scope(h.body, local_defs)
-                _scan_scope(stmt.orelse, local_defs)
-                _scan_scope(stmt.finalbody, local_defs)
-
     _scan_scope(tree.body, {})
-    # Deduplicate while preserving order
     return list(dict.fromkeys(hits))
 
 
@@ -209,3 +261,64 @@ def test_no_test_file_injects_src_into_child_pythonpath() -> None:
         "Found test(s) injecting repository src/ into PYTHONPATH instead of using _library_path.child_env:\n"
         + "\n".join(violations)
     )
+
+
+def test_static_guard_catches_fstring_block_default_and_late_constant() -> None:
+    # 1. f-string building src path (standalone and PATH-joined)
+    fstring_samples = [
+        """
+import os
+def f(ROOT):
+    env = dict(os.environ, PYTHONPATH=f"{ROOT}/src")
+    return env
+""",
+        """
+import os
+def f(ROOT, HERE):
+    env = dict(os.environ, PYTHONPATH=f"{ROOT}/src:{HERE}")
+    return env
+""",
+    ]
+    for i, s in enumerate(fstring_samples):
+        assert _find_hardcoded_src_pythonpath(s, filename=f"fstr_{i}.py"), f"missed f-string sample {i}"
+
+    # 2. Variable assigned inside a with/if block and read afterward
+    block_sample = """
+import os
+from contextlib import nullcontext
+def f(cond, ROOT):
+    with nullcontext():
+        if cond:
+            extra = str(ROOT / "src")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = extra
+    return env
+"""
+    assert _find_hardcoded_src_pythonpath(block_sample, filename="block.py")
+
+    # 3. Parameter default value referencing src
+    default_sample = """
+import os
+from pathlib import Path
+def f(root_src=Path(__file__).resolve().parents[1] / "src"):
+    return dict(os.environ, PYTHONPATH=str(root_src))
+"""
+    assert _find_hardcoded_src_pythonpath(default_sample, filename="default.py")
+
+    # 4. Constant defined later in the module
+    late_const_sample = """
+import os
+def f():
+    return dict(os.environ, PYTHONPATH=str(LATE_LIB_DIR))
+
+LATE_LIB_DIR = HERE.parent / "src"
+"""
+    assert _find_hardcoded_src_pythonpath(late_const_sample, filename="late_const.py")
+
+    # 5. Clean code using child_env must not trigger false positives
+    clean_sample = """
+from _library_path import child_env
+def f(HERE):
+    return child_env(HERE, TRITON_INTERPRET="1")
+"""
+    assert _find_hardcoded_src_pythonpath(clean_sample, filename="clean.py") == []
