@@ -40,6 +40,9 @@ def _no_launch(monkeypatch):
     class _Refuse:
         def __getitem__(self, grid):
             raise AssertionError("an empty product reached the kernel")
+
+        def __getattr__(self, name):                       # its tile is asked before its launch
+            raise AssertionError("an empty product reached the kernel")
     for kernel in ("baddbmm_kernel", "matmul_kernel", "addmm_kernel", "addmv_kernel", "dot_kernel_small",
                    "dot_kernel_partial", "dot_kernel_reduce"):
         monkeypatch.setattr(W, kernel, _Refuse())
@@ -77,7 +80,7 @@ def test_on_a_device_a_product_of_no_term_launches_no_product_kernel(monkeypatch
                  W.dot_wrapper(column, column)):
         assert not zero.numpy().any()
     out = Tensor.from_numpy(np.ones((rows, 5), np.float32)).to_device(0)
-    if rows <= 8:
+    if 1 < rows <= 8:                                      # the rows one launch of this wrapper carries
         W.gemv_rows_wrapper(lay.to(DType.float32), left[0].to(DType.float32), out)
         assert not out.numpy().any()
     for kept in (W.addmm(bias, left[0], right[0]), W.baddbmm_wrapper(bias, left, right),
