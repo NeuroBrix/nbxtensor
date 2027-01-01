@@ -1034,8 +1034,8 @@ def maximum_wrapper(a, b) :
     if scalar == "dev":  # keep 0-d device tensor on-device without .item() host sync
         (a, b), walk = _core._walk((a, b.to(a._dtype)), a.shape)
     elif scalar:
-        # scalar maximum: clamp_min
-        clamp_min_forward_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
+        # scalar maximum: clamp(min=b)
+        clamp_forward_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), _core._number(a, 0), has_min=True, has_max=False, **_ew_meta(n))
         return output
     return _launch_elements(maximum_forward_kernel, "maximum", a, b, output, n, walk)
 
@@ -2020,7 +2020,8 @@ def clamp_min_wrapper(x, min_val) :
     """Clamp minimum: out = max(x, min_val)."""
     if isinstance(min_val, Tensor):
         return maximum_wrapper(x, min_val)
-    return _flat_unary(x, clamp_min_forward_kernel, None, _core._number(x, min_val))
+    return _flat_unary(x, clamp_forward_kernel, None, _core._number(x, min_val), _core._number(x, 0),
+                       has_min=True, has_max=False)
 
 
 # Maximum per-chunk width for iterative top-k selection (stage 1 and hierarchical stage 2).

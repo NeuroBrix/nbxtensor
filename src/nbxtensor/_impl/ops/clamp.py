@@ -8,6 +8,8 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.maximum import _larger
+from nbxtensor._impl.ops.minimum import _smaller
 
 
 @synthetic(flat("n_elements"))
@@ -28,7 +30,13 @@ def clamp_forward_kernel(
 
     x = tl.load(input_ptr + offset, mask=mask)
     if has_min:
-        x = tl.maximum(min_val, x)
+        if x.dtype == tl.float32:
+            x = _larger(x, min_val)
+        else:
+            x = tl.maximum(min_val, x)
     if has_max:
-        x = tl.minimum(max_val, x)
+        if x.dtype == tl.float32:
+            x = _smaller(x, max_val)
+        else:
+            x = tl.minimum(max_val, x)
     tl.store(output_ptr + offset, x, mask=mask)

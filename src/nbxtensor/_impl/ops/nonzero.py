@@ -12,6 +12,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.floor import _not_zero
 
 
 @kernel_identity("nonzero.rank1")
@@ -26,7 +27,10 @@ def nonzero_1d_kernel(
         offs = start + tl.arange(0, BLOCK_SIZE)
         in_range = offs < n_elements
         m = tl.load(mask_ptr + offs, mask=in_range, other=0)
-        pred = (m != 0) & in_range
+        if m.dtype == tl.float32:       # by its bits: an Apple GPU compares a subnormal as zero
+            pred = _not_zero(m) & in_range
+        else:
+            pred = (m != 0) & in_range
         p32 = pred.to(tl.int32)
         excl = tl.cumsum(p32, axis=0) - p32
         base = tl.sum(cursor, axis=0)

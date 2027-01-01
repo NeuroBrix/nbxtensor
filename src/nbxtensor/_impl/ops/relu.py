@@ -6,6 +6,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.maximum import _larger
 
 
 @tile_independent
@@ -21,5 +22,8 @@ def relu_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    out = tl.maximum(0, x)
+    if x.dtype == tl.float32:
+        out = _larger(x, tl.zeros_like(x))       # by the bits: a NaN stays one, a subnormal keeps its value
+    else:
+        out = tl.maximum(0, x)
     tl.store(output_ptr + offset, out, mask=mask)
