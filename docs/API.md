@@ -963,7 +963,9 @@ FloatLimits = FInfo
 def kind(dtype: "Any") -> "str"
     # The class of `dtype`: float, int, uint, bool or complex (the table's `kind`).
 def canonical_name(dtype: "Any") -> "str"
-    # The table's name for `dtype` (not checked against the table: `itemsize` refuses).
+    # The table's name for `dtype` (not checked against the table: `itemsize` refuses) `dtype` is a name, a `torch.`
+    # spelling, a Triton dtype or a DType member; an alias ("half") is returned
+    # as written and a numpy dtype is a TypeError (`parse_dtype` reads both).
 def known_dtypes() -> "Tuple[str, ...]"
     # Every dense dtype the table carries, sorted.
 def promoted(dtypes: "Sequence[str]") -> "Optional[str]"
@@ -1003,11 +1005,14 @@ def has_native_bf16() -> "bool"
     # `Compute.native_bf16`: whether the device computes bfloat16 natively.
 def set_compute_dtype(dt) -> None
     # Set the active compute dtype policy.
-def get_compute_dtype() -> "str"
-    # Return the active compute dtype policy name.
+def get_compute_dtype() -> "Optional[str]"
+    # `Compute.dtype`: the component's compute dtype by name, None when none is set.
 def attention_operand_alignment(profile: dict)
+    # How the profile aligns attention operands of different dtypes (`precision.attention_operands`: "narrowest" or
+    # "widest"); a profile without it is refused.
 def attention_weights_precision(profile: dict)
-    # How the profile aligns attention operands of different dtypes (`precision.attention_operands`); none is refused.
+    # The precision the attention weights are kept in (`precision.attention_weights`: "single" or "operand"); a profile
+    # without it is refused, an empty one (no device file in force) takes the library's generic entry.
 def contraction_accumulator_dtype(dtype: str)
     # The dtype the partial results of a split contraction are summed in: float32 for a half, else `dtype` itself.
 def saturate_scalar(value: "float", dtype)
@@ -1028,7 +1033,7 @@ def built_output_is_complex(record: Optional[Dict[str, Any]]) -> "bool"
 from nbxtensor import dtype
 dtype.parse_dtype("bfloat16") is dtype.DType.bfloat16, dtype.dtype_size(dtype.DType.float16)   # True, 2
 dtype.finfo("float16").eps, dtype.kind("int8"), dtype.canonical_name("float32"), dtype.known_dtypes()
-dtype.promoted(["float16", "bfloat16"]), dtype.binary_result("int32", "float16")   # 'float32', 'float16'
+dtype.promoted(["float16", "bfloat16"]), dtype.binary_result("int32", "float16")   # None (half floats alone stay), 'float16'
 dtype.scalar_result("float16", 2.5), dtype.float_math_input("int64")               # 'float16', 'float32'
 policy = dtype.get_policy("params=float32,compute=bfloat16,output=float32")        # a Policy
 dtype.set_compute(dtype="bfloat16"); dtype.compute().dtype; dtype.has_native_bf16()   # Compute is its record
@@ -1054,13 +1059,14 @@ def active() -> bool
 def next_seed() -> int
     # Next per-draw kernel seed: splitmix64 of (run_seed, counter), 31-bit.
 def next_normal(shape, dtype='float32')
-    # The run stream's next standard normals as a float32 numpy array of `shape` (torch's CPU `randn` for the
-    # run's seed, continued): the draw of every seeded random op of either engine.
+    # The run stream's next standard normals as a `dtype` numpy array of `shape` (torch's CPU `randn` for the
+    # run's seed, continued; bfloat16 as its `uint16` patterns): the draw of every seeded random op of either engine.
 def next_uniform(shape)
     # The run stream's next [0, 1) uniforms as a float32 numpy array of `shape` (torch's CPU `rand`, continued).
 def init_draw(shape, dtype='float32')
-    # The run's next initial-noise draw as a float32 numpy array of `shape`: the vendor's CPU draw for the
-    # run's seed (`nbxtensor/random/mt19937.MT19937`), the same bytes in both engines.
+    # The run's next initial-noise draw as a `dtype` numpy array of `shape`: the vendor's CPU draw for the
+    # run's seed (`nbxtensor/random/mt19937.MT19937`), the same bytes in both engines; refused (RuntimeError) when no
+    # run seed is armed.
 ```
 
 ```python
@@ -3973,7 +3979,7 @@ def representation_bytes(dtype: Any, numel: int, split: bool=False) -> int
 ### `nbxtensor.dtype.nbx_dtype`
 
 ```python
-def dtype_size(dtype: DType) -> int   # 
+def dtype_size(dtype: DType) -> int   # Bytes per element of a `DType` member.
 ```
 
 ### `nbxtensor.host`
@@ -3996,6 +4002,7 @@ def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndar
 
 ```python
 def device_rng_state(device=None) -> Tensor   # Return the persistent `int64[2]` device-resident `[seed, offset]` tensor for `device`.
+    # `device`: None (the current card), a card's index, "cuda:1" or a Device; the same for `manual_seed`.
 def manual_seed(seed: int, device=None) -> None   # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
 def is_rng_graph_capturable() -> bool   # Return True when device RNG draws use the persistent device state without host run-stream or pin overrides.
 def drop_device_state(device_idx: Optional[int]) -> None
@@ -4020,8 +4027,8 @@ def pinned_uniform(shape)   # Uniform [0,1) float32 array of the given shape.
 
 ```python
 def active() -> bool   # the run stream is armed (set_run_seed with a seed): a seeded run's draws are its next values
-def init_draw(shape, dtype='float32')   # The run's next initial-noise draw as a float32 numpy array of `shape` - the vendor's CPU draw for
-def next_normal(shape, dtype='float32')   # The run stream's next standard normals as a float32 numpy array of `shape` (torch's CPU `randn` for the
+def init_draw(shape, dtype='float32')   # The run's next initial-noise draw as a `dtype` numpy array of `shape` - the vendor's CPU draw for the run's seed; refused when none is armed
+def next_normal(shape, dtype='float32')   # The run stream's next standard normals as a `dtype` numpy array of `shape` (torch's CPU `randn` for the run's seed, continued)
 def next_seed() -> int   # Next per-draw kernel seed: splitmix64 of (run_seed, counter), 31-bit.
 def next_uniform(shape)   # The run stream's next [0, 1) uniforms as a float32 numpy array of `shape` (torch's CPU `rand`, continued).
 def set_run_seed(seed)   # Arm (or disarm with None) the run stream; resets the draw counter and the init-draw generator.

@@ -545,8 +545,649 @@ def _compute(device):
         dtype.set_compute(**dataclasses.asdict(before))
 
 
-TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + (
+# ---- nbxtensor.dtype ------------------------------------------------------------------------------------------------
+_INTS = ("int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64")
+_FLOATS = ("float16", "float32", "float64")
+_SAFETENSORS = {"BF16": "bfloat16", "F16": "float16", "F32": "float32", "F64": "float64", "I8": "int8", "I16": "int16",
+                "I32": "int32", "I64": "int64", "U8": "uint8", "BOOL": "bool_"}
+
+
+def _bf16_values():
+    """Every bfloat16 pattern and the float32 values they write: the sixteen high bits of a float32."""
+    bits = np.arange(1 << 16, dtype=np.uint16)
+    return bits, (bits.astype(np.uint32) << 16).view(np.float32)
+
+
+@contextlib.contextmanager
+def _compute_kept():
+    """The process's compute settings, as they were at the end."""
+    before = dtype.compute()
+    try:
+        yield before
+    finally:
+        dtype.set_compute(**dataclasses.asdict(before))
+
+
+def _dtype_members(_device):
+    assert {m.name: int(m) for m in dtype.DType} == {
+        "float16": 0, "bfloat16": 1, "float32": 2, "float64": 3, "int8": 4, "int16": 5, "int32": 6, "int64": 7,
+        "uint8": 8, "bool_": 9, "complex64": 10, "complex128": 11}
+    for member in dtype.DType:
+        assert dtype.DType(int(member)) is member and pickle.loads(pickle.dumps(member)) is member
+
+
+def _parse_dtype(_device):
+    for member in dtype.DType:
+        assert dtype.parse_dtype(member) is member and dtype.parse_dtype(member.name) is member
+        if member is not dtype.DType.bfloat16:
+            kind = getattr(np, member.name)
+            assert dtype.parse_dtype(kind) is member and dtype.parse_dtype(np.dtype(kind)) is member
+    for code, name in _SAFETENSORS.items():
+        assert dtype.parse_dtype(code) is dtype.DType[name]
+    assert dtype.parse_dtype("half") is dtype.DType.float16 and dtype.parse_dtype("bf16") is dtype.DType.bfloat16
+    for family in (TypeError, KeyError):
+        with pytest.raises(family):
+            dtype.parse_dtype(None)
+    for family in (ValueError, KeyError):
+        with pytest.raises(family, match="float17"):
+            dtype.parse_dtype("float17")
+
+
+def _dtype_size(_device):
+    for member in dtype.DType:
+        expected = 2 if member.name == "bfloat16" else np.dtype(member.name.rstrip("_")).itemsize
+        assert dtype.dtype_size(member) == expected
+
+
+def _same_limits(found, name, reference):
+    assert (found.dtype, found.bits) == (name, reference.bits)
+    for field in ("eps", "max", "min", "tiny", "smallest_normal"):
+        assert getattr(found, field) == pytest.approx(float(getattr(reference, field)), rel=1e-6), field
+    assert found.resolution == pytest.approx(10.0 ** -reference.precision)
+
+
+def _finfo(_device):
+    for name in _FLOATS:
+        _same_limits(dtype.finfo(name), name, np.finfo(name))
+    brain = dtype.finfo("bfloat16")
+    largest = float(np.array([0x7F7F0000], np.uint32).view(np.float32)[0])
+    assert (brain.bits, brain.eps, brain.max, brain.min, brain.tiny) == (16, 2.0 ** -7, largest, -largest, 2.0 ** -126)
+    for name in ("int32", "bool", "complex64"):
+        with pytest.raises((TypeError, ValueError), match=name):
+            dtype.finfo(name)
+
+
+def _finfo_record(_device):
+    given = dtype.FInfo(dtype="float16", bits=16, eps=0.5, max=8.0, min=-8.0, tiny=0.25, resolution=0.1)
+    assert given.smallest_normal == given.tiny == 0.25
+    assert [f.name for f in dataclasses.fields(given)] == ["dtype", "bits", "eps", "max", "min", "tiny", "resolution"]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        given.bits = 32
+    assert type(dtype.finfo("float16")) is dtype.FInfo
+
+
+def _itemsize_module(_device):
+    widths = dtype.itemsize
+    for name in _INTS + _FLOATS + ("bool", "complex64", "complex128"):
+        assert widths.itemsize(name) == np.dtype(name).itemsize == widths.itemsize_table()[name]
+    assert widths.itemsize("bfloat16") == 2 and tuple(sorted(widths.itemsize_table())) == dtype.known_dtypes()
+    widths.itemsize_table()["float16"] = 99                                     # a copy: the table is not edited
+    assert widths.itemsize("float16") == 2
+    with pytest.raises((KeyError, ValueError), match="float17"):
+        widths.itemsize("float17")
+    for name in _FLOATS:
+        assert widths.finite_max(name) == float(np.finfo(name).max)
+    assert widths.FP16_MAX == 65504.0
+    for code, name in _SAFETENSORS.items():
+        assert widths.from_safetensors(code) == name.rstrip("_")
+    assert widths.from_autotune_key("fp16") == "float16" and widths.from_autotune_key("int1") == "bool"
+    assert [widths.storage_dtype(n, False) for n in ("float64", "complex128", "float16")] == [
+        "float32", "complex64", "float16"]
+    assert widths.storage_dtype("float64", True) == "float64"
+    assert widths.representation_bytes("float32", 10) == 40 and widths.representation_bytes("float16", 10, split=True) == 40
+
+
+def _kind(_device):
+    letters = {"f": "float", "i": "int", "u": "uint", "b": "bool", "c": "complex"}
+    for name in _INTS + _FLOATS + ("bool", "complex64", "complex128"):
+        assert dtype.kind(name) == letters[np.dtype(name).kind]
+    assert dtype.kind("bfloat16") == "float" and dtype.kind(dtype.DType.int32) == "int"
+
+
+def _canonical_name(_device):
+    for name in _INTS + _FLOATS + ("bool", "complex64"):
+        assert dtype.canonical_name(name) == name
+    assert dtype.canonical_name("half") == "half" and dtype.canonical_name(dtype.DType.bool_) == "bool"
+
+
+def _known_dtypes(_device):
+    known = dtype.known_dtypes()
+    assert type(known) is tuple and list(known) == sorted(set(known))
+    assert {m.name.rstrip("_") for m in dtype.DType} | set(_INTS) <= set(known)
+
+
+def _promoted(_device):
+    assert dtype.promoted(["float16", "float32", "float16"]) == "float32"
+    assert dtype.promoted(["float32", "float64"]) == "float64" and dtype.promoted(["bfloat16", "float32"]) == "float32"
+    for alone in (["float16", "bfloat16"], ["float16"], ["int64", "float16"], ["int64"], []):
+        assert dtype.promoted(alone) is None, alone
+
+
+def _binary_result(_device):
+    for a in _INTS:
+        for b in _INTS:
+            expected = np.promote_types(a, b).name
+            if expected == "float64":                                           # uint64 with a signed integer
+                with pytest.raises(ValueError, match="uint64"):
+                    dtype.binary_result(a, b)
+            else:
+                assert dtype.binary_result(a, b) == expected
+    for a in _FLOATS + ("complex64", "complex128"):
+        for b in _FLOATS + ("complex64", "complex128"):
+            assert dtype.binary_result(a, b) == np.promote_types(a, b).name
+    assert dtype.binary_result("bool", "bool") == "bool"
+    assert dtype.binary_result("float16", "bfloat16") == dtype.binary_result("bfloat16", "float16") == "float32"
+    assert dtype.binary_result("bfloat16", "float32") == "float32"
+    assert dtype.binary_result("int32", "float16") == dtype.binary_result("float16", "int32") == "float16"
+
+
+def _scalar_result(_device):
+    for array, scalar, expected in (
+            ("bool", True, "bool"), ("bool", 3, "int64"), ("int32", 1.5, "float32"), ("bool", 1.5, "float32"),
+            ("int8", 127, "int8"), ("uint8", 255, "uint8"), ("int32", True, "int32"), ("float16", 7, "float16"),
+            ("bfloat16", 2.5, "bfloat16"), ("float64", 2.5, "float64"), ("complex64", 2.5, "complex64"),
+            ("complex128", 1j, "complex128"), ("float16", 1j, "complex64"), ("float32", 1j, "complex64"),
+            ("float64", 1j, "complex128")):
+        assert dtype.scalar_result(array, scalar) == expected, (array, scalar)
+    for array, scalar in (("int8", 128), ("uint8", -1), ("int64", 1 << 63)):
+        with pytest.raises(OverflowError, match=array):
+            dtype.scalar_result(array, scalar)
+    with pytest.raises(TypeError):
+        dtype.scalar_result("float32", "1")
+
+
+def _float_math_input(_device):
+    for name in _INTS + ("bool",):
+        assert dtype.float_math_input(name) == "float32"
+    for name in _FLOATS + ("bfloat16", "complex64"):
+        assert dtype.float_math_input(name) == name
+
+
+def _policy(_device):
+    whole = dtype.Policy()
+    assert (whole.param, whole.compute, whole.output, whole.float32_ops_half_io) == ("float32",) * 3 + (False,)
+    classes = {"float32": ("softmax", "norm"), "lower": ("matmul",), "promote": ("cat",), "float32_half_io": ("norm",),
+               "scalar_fill": ("masked_fill",), "creation_fill": ("full",)}
+    half = dtype.get_policy("float16", classes=classes)
+    assert half.ops("float32") == {"softmax", "norm"} and half.ops("lower") == {"matmul"}
+    with pytest.raises(KeyError, match="no such class"):
+        half.ops("no such class")
+    assert [half.op_class(op) for op in ("softmax", "matmul", "cat", "relu")] == ["float32", "lower", "promote", None]
+    for op, given, expected in (
+            ("softmax", ["float16"], "float32"), ("matmul", ["float32"], "float16"), ("relu", ["float16"], "float16"),
+            ("cat", ["float16", "float32"], "float32"), ("matmul", ["int32", "int64"], "int64"), ("full", [], None)):
+        assert half.compute_dtype(op, given) == expected, op
+    half_io = half.replace(float32_ops_half_io=True)
+    assert half_io.compute_dtype("norm", ["float16"]) == "float16"
+    assert half_io.compute_dtype("softmax", ["float16"]) == "float32" and half.float32_ops_half_io is False
+    assert half.fill_value("masked_fill", -1e9, "float16") == -65504.0
+    assert half.fill_value("full", float("inf"), "float16") == 65504.0
+    assert half.fill_value("full", -1e9, "float32") == -1e9 and half.fill_value("relu", 1e9, "float16") == 1e9
+    assert half.fill_value("full", 1 << 20, "int32") == 1 << 20
+    stated = half.as_dict()
+    assert (stated["param"], stated["compute"], stated["output"]) == ("float16",) * 3
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        half.compute = "float32"
+    with pytest.raises(ValueError, match="int32"):
+        dtype.Policy(compute="int32")
+
+
+def _get_policy(_device):
+    for spec, expected in (("params=float32,compute=float16,output=float32", ("float32", "float16", "float32")),
+                           ("p=float16,c=bfloat16,o=float32", ("float16", "bfloat16", "float32")),
+                           ("bfloat16", ("bfloat16",) * 3)):
+        found = dtype.get_policy(spec)
+        assert type(found) is dtype.Policy and (found.param, found.compute, found.output) == expected
+    with pytest.raises(ValueError, match="weights"):
+        dtype.get_policy("weights=float16")
+
+
+def _policy_module(_device):
+    module = dtype.policy
+    assert module.Policy is dtype.Policy and module.get_policy is dtype.get_policy
+    assert module.CLASSES == ("float32", "lower", "promote", "float32_half_io", "scalar_fill", "creation_fill")
+    shipped = module.default_classes()
+    assert set(shipped) == set(module.CLASSES) and all(shipped.values())
+    assert "softmax" in shipped["float32"] and "matmul" in shipped["lower"] and not shipped["float32"] & shipped["lower"]
+    rows = module.shipped_decode_rows_full_precision()
+    assert type(rows) is int and rows >= 1
+
+
+def _compute_now(_device):
+    with _compute_kept() as before:
+        assert type(before) is dtype.Compute and dtype.compute() is before
+        dtype.set_compute(graph_dtype="float16")
+        assert dtype.compute() == dataclasses.replace(before, graph_dtype="float16") and dtype.compute() is not before
+    assert dtype.compute() == before
+
+
+def _set_compute(_device):
+    with _compute_kept() as before:
+        assert dtype.set_compute(dtype="bfloat16", native_bf16=True) is before
+        during = dtype.set_compute(native_bf16=False)
+        assert (during.dtype, during.native_bf16, dtype.compute().dtype) == ("bfloat16", True, "bfloat16")
+        assert dtype.set_compute(decode_rows_full_precision=3).native_bf16 is False
+        assert dtype.compute().decode_rows_full_precision == 3
+        held = dtype.compute()
+        with pytest.raises(TypeError, match="no_such_field"):
+            dtype.set_compute(no_such_field=1)
+        for refused in (0, -1, 2.5):
+            with pytest.raises(ValueError, match="decode_rows_full_precision"):
+                dtype.set_compute(decode_rows_full_precision=refused)
+        assert dtype.compute() is held                                          # a refusal leaves the record
+
+
+def _has_native_bf16(_device):
+    with _compute_kept():
+        for state in (True, False):
+            dtype.set_compute(native_bf16=state)
+            assert dtype.has_native_bf16() is state
+
+
+def _compute_dtype_set(_device):
+    with _compute_kept() as before:
+        for name in ("float16", "bfloat16", None):
+            assert dtype.set_compute_dtype(name) is None
+            assert dtype.compute() == dataclasses.replace(before, dtype=name)
+
+
+def _compute_dtype_got(_device):
+    with _compute_kept():
+        for name in ("float32", "float16", None):
+            dtype.set_compute(dtype=name)
+            assert dtype.get_compute_dtype() == name
+
+
+def _profile_entry(read, field, allowed):
+    def check(_device):
+        for value in allowed:
+            assert read({"architecture": "card", "precision": {field: value}}) == value
+        for absent in ({"architecture": "card"}, {"architecture": "card", "precision": {field: "sideways"}}):
+            with pytest.raises(ValueError, match=field):
+                read(absent)
+    return check
+
+
+def _attention_weights(_device):
+    _profile_entry(dtype.attention_weights_precision, "attention_weights", ("single", "operand"))(_device)
+    assert dtype.attention_weights_precision({}) in ("single", "operand")       # the library's generic entry
+
+
+def _accumulator_dtype(_device):
+    assert [dtype.contraction_accumulator_dtype(n) for n in ("float16", "bfloat16", "float32", "float64")] == [
+        "float32", "float32", "float32", "float64"]
+    with pytest.raises(ValueError, match="int32"):
+        dtype.contraction_accumulator_dtype("int32")
+
+
+def _accumulator_bytes(_device):
+    for name in _FLOATS + ("bfloat16",):
+        assert dtype.contraction_accumulator_bytes(dtype.itemsize.itemsize(name)) == dtype.itemsize.itemsize(
+            dtype.contraction_accumulator_dtype(name))
+    with pytest.raises(ValueError, match="1-byte"):
+        dtype.contraction_accumulator_bytes(1)
+
+
+def _constant_load(_device):
+    for built, compute, wide, expected in (
+            ("bfloat16", "float16", True, "float16"), ("bfloat16", "bfloat16", True, "bfloat16"),
+            ("bfloat16", "float32", True, "float32"), ("float64", "float16", False, "float32"),
+            ("float64", "float16", True, "float64"), ("complex128", "float32", False, "complex64"),
+            ("int64", "float16", False, "int64"), ("float32", "float16", False, "float32")):
+        assert dtype.constant_load_dtype(built, compute, wide) == expected
+
+
+def _saturate(_device):
+    for name in ("float16", "bfloat16"):
+        top = dtype.finfo(name).max
+        assert dtype.saturate_scalar(1e39, name) == top and dtype.saturate_scalar(-1e39, name) == -top
+        assert dtype.saturate_scalar(1.25, name) == 1.25 and dtype.saturate_scalar(float("-inf"), name) == -math.inf
+        assert math.isnan(dtype.saturate_scalar(math.nan, name)) and dtype.saturate_scalar(True, name) is True
+    assert dtype.saturate_scalar(1e39, "float32") == 1e39
+
+
+def _bits_to_f32(_device):
+    bits, expected = _bf16_values()
+    found = dtype.bf16_bits_to_f32(bits)
+    assert found.dtype == np.float32 and np.array_equal(found.view(np.uint32), expected.view(np.uint32))
+    assert dtype.bf16_bits_to_f32(bits.reshape(256, 256)).shape == (256, 256)
+
+
+def _bits_to_f16(_device):
+    bits, wide = _bf16_values()
+    nan = np.isnan(wide)
+    with np.errstate(over="ignore", invalid="ignore"):
+        expected = wide.astype(np.float16)
+    found = dtype.bf16_bits_to_f16(bits)
+    assert found.dtype == np.float16 and np.array_equal(found[~nan].view(np.uint16), expected[~nan].view(np.uint16))
+    assert np.isnan(found[nan]).all() and np.array_equal(np.signbit(found), np.signbit(wide))
+    held = dtype.bf16_bits_to_f16(bits, saturate=True)
+    past = ~nan & np.isinf(expected)                                    # an infinity included, as documented
+    assert past.any() and np.array_equal(held[past], np.copysign(np.float16(65504), wide[past]).astype(np.float16))
+    assert np.array_equal(held[~nan & ~past], expected[~nan & ~past])
+    out = np.empty(bits.size, np.float16)
+    assert np.shares_memory(dtype.bf16_bits_to_f16(bits, out=out), out)
+    assert np.array_equal(out.view(np.uint16), found.view(np.uint16))
+    fixed = np.empty(bits.size, np.float16)
+    fixed.flags.writeable = False
+    for refused in (np.empty(3, np.float16), np.empty(bits.size, np.float32), fixed):
+        with pytest.raises(ValueError):
+            dtype.bf16_bits_to_f16(bits, out=refused)
+
+
+def _amp_output(_device):
+    for compute, graph, safe, narrowed, built, expected in (
+            ("bfloat16", "bfloat16", False, False, None, "bfloat16"), ("bfloat16", "float32", True, True, None, "float32"),
+            ("bfloat16", "bfloat16", True, False, "float32", "float32"),
+            ("bfloat16", "bfloat16", False, True, "float32", "bfloat16"),
+            ("float16", "float16", False, False, None, "float32"), ("float16", "float16", True, False, None, "float16"),
+            ("float16", "float16", False, True, None, "float16"),
+            ("float16", "float16", True, False, "float32", "float32"),
+            ("float16", "float16", True, True, "float32", "float16")):
+        assert dtype.amp_fp32_output_dtype(compute, graph, safe, narrowed, built) == expected, (compute, graph, safe)
+    with pytest.raises(ValueError):
+        dtype.amp_fp32_output_dtype("float32", "float32", True, True)
+
+
+def _built_name(_device):
+    assert dtype.built_output_dtype_name({"output_dtypes": ["lib.bfloat16", "lib.int64"]}) == "bfloat16"
+    assert dtype.built_output_dtype_name({"output_dtypes": ["float32"]}) == "float32"
+    for silent in (None, {}, {"output_dtypes": []}, {"nested": {"output_dtypes": ["float32"]}}):
+        assert dtype.built_output_dtype_name(silent) is None
+
+
+def _built_complex(_device):
+    assert dtype.built_output_is_complex({"output_dtypes": ["float32", "lib.complex64"]}) is True
+    for real in (None, {}, {"output_dtypes": ["float32"]}, {"op": "view_as_complex", "input_dtypes": ["complex64"]}):
+        assert dtype.built_output_is_complex(real) is False
+
+
+_DTYPE = tuple(DoorInfo.contract("nbxtensor.dtype", name, check) for name, check in (
+    ("parse_dtype", _parse_dtype), ("dtype_size", _dtype_size), ("itemsize", _itemsize_module), ("kind", _kind),
+    ("canonical_name", _canonical_name), ("known_dtypes", _known_dtypes), ("promoted", _promoted),
+    ("binary_result", _binary_result), ("scalar_result", _scalar_result), ("float_math_input", _float_math_input),
+    ("Policy", _policy), ("get_policy", _get_policy), ("policy", _policy_module), ("compute", _compute_now),
+    ("set_compute", _set_compute), ("has_native_bf16", _has_native_bf16), ("set_compute_dtype", _compute_dtype_set),
+    ("get_compute_dtype", _compute_dtype_got), ("Compute", _compute),
+    ("attention_operand_alignment", _profile_entry(dtype.attention_operand_alignment, "attention_operands",
+                                                   ("narrowest", "widest"))),
+    ("attention_weights_precision", _attention_weights), ("contraction_accumulator_dtype", _accumulator_dtype),
+    ("contraction_accumulator_bytes", _accumulator_bytes), ("constant_load_dtype", _constant_load),
+    ("saturate_scalar", _saturate), ("bf16_bits_to_f32", _bits_to_f32), ("bf16_bits_to_f16", _bits_to_f16),
+    ("amp_fp32_output_dtype", _amp_output), ("built_output_dtype_name", _built_name),
+    ("built_output_is_complex", _built_complex),
+)) + (
+    DoorInfo.contract("nbxtensor", "DType", _dtype_members, aliases=[("nbxtensor.dtype", "DType")]),
+    DoorInfo.contract("nbxtensor", "finfo", _finfo, aliases=[("nbxtensor.dtype", "finfo")]),
+    DoorInfo.contract("nbxtensor.dtype", "FInfo", _finfo_record, aliases=[("nbxtensor.dtype", "FloatLimits")]),
+)
+
+
+# ---- nbxtensor.random -----------------------------------------------------------------------------------------------
+class _Words:
+    """The reference of every seeded host draw, written from the published algorithm: MT19937's 32-bit words as NumPy's
+    own generator gives them, and the three laws of the CPU generator the contract names."""
+
+    def __init__(self, seed):
+        self.source = np.random.RandomState(seed & 0xFFFFFFFF)
+
+    def words(self, count):
+        return self.source.randint(0, 1 << 32, size=count, dtype=np.uint32)
+
+    def uniform(self, count):
+        return (self.words(count) & 0xFFFFFF).astype(np.float32) / np.float32(1 << 24)
+
+    def normal(self, count):
+        """Box-Muller over blocks of sixteen uniforms, the last block redrawn whole when the count is no multiple."""
+        assert count >= 16
+        drawn = self.uniform(count).astype(np.float64)
+
+        def block(u):
+            radius, angle = np.sqrt(-2.0 * np.log(1.0 - u[:8])), 2.0 * np.pi * u[8:]
+            return np.concatenate([radius * np.cos(angle), radius * np.sin(angle)])
+        for start in range(0, count - 15, 16):
+            drawn[start:start + 16] = block(drawn[start:start + 16])
+        if count % 16:
+            drawn[-16:] = block(self.uniform(16).astype(np.float64))
+        return drawn
+
+
+@contextlib.contextmanager
+def _run_seed(seed):
+    """The run stream armed on `seed`, disarmed at the end."""
+    random.set_run_seed(seed)
+    try:
+        yield
+    finally:
+        random.set_run_seed(None)
+
+
+def _generator(_device):
+    source, reference = random.Generator(42), _Words(42)
+    assert source.initial_seed == 42 and source.algorithm == "mt19937"
+    for count in (16, 4096, 100):                                               # one stream, continued call after call
+        found = source.normal((count,))
+        assert found.dtype == np.float32 and np.abs(found - reference.normal(count)).max() < 2e-6
+    found = source.uniform((3, 7))
+    assert found.dtype == np.float32 and np.array_equal(found.ravel(), reference.uniform(21))
+    found = source.integers(-5, 12, (1000,))
+    assert found.dtype == np.int64 and np.array_equal(found, -5 + (reference.words(1000) % 17).astype(np.int64))
+    for low, high in ((3, 3), (4, 3), (0, 1 << 32)):
+        with pytest.raises(ValueError):
+            source.integers(low, high, (1,))
+    for refused in ("42", 4.2, None, True):
+        with pytest.raises(TypeError):
+            random.Generator(refused)
+
+
+def _mt_randn(_device):
+    for seed, extents in ((0, (16,)), (42, (4, 5, 3)), (2 ** 32 - 1, (1, 4, 64, 64))):
+        found = random.mt_randn(seed, extents)
+        assert found.shape == extents and found.dtype == np.float32
+        assert np.abs(found.ravel() - _Words(seed).normal(found.size)).max() < 2e-6
+        assert np.array_equal(found, random.mt_randn(seed, extents))
+    assert random.mt_randn(1, (3,)).shape == (3,) and random.mt_randn(1, (16,), "float16").dtype == np.float16
+    assert random.mt_randn(1, (16,), "bfloat16").dtype == np.uint16             # as its patterns
+
+
+def _set_run_seed(_device):
+    with _run_seed(7):
+        first = (random.next_seed(), random.next_normal((20,)), random.next_seed())
+        random.set_run_seed(7)                                                  # the counter and the generator restart
+        again = (random.next_seed(), random.next_normal((20,)), random.next_seed())
+        assert (first[0], first[2]) == (again[0], again[2]) and np.array_equal(first[1], again[1])
+        random.set_run_seed(8)
+        assert random.next_seed() != first[0]
+    assert random.active() is False
+
+
+def _active(_device):
+    assert random.active() is False
+    with _run_seed(0):                                                          # zero is a seed
+        assert random.active() is True
+    assert random.active() is False
+
+
+def _splitmix64(seed, counter):
+    mask = (1 << 64) - 1
+    x = (seed * 0x9E3779B97F4A7C15 + counter * 0xBF58476D1CE4E5B9) & mask
+    x = ((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9) & mask
+    x = ((x ^ (x >> 27)) * 0x94D049BB133111EB) & mask
+    return (x ^ (x >> 31)) & 0x7FFFFFFF
+
+
+def _next_seed(_device):
+    with _run_seed(42):
+        found = [random.next_seed() for _ in range(64)]
+    first = 0 if found[0] == _splitmix64(42, 0) else 1
+    assert found == [_splitmix64(42, first + i) for i in range(64)] and len(set(found)) == 64
+    with pytest.raises(RuntimeError):
+        random.next_seed()
+
+
+def _stream_draw(draw, expected, tolerance):
+    """`draw` continues one generator, the run seed's own, and is refused when no run seed is armed."""
+    def check(_device):
+        reference = _Words(42)
+        with _run_seed(42):
+            for extents in ((4, 8), (100,)):
+                found = draw(extents)
+                assert found.shape == extents and found.dtype == np.float32
+                assert np.abs(found.ravel() - expected(reference, found.size)).max() <= tolerance
+        with pytest.raises(RuntimeError):
+            draw((1,))
+    return check
+
+
+def _init_draw(device):
+    _stream_draw(random.init_draw, _Words.normal, 2e-6)(device)
+    with _run_seed(5):
+        assert random.init_draw((32,), "float16").dtype == np.float16
+        random.set_run_seed(5)
+        noise = random.init_draw((32,))
+        random.set_run_seed(5)
+        assert np.array_equal(random.next_normal((32,)), noise)                 # one generator serves both
+
+
+def _softmax(logits):
+    shifted = np.exp(logits - logits.max())
+    return shifted / shifted.sum()
+
+
+def _seeded_stream(_device):
+    logits = np.log(np.array([0.5, 0.3, 0.15, 0.05]))
+    stream, twin = random.SeededDrawStream(3), random.SeededDrawStream(3)
+    drawn = [int(stream.draw(logits.copy(), 1.0, 0, 1.0, [], 1.0)) for _ in range(4000)]
+    assert drawn == [int(twin.draw(logits.copy(), 1.0, 0, 1.0, [], 1.0)) for _ in range(4000)]
+    assert stream.draws == 4000 and np.abs(np.bincount(drawn, minlength=4) / 4000 - np.exp(logits)).max() < 0.03
+    assert int(stream.draw(logits.copy(), 0.0, 0, 1.0, [], 1.0)) == 0 and stream.draws == 4000   # greedy draws nothing
+    assert {int(stream.draw(logits.copy(), 1.0, 2, 1.0, [], 1.0)) for _ in range(200)} == {0, 1}
+    assert {int(stream.draw(logits.copy(), 1.0, 0, 0.4, [], 1.0)) for _ in range(50)} == {0}
+    assert int(stream.draw(np.array([2.0, 1.9]), 0.0, 0, 1.0, [0], 2.0)) == 1   # the seen id is penalised
+    for unusable in ([0.0, math.nan], [0.0, math.inf], [-math.inf, -math.inf]):
+        with pytest.raises(errors.UnusableDistribution):
+            stream.draw(np.array(unusable), 1.0, 0, 1.0, [], 1.0)
+
+
+def _seeded_gaussian(_device):
+    found = random.seeded_gaussian(11, (3, 50))
+    assert found.dtype == np.float32
+    assert np.array_equal(found, np.random.default_rng(11).standard_normal((3, 50), dtype=np.float32))
+
+
+def _id_draw(draw):
+    """One id from a host row: greedy at temperature 0, the penalty first, else the nucleus' softmax law."""
+    def check(_device):
+        logits = np.log(np.array([0.5, 0.3, 0.15, 0.05]))
+        assert draw(logits.copy(), 0.0) == 0
+        assert draw(np.array([2.0, 1.9, -1.0]), 0.0, seen_ids=[0], repetition_penalty=2.0) == 1
+        rng = np.random.default_rng(1)
+        drawn = [draw(logits.copy(), 2.0, rng=rng) for _ in range(4000)]
+        assert np.abs(np.bincount(drawn, minlength=4) / 4000 - _softmax(logits / 2.0)).max() < 0.03
+        assert {draw(logits.copy(), 1.0, top_p=0.7, rng=rng) for _ in range(200)} == {0, 1}
+        again = np.random.default_rng(1)
+        assert drawn[:50] == [draw(logits.copy(), 2.0, rng=again) for _ in range(50)]
+    return check
+
+
+def _masked_draw(device):
+    _id_draw(random.draw_from_masked_logits)(device)
+    rng, logits = np.random.default_rng(2), np.log(np.array([0.5, 0.3, 0.15, 0.05]))
+    kept = {random.draw_from_masked_logits(logits.copy(), 1.0, min_p=0.4, rng=rng) for _ in range(300)}
+    assert kept == {0, 1}                                                       # under 0.4 of the largest: cut
+
+
+def _repetition_penalty(_device):
+    logits = np.array([2.0, -2.0, 1.0, 0.0])
+    found = random.apply_repetition_penalty(logits, [0, 1, 1, 3, 99, -7], 2.0)
+    assert np.array_equal(found, [1.0, -4.0, 1.0, 0.0]) and np.shares_memory(found, logits)
+
+
+@contextlib.contextmanager
+def _pin(value):
+    """`NBX_FORCE_RAND_SEED` at `value` (None: absent), as it was at the end."""
+    before = os.environ.pop("NBX_FORCE_RAND_SEED", None)
+    if value is not None:
+        os.environ["NBX_FORCE_RAND_SEED"] = value
+    try:
+        yield
+    finally:
+        os.environ.pop("NBX_FORCE_RAND_SEED", None)
+        if before is not None:
+            os.environ["NBX_FORCE_RAND_SEED"] = before
+
+
+def _pinned_seed(_device):
+    for value, expected in ((None, None), ("", None), ("17", 17), ("yes", 1234)):
+        with _pin(value):
+            assert random.pinned_seed() == expected
+
+
+def _pinned_normal(_device):
+    with _pin("17"):
+        found = random.pinned_normal((4, 9))
+    assert found.dtype == np.float32
+    assert np.array_equal(found, np.random.RandomState(17).standard_normal((4, 9)).astype(np.float32))
+
+
+def _rng_state(device):
+    random.manual_seed(5, device)
+    state = random.device_rng_state(device)
+    assert type(state) is nt.Tensor and tuple(state.shape) == (2,) and dtype.canonical_name(state.dtype) == "int64"
+    assert state.numpy().tolist() == [5, 0]
+    assert random.device_rng_state(device).data_ptr() == state.data_ptr()       # persistent: one address
+
+
+def _manual_seed(device):
+    address = random.device_rng_state(device).data_ptr()
+    draws = []
+    for seed in (5, 6, 5, (1 << 31) + 5):
+        assert random.manual_seed(seed, device) is None
+        state = random.device_rng_state(device)
+        assert state.data_ptr() == address and state.numpy().tolist() == [seed % (1 << 31), 0]
+        draws.append((nt.rand((64,), device=device).numpy(), nt.rand((64,), device=device).numpy()))
+        assert random.device_rng_state(device).numpy()[1] > 0                   # the draws advance the offset
+    for one, other in ((0, 2), (0, 3)):
+        assert all(np.array_equal(a, b) for a, b in zip(draws[one], draws[other]))
+    assert not np.array_equal(draws[0][0], draws[1][0]) and not np.array_equal(draws[0][0], draws[0][1])
+
+
+def _graph_capturable(_device):
+    with _pin(None):
+        assert random.is_rng_graph_capturable() is True
+        with _run_seed(1):
+            assert random.is_rng_graph_capturable() is False
+    with _pin("3"):
+        assert random.is_rng_graph_capturable() is False
+
+
+_RANDOM = tuple(DoorInfo.contract("nbxtensor.random", name, check) for name, check in (
+    ("Generator", _generator), ("mt_randn", _mt_randn), ("set_run_seed", _set_run_seed), ("active", _active),
+    ("next_seed", _next_seed), ("next_normal", _stream_draw(random.next_normal, _Words.normal, 2e-6)),
+    ("next_uniform", _stream_draw(random.next_uniform, _Words.uniform, 0.0)), ("init_draw", _init_draw),
+    ("SeededDrawStream", _seeded_stream), ("seeded_gaussian", _seeded_gaussian),
+    ("draw_from_probabilities", _id_draw(random.draw_from_probabilities)), ("draw_from_masked_logits", _masked_draw),
+    ("apply_repetition_penalty", _repetition_penalty), ("pinned_seed", _pinned_seed), ("pinned_normal", _pinned_normal),
+)) + (
+    DoorInfo.contract("nbxtensor.random", "device_rng_state", _rng_state, requires_device=True),
+    DoorInfo.contract("nbxtensor", "manual_seed", _manual_seed, aliases=[("nbxtensor.random", "manual_seed")],
+                      requires_device=True),
+    DoorInfo.contract("nbxtensor", "is_rng_graph_capturable", _graph_capturable,
+                      aliases=[("nbxtensor.random", "is_rng_graph_capturable")]),
+)
+
+
+TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + (
     DoorInfo.contract("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
     DoorInfo.contract("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
-    DoorInfo.contract("nbxtensor.dtype", "Compute", _compute),
 )
