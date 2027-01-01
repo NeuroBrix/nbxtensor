@@ -166,7 +166,7 @@ needed: see [Install on AMD / Intel GPUs](#install-on-amd--intel-gpus).
 or Intel GPU on the PCI bus, whether its runtime library and its Triton backend are installed - with the vendor's
 install commands when one is not.
 
-**From the NeuroBrix repository** (contributors): `pip install -e nbxtensor`.
+**From a clone of this repository** (contributors): `pip install -e .` from the repository's root.
 
 **macOS (Metal).** PyPI publishes no Triton for macOS. `install-metal` installs NeuroBrix's Triton
 build for Apple GPUs, [NeuroBrix/triton-ext](https://github.com/NeuroBrix/triton-ext) (Triton built with

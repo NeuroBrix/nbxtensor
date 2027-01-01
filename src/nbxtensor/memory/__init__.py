@@ -305,7 +305,7 @@ def weight_arenas():
     return WeightArenas()
 
 
-#: the application's door to the library's memory, as `torch.cuda`'s memory functions (resolved where they live)
+#: the application's door to the library's memory (resolved where they live)
 __all__ = ["set_limit", "set_allocator_limit", "release_weights", "pin_host_buffer", "unpin_host_buffer",
            "gather_and_pin", "host_tensor_bytes", "pin_host_tensors", "join_weights", "bind_tied", "tied_params", "weight_bytes",
            "pool_enabled", "pool_parked_cap_bytes", "pool_fit_slack", "bytes_in_use", "bytes_peak",
@@ -322,7 +322,8 @@ __all__ = ["set_limit", "set_allocator_limit", "release_weights", "pin_host_buff
            "KV_STAGE_BYTES", "kv_stage_bytes", "VALID_KV_QUANT_MODES",
            "DeferredFrees", "arena_layout", "tensor_nbytes", "keys_seq_major", "one_head_per_group",
            "held_ids", "chunk_rows", "host_memory_state", "oom_advice",
-           "shadow_launch", "spill_bytes_per_position", "kv_host_tier", "KVSession", "block_upload", "pool_simulate",
+           "shadow_launch", "spill_bytes_per_position", "kv_host_tier", "HostPagePool", "PrefixIndex",
+           "host_tier_pages", "sequence_pages", "KVSession", "block_upload", "pool_simulate",
            "chunk_rule", "paged_kv"]
 
 
@@ -376,6 +377,9 @@ def __getattr__(name):
     if name == "kv_host_tier":
         import importlib as _imp
         return _imp.import_module("nbxtensor.memory.kv_host_tier")
+    if name in ("HostPagePool", "PrefixIndex", "host_tier_pages", "sequence_pages"):
+        from nbxtensor.memory import kv_host_tier as _tier
+        return getattr(_tier, name)
     if name == "KVSession":
         from nbxtensor.memory.kv_session import KVSession as _cls
         return _cls

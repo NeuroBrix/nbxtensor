@@ -1,6 +1,6 @@
-"""`addmm` reads its bias N columns wide: one number ([], [1], [1, 1]), or one per row ([M, 1]) at the few rows served
-one by one, is spread over the N columns as `aten::addmm` does; any other width is refused, the shape and N named, by
-the wrapper and by its cost alike.
+"""`addmm` reads its bias N columns wide: one number ([], [1], [1, 1]), or one per row ([M, 1]), is spread over the N
+columns, and a bias of a row per row ([M, N]) is read at every M; any other width is refused,
+the shape and N named, by the wrapper and by its cost alike.
 
 What this test would do if the code were wrong: a bias of one number handed to the kernel as it is makes it read the
 elements that follow in the buffer, set here to a value no result can hide (red); a bias of K numbers with K neither 1
@@ -36,7 +36,7 @@ def _bias(shape, dtype):
 @pytest.mark.parametrize("dtype", [np.float32, np.float16])
 @pytest.mark.parametrize("beta, alpha", [(1.0, 1.0), (0.5, 2.0)])
 @pytest.mark.parametrize("M, shape", [(M, s) for M in (1, 3, 4, 5, 33) for s in ((), (1,), (1, 1), (N,), (1, N))]
-                         + [(M, (M, c)) for M in (3, 4) for c in (1, N)])
+                         + [(M, (M, c)) for M in (3, 4, 5, 33, 200) for c in (1, N)])
 def test_a_bias_is_spread_over_the_columns(M, shape, beta, alpha, dtype):
     rng = np.random.default_rng(5)
     a, b = (rng.integers(-3, 4, s).astype(dtype) for s in ((M, K), (K, N)))     # whole numbers: every width is exact
@@ -52,9 +52,7 @@ def test_a_bias_is_spread_over_the_columns(M, shape, beta, alpha, dtype):
     (3, (1, 2), "2 columns, the product N = 6"), (33, (1, 7), "7 columns, the product N = 6"),
     (3, (3, 5), "5 columns, the product N = 6"), (33, (0,), "0 columns, the product N = 6"),
     (3, (2, 6), "does not spread over a product [3, 6]"), (33, (2, 1), "does not spread over a product [33, 6]"),
-    (3, (1, 1, 6), "does not spread over a product [3, 6]"),
-    (33, (33, 1), "per-row bias (33, 1) is served at M <= 4 only"),
-    (5, (5, 6), "per-row bias (5, 6) is served at M <= 4 only")])
+    (3, (1, 1, 6), "does not spread over a product [3, 6]")])
 def test_another_shape_is_refused_by_the_product_and_by_its_cost(M, shape, says, monkeypatch):
     monkeypatch.setattr(W._core, "_ensure_cuda", lambda t: t)
     monkeypatch.setattr(W._core, "_compute", lambda: SimpleNamespace(native_bf16=False))
