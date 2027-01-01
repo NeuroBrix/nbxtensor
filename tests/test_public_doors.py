@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+from collections.abc import Mapping
 
 import numpy as np
 import pytest
@@ -50,6 +51,8 @@ def _given(value, ordinal):
         return nt.Tensor.from_numpy(value, device=where)
     if isinstance(value, (list, tuple)):
         return type(value)(_given(v, ordinal) for v in value)
+    if isinstance(value, Mapping):
+        return {k: _given(v, ordinal) for k, v in value.items()}
     return value
 
 
@@ -93,7 +96,7 @@ def _device_needed(ordinal):
 def _run(path, sample, dtype, ordinal):
     door, want = door_function(path), sample.reference_fn_or_value
     args = _given(tuple(sample.args_np), ordinal)
-    kwargs = {k: _given(v, ordinal) for k, v in sample.kwargs_np.items()}
+    kwargs = _given(sample.kwargs_np, ordinal)
     if sample.expected_error is not None:
         refusal = sample.expected_error
         kind, text = refusal if isinstance(refusal, tuple) else (refusal, "")
