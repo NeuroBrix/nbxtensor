@@ -11,7 +11,7 @@ from nbxtensor.dtype.nbx_dtype import DType, dtype_size
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, max_linear_offset
-from nbxtensor.dtype.itemsize import canonical_name
+from nbxtensor.dtype.itemsize import canonical_name, kind
 from nbxtensor.dtype.promotion import binary_result, float_math_input
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
@@ -209,8 +209,25 @@ from nbxtensor._impl.ops import wrappers as _core
 
 def mse_loss_wrapper(input, target,
                      reduction: int = 1) :
-    """MSE Loss. reduction: 0=none, 1=mean, 2=sum."""
+    """MSE Loss of two real floating tensors broadcast to one shape, in `input`'s dtype. reduction: 0=none, 1=mean,
+    2=sum. Over no element at all: an empty tensor, NaN (0 / 0) and 0."""
     import math
+    for name, t in (("input", input), ("target", target)):
+        if kind(canonical_name(t._dtype)) != "float":
+            raise TypeError(f"mse_loss: {name} holds {canonical_name(t._dtype)}; a squared error is taken between real "
+                            f"floating tensors: cast it first")
+    try:
+        shape = tuple(broadcast_shapes(tuple(input.shape), tuple(target.shape)))
+    except (ValueError, RuntimeError) as refused:
+        raise ValueError(f"mse_loss: an input of shape {tuple(input.shape)} and a target of shape "
+                         f"{tuple(target.shape)} do not broadcast to one shape") from refused
+    _core.refuse_apart("mse_loss", input=input, target=target)
+    if math.prod(shape) == 0:
+        if reduction == 0:
+            return _nt.empty(shape, dtype=input.nbx_dtype, device=input.device)
+        from nbxtensor.functional.creation import full
+        return full([], float("nan") if reduction == 1 else 0.0, dtype=input.nbx_dtype, device=input.device)
+    input, target = (t if tuple(t.shape) == shape else t.expand(*shape) for t in (input, target))
     input, target = input.contiguous(), target.contiguous()
     if reduction == 0:
         output = _nt.empty_like(input)

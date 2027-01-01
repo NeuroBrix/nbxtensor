@@ -144,12 +144,16 @@ def repeat_interleave(input, repeats=None, dim=None, *, output_size=None):
 
 
 def pixel_shuffle(input, upscale_factor):
-    """[*, C*r*r, H, W] rearranged to [*, C, H*r, W*r], r = `upscale_factor` (op `pixel_shuffle`)."""
+    """[*, C*r*r, H, W] rearranged to [*, C, H*r, W*r], r = `upscale_factor` (op `pixel_shuffle`). Any number of leading
+    dimensions, none included, and no element at all are taken; fewer than three dimensions, a factor that is not a
+    whole number of at least 1, or channels r*r does not divide are a ValueError."""
     return _op("pixel_shuffle")(input, upscale_factor)
 
 
 def pixel_unshuffle(input, downscale_factor):
-    """[*, C, H*r, W*r] rearranged to [*, C*r*r, H, W], r = `downscale_factor` (op `pixel_unshuffle`)."""
+    """[*, C, H*r, W*r] rearranged to [*, C*r*r, H, W], r = `downscale_factor` (op `pixel_unshuffle`). Any number of
+    leading dimensions, none included, and no element at all are taken; fewer than three dimensions, a factor that is
+    not a whole number of at least 1, or a height or width r does not divide are a ValueError."""
     return _op("pixel_unshuffle")(input, downscale_factor)
 
 

@@ -551,8 +551,28 @@ def broadcast_tensors_wrapper(*tensors):
 # PHASE 5 - spatial, RNG, remaining wrappers
 # ===========================================================================
 
+def _pixel_factor(op, factor) -> int:
+    """The factor of a pixel (un)shuffle: a whole number of at least one."""
+    import operator
+    try:
+        r = 0 if isinstance(factor, bool) else operator.index(factor)
+    except TypeError:
+        r = 0
+    if r < 1:
+        raise ValueError(f"{op}: the factor is {factor!r}; it is a whole number of at least 1")
+    return r
+
+
+def _pixel_sizes(op, x):
+    """(leading shape, its count of images, C, H, W) of a tensor [..., C, H, W]."""
+    if x.ndim < 3:
+        raise ValueError(f"{op}: a tensor of shape {tuple(x.shape)}; it has at least three dimensions, [..., C, H, W]")
+    *lead, C, H, W = tuple(x.shape)
+    return tuple(lead), math.prod(lead), C, H, W
+
+
 def pixel_shuffle_wrapper(x, upscale_factor: int) :
-    """Pixel shuffle: [N,C*r*r,H,W] -> [N,C,H*r,W*r].
+    """Pixel shuffle: [...,C*r*r,H,W] -> [...,C,H*r,W*r].
 
     If `x` is a `BroadcastClonePyroxy` (returned by an upstream intercepted
     aten.clone whose input is an NBX expand stride-0 view), reads through
@@ -564,13 +584,18 @@ def pixel_shuffle_wrapper(x, upscale_factor: int) :
     if isinstance(x, BroadcastClonePyroxy):
         return _pixel_shuffle_broadcast_aware(x, upscale_factor)
 
-    N, C_in, H, W = x.shape
-    r = upscale_factor
+    r = _pixel_factor("pixel_shuffle", upscale_factor)
+    lead, N, C_in, H, W = _pixel_sizes("pixel_shuffle", x)
+    if C_in % (r * r):
+        raise ValueError(f"pixel_shuffle: {C_in} channels in a tensor of shape {tuple(x.shape)}; the factor {r} spreads "
+                         f"them by {r * r}, which does not divide them")
     C_out = C_in // (r * r)
     OH, OW = H * r, W * r
-    x = x.contiguous()
-    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total = N * C_out * OH * OW
+    if total == 0:
+        return _nt.empty(lead + (C_out, OH, OW), device=x.device, dtype=x.nbx_dtype)
+    x = x.contiguous().reshape(N, C_in, H, W)
+    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.nbx_dtype)
     grid = _ew._1d_grid(total)
     set_device(x)
     pixel_shuffle_kernel[grid](
@@ -578,7 +603,7 @@ def pixel_shuffle_wrapper(x, upscale_factor: int) :
         C_out, H, W, r, OH, OW,
         *x.stride(), *output.stride(),
         **_ew_meta(total))
-    return output
+    return output.reshape(lead + (C_out, OH, OW))
 
 
 def _pixel_shuffle_broadcast_aware(proxy, upscale_factor: int):
@@ -634,14 +659,19 @@ def _pixel_shuffle_broadcast_aware(proxy, upscale_factor: int):
 
 
 def pixel_unshuffle_wrapper(x, downscale_factor: int) :
-    """Pixel unshuffle: [N,C,H*r,W*r] -> [N,C*r*r,H,W]."""
-    N, C, IH, IW = x.shape
-    r = downscale_factor
+    """Pixel unshuffle: [...,C,H*r,W*r] -> [...,C*r*r,H,W]."""
+    r = _pixel_factor("pixel_unshuffle", downscale_factor)
+    lead, N, C, IH, IW = _pixel_sizes("pixel_unshuffle", x)
+    if IH % r or IW % r:
+        raise ValueError(f"pixel_unshuffle: an image of {IH} by {IW} in a tensor of shape {tuple(x.shape)}; the factor "
+                         f"{r} divides both its height and its width")
     C_out = C * r * r
     OH, OW = IH // r, IW // r
-    x = x.contiguous()
-    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total = N * C_out * OH * OW
+    if total == 0:
+        return _nt.empty(lead + (C_out, OH, OW), device=x.device, dtype=x.nbx_dtype)
+    x = x.contiguous().reshape(N, C, IH, IW)
+    output = _nt.empty((N, C_out, OH, OW), device=x.device, dtype=x.nbx_dtype)
     grid = _ew._1d_grid(total)
     set_device(x)
     pixel_unshuffle_kernel[grid](
@@ -649,7 +679,7 @@ def pixel_unshuffle_wrapper(x, downscale_factor: int) :
         C, IH, IW, r, C_out, OH, OW,
         *x.stride(), *output.stride(),
         **_ew_meta(total))
-    return output
+    return output.reshape(lead + (C_out, OH, OW))
 
 
 # ===========================================================================
