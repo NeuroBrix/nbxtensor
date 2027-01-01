@@ -23,7 +23,7 @@ COMPUTES = frozenset("""
 
 REFUSES = frozenset("""
     adaptive_avg_pool2d adaptive_avg_pool2d.tiled addmv addr attention.flash.forward attention.flash_m8n8k4
-    attention.flash_m8n8k4.mma_frag avg_pool2d.forward baddbmm batch_norm.forward col2im conv2d.bias_inplace
+    attention.flash_m8n8k4.mma_frag avg_pool2d.forward baddbmm batch_norm.forward col2im
     conv2d.forward conv2d_m8n8k4 conv2d_m8n8k4.gather conv_depthwise2d conv_depthwise2d.bias conv_transpose2d
     conv_transpose2d.col2im1d conv_transpose2d.col2im2d decode_attn_vec.round_q decode_attn_vec.split
     depthwise_conv2d dequant_gemv.dequant_int4 dequant_gemv.gemv_ref dequant_gemv.int4 dft.idft_c2r_matrix

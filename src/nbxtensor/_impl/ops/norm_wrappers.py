@@ -215,9 +215,14 @@ _WNORM_BM, _WNORM_BN = 64, 256           # weight_norm
 def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
     """LayerNorm matching ATen native_layer_norm signature.
 
-    Returns (output, mean, rstd).
+    Returns (output, mean, rstd): the two statistics hold one value per row, at the shape of `x` with every normalized
+    axis of size 1.
     """
     _core.refuse_apart("layer_norm", input=x, weight=weight, bias=bias)
+    stats_shape = (*x.shape[:x.ndim - len(normalized_shape)], *([1] * len(normalized_shape)))
+    if x.numel() == 0:                                 # no row, or rows of nothing, whose mean is not a number
+        nothing = [_nt.empty(stats_shape, dtype=DType.float32, device=x.device).fill_(float("nan")) for _ in range(2)]
+        return (_nt.empty_like(x), *nothing)
     # Flatten to [batch, feat] for the kernel
     feat_dim = 1
     for s in normalized_shape:
@@ -230,7 +235,7 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
     inv_std = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
 
     has_weight = weight is not None
-    has_bias = bias is not None and has_weight
+    has_bias = bias is not None
 
     # rows per program and warps: the certified configuration of this key (workstream 1), the rows' bucket from the
     # launcher's own `bucket_of` - the key the derived census forms (`launch_keys.layer_norm_launches`)
@@ -247,7 +252,7 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
         add_bias=has_bias,
         save_stats=True,
     )
-    return output_2d.view_as(x), mean, inv_std
+    return output_2d.view_as(x), mean.view(stats_shape), inv_std.view(stats_shape)
 
 
 def layer_norm_wrapper(x, normalized_shape, weight=None, bias=None, eps=1e-5,
@@ -368,9 +373,9 @@ def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None):
     dtype = _core._reduction_dtype("norm", dtype)
     if dtype is not None and x.nbx_dtype != dtype:
         x = x.to(dtype)
+    _core._refuse_whole_numbers("norm", x)
     if x.numel() == 0:
-        root = _red.real_dtype_of(x) if x.is_floating_point() or x.is_complex() else DType.float32
-        return _red.reduction_of_nothing("norm", x, dim, keepdim, root, 0)
+        return _red.reduction_of_nothing("norm", x, dim, keepdim, _red.real_dtype_of(x), 0)
     return _ew.sqrt_wrapper(_red.sum_wrapper(_ew.mul(x, x), dim=dim, keepdim=keepdim))
 
 
@@ -495,12 +500,9 @@ def batch_norm_wrapper(
 
 
 def linalg_norm_wrapper(x, ord=None, dim=None, keepdim: bool = False, dtype=None):
-    """General norm (aten::linalg_norm): maps ord=None or 'fro' to L2 vector norm."""
+    """General norm (aten::linalg_norm): maps ord=None or 'fro' to L2 vector norm, the input cast to `dtype` first."""
     eff_ord = 2.0 if (ord is None or ord == "fro") else ord
-    out = vector_norm_wrapper(x, ord=eff_ord, dim=dim, keepdim=keepdim)
-    if dtype is not None:
-        out = out.to(dtype)
-    return out
+    return vector_norm_wrapper(x, ord=eff_ord, dim=dim, keepdim=keepdim, dtype=dtype)
 
 
 def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False, dtype=None) :
@@ -511,7 +513,7 @@ def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False, dtype=None
     dtype = _core._reduction_dtype("linalg_vector_norm", dtype)
     if dtype is not None and x.nbx_dtype != dtype:
         x = x.to(dtype)
-    _core._refuse_a_boolean("vector_norm", x)
+    _core._refuse_whole_numbers("vector_norm", x)
     if x.numel() == 0:
         # the largest and the smallest magnitude of nothing do not exist; any other order is a root of an empty sum
         if float(ord) < 0 or float(ord) == float("inf"):

@@ -30,6 +30,7 @@ def conv_transpose2d_kernel(
     input_ptr,       # (N, C_in, IH, IW) contiguous
     weight_ptr,      # (C_in, C_out/groups, KH, KW) contiguous
     output_ptr,      # (N, C_out, OH, OW) contiguous
+    bias_ptr,        # (C_out,) contiguous, None without HAS_BIAS
     N, C_in, IH, IW,
     C_out, KH, KW,
     OH, OW,
@@ -38,15 +39,17 @@ def conv_transpose2d_kernel(
     dil_h, dil_w,
     C_in_per_g, C_out_per_g,
     BLOCK_SIZE: tl.constexpr,
+    HAS_BIAS: tl.constexpr = False,
 ):
     """Scatter-based transposed convolution kernel (groups + dilation aware).
 
     Each program computes a block of output pixels for one (batch, out_channel).
     For each output pixel (oh, ow), it iterates over the (c_in, kh, kw) of the
     output channel's group and checks if the corresponding input pixel exists
-    (integer division constraint). Weight layout matches PyTorch ConvTranspose:
+    (integer division constraint). Weight layout is the transposed one:
     (C_in, C_out/groups, KH, KW). groups=1 (C_in_per_g=C_in, C_out_per_g=C_out)
-    reduces exactly to the original full-sum behaviour.
+    reduces exactly to the original full-sum behaviour. The bias is added in the
+    fp32 accumulator: the store is the one rounding.
     """
     # pid_0 = n * C_out + co
     pid_nc = tl.program_id(0).to(tl.int64)
@@ -56,7 +59,7 @@ def conv_transpose2d_kernel(
     co = pid_nc % C_out
 
     # Group mapping: which input-channel block + local out-channel index this
-    # output channel belongs to (PyTorch grouped-ConvTranspose semantics).
+    # output channel belongs to (groups split both channel axes into equal runs).
     group = co // C_out_per_g
     co_local = co % C_out_per_g
     ci_start = group * C_in_per_g
@@ -125,6 +128,9 @@ def conv_transpose2d_kernel(
 
                 acc += tl.where(valid, in_val * w_val, 0.0)
 
+    if HAS_BIAS:
+        acc += tl.load(bias_ptr + co).to(tl.float32)
+
     # Store output[n, co, oh, ow]
     out_offset = (
         n * (C_out * OH * OW)
@@ -132,6 +138,11 @@ def conv_transpose2d_kernel(
         + out_offsets
     )
     tl.store(output_ptr + out_offset, acc, mask=out_mask)
+
+
+def _bias_of(S, C_out):
+    """The bias operand of a synthetic overlap-add: one element per output channel, None for a variant without one."""
+    return S.buf("bias_ptr", C_out) if S.attr("HAS_BIAS")[1] else None
 
 
 def _col2im1d_recipe(S):
@@ -144,7 +155,8 @@ def _col2im1d_recipe(S):
     gets L_out = the count and L_in the largest of its specialization not past the relation's (the smallest
     otherwise): the kernel's masks (i < L_in, k < K) keep its reads in the same matrix.
     A lane of channel c < C_out at o < L_out reads Y[i, c x K + k] with i < L_in, k < K and writes out[c, o]: Y is
-    exactly L_in x C_out x K elements (the GEMM's [L_in, C_out x K]), the output exactly C_out x L_out. Grid
+    exactly L_in x C_out x K elements (the GEMM's [L_in, C_out x K]), the output exactly C_out x L_out, and, where the variant
+    has one, a bias of C_out elements. Grid
     (C_out, cdiv(L_out, tile)), the call site's `ew_grid_of(C_out, per_tile(L_out))`."""
     from nbxtensor._impl.ops.elementwise_launch import per_tile
     from nbxtensor.errors import NotSynthesisable
@@ -165,6 +177,7 @@ def _col2im1d_recipe(S):
             args[name] = S.int(name, 2)
         args["y_ptr"] = S.buf("y_ptr", L_in * C_out * K)
         args["out_ptr"] = S.buf("out_ptr", C_out * L_out)
+        args["bias_ptr"] = _bias_of(S, C_out)
         return args, (C_out, per_tile(L_out))
 
     n = int(S.n)
@@ -187,21 +200,21 @@ def _col2im1d_recipe(S):
 
 _col2im1d_recipe.count = "L_out"
 _col2im1d_recipe.description = ("col2im1d: L_out nearest the count by the transposed-conv relation (else = count), "
-                                "Y [L_in, C_out x K], grid (C_out, per_tile(L_out))")
+                                "Y [L_in, C_out x K], bias [C_out], grid (C_out, per_tile(L_out))")
 
 
 @synthetic(_col2im1d_recipe)
 @tile_independent
 @kernel_identity("conv_transpose2d.col2im1d")
 @triton.jit
-def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad, dilation, g, s_prime, inv_d,
-                    BLOCK_SIZE: tl.constexpr, TAPS: tl.constexpr):
+def col2im1d_kernel(y_ptr, out_ptr, bias_ptr, C_out, K, L_in, L_out, stride, pad, dilation, g, s_prime, inv_d,
+                    BLOCK_SIZE: tl.constexpr, TAPS: tl.constexpr, HAS_BIAS: tl.constexpr = False):
     """The overlap-add of a 1-D transposed convolution computed as a GEMM (`conv_wrappers._conv_transpose1d_gemm`):
     Y [L_in, C_out * K] holds, for every input position, each output channel and tap k's products; output position o of
     channel c gathers the TAPS = ceil(K / s_prime) taps k = r + j * s_prime (where g = gcd(stride, dilation),
     s_prime = stride // g, and r = (((o + pad) // g) * inv_d) mod s_prime when (o + pad) % g == 0) whose input
-    position i = (o + pad - k * dilation) / stride exists - no atomics, fp32 accumulation, one rounding to the
-    output dtype."""
+    position i = (o + pad - k * dilation) / stride exists - no atomics, fp32 accumulation, the channel's bias
+    added there (`HAS_BIAS`), one rounding to the output dtype."""
     c = tl.program_id(0).to(tl.int64)
     o = tl.program_id(1).to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     o_ok = o < L_out
@@ -215,13 +228,15 @@ def col2im1d_kernel(y_ptr, out_ptr, C_out, K, L_in, L_out, stride, pad, dilation
         i = num // stride
         m = o_ok & g_ok & (k < K) & (num >= 0) & (i < L_in)
         acc += tl.load(y_ptr + i * (C_out * K) + c * K + k, mask=m, other=0.0).to(tl.float32)
+    if HAS_BIAS:
+        acc += tl.load(bias_ptr + c).to(tl.float32)
     tl.store(out_ptr + c * L_out + o, acc.to(out_ptr.dtype.element_ty), mask=o_ok)
 
 
 def _col2im2d_recipe(S):
     """The synthetic launch of `col2im2d_kernel` (`ops/ew_synthetic.py`), as `_conv_transpose2d_gemm` launches it:
-    Y is `N * IH * IW * C_out * KH * KW` elements and `out` is `N * C_out * OH * OW` elements; grid
-    `(N * C_out, per_tile(OH * OW))`."""
+    Y is `N * IH * IW * C_out * KH * KW` elements and `out` is `N * C_out * OH * OW` elements, the bias
+    `C_out` where the variant has one; grid `(N * C_out, per_tile(OH * OW))`."""
     from nbxtensor._impl.ops.elementwise_launch import per_tile
     from nbxtensor.errors import NotSynthesisable
     taps_h = int(S.attr("TAPS_H")[1])
@@ -265,11 +280,12 @@ def _col2im2d_recipe(S):
         args[name] = S.int(name, 2)
     args["y_ptr"] = S.buf("y_ptr", N * IH * IW * C_out * KH * KW)
     args["out_ptr"] = S.buf("out_ptr", N * C_out * OH * OW)
+    args["bias_ptr"] = _bias_of(S, C_out)
     return args, (N * C_out, per_tile(OH * OW))
 
 
 _col2im2d_recipe.count = "hw_out"
-_col2im2d_recipe.description = "col2im2d: Y [N*IH*IW, C_out*KH*KW], out [N*C_out, OH*OW], grid (N*C_out, per_tile(OH*OW))"
+_col2im2d_recipe.description = "col2im2d: Y [N*IH*IW, C_out*KH*KW], out [N*C_out, OH*OW], bias [C_out], grid (N*C_out, per_tile(OH*OW))"
 
 
 @synthetic(_col2im2d_recipe)
@@ -277,13 +293,15 @@ _col2im2d_recipe.description = "col2im2d: Y [N*IH*IW, C_out*KH*KW], out [N*C_out
 @kernel_identity("conv_transpose2d.col2im2d")
 @triton.jit
 def col2im2d_kernel(
-    y_ptr, out_ptr,
+    y_ptr, out_ptr, bias_ptr,
     C_out, KH, KW, IH, IW, OW, hw_out,
     sh, sw, ph, pw, dh, dw,
     gh, sh_prime, inv_dh, gw, sw_prime, inv_dw,
     BLOCK_SIZE: tl.constexpr, TAPS_H: tl.constexpr, TAPS_W: tl.constexpr,
+    HAS_BIAS: tl.constexpr = False,
 ):
-    """Overlap-add a 2-D transposed convolution GEMM `Y [N*IH*IW, C_out*KH*KW]` into `[N, C_out, OH, OW]`."""
+    """Overlap-add a 2-D transposed convolution GEMM `Y [N*IH*IW, C_out*KH*KW]` into `[N, C_out, OH, OW]`, the channel's bias
+    added in the fp32 accumulator (`HAS_BIAS`): one rounding to the output dtype."""
     pid0 = tl.program_id(0).to(tl.int64)
     n = pid0 // C_out
     c = pid0 % C_out
@@ -311,4 +329,6 @@ def col2im2d_kernel(
             m = o_ok & gh_ok & gw_ok & mh & (kw < KW) & (num_w >= 0) & (iw < IW)
             y_off = ((n * IH + ih) * IW + iw) * ckw + c * (KH * KW) + kh * KW + kw
             acc += tl.load(y_ptr + y_off, mask=m, other=0.0).to(tl.float32)
+    if HAS_BIAS:
+        acc += tl.load(bias_ptr + c).to(tl.float32)
     tl.store(out_ptr + pid0 * hw_out + o, acc.to(out_ptr.dtype.element_ty), mask=o_ok)

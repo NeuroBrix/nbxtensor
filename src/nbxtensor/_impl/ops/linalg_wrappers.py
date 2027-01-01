@@ -561,11 +561,13 @@ def matrix_unit_runs(tuner, args, kwargs):
     bias = named.get("bias_ptr")
     alpha, beta = float(named.get("alpha", 1.0)), float(named.get("beta", 0.0))
     promote_bias, epilogue = bool(kwargs.get("PROMOTE_BIAS", False)), int(kwargs.get("EPILOGUE", 0))
+    bias_strides = (0, int(named["N"]), 1) if kwargs.get("BIAS_PER_ROW", False) else None
     out = []
     for row in (mu["fp32_split"] if "split" in reps else mu)["mm"]:
         tile = {f: int(row[f]) for f in _cert._UNIT_TILE_FIELDS}
         run_tile = {**tile, "split_a": reps[0] == "split", "split_b": reps[1] == "split"}
-        out.append((tile, (lambda t=run_tile: _gemm_m8n8k4(a, b, bias, c, alpha, beta, promote_bias, epilogue, t))))
+        out.append((tile, (lambda t=run_tile: _gemm_m8n8k4(a, b, bias, c, alpha, beta, promote_bias, epilogue, t,
+                                                                  bias_strides))))
     return out
 
 
@@ -610,12 +612,12 @@ def _gemm_m8n8k4(a, b, bias, c, alpha, beta, promote_bias, epilogue, tile, bias_
 
 def _in_out_dtype(op: str, out_dtype, *operands):
     """The operands of a product in the dtype its output is asked in (the `.dtype` overloads of `aten::mm`, `bmm`,
-    `addmm` and `baddbmm`): a half operand is exact in float32, so the product is the one ATen accumulates there."""
+    `addmm` and `baddbmm`): a half operand is exact in float32, so the product is accumulated there."""
     dtype = _core._reduction_dtype(op, out_dtype)
     return operands if dtype is None else tuple(t if t.nbx_dtype == dtype else t.to(dtype) for t in operands)
 
 
-def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False) :
+def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False, _store_fp32: bool = False) :
     """Matrix multiplication: C = A @ B.
     Kernel accumulates in fp32 (hardware). Output matches input dtype.
     DtypeEngine handles fp16/bf16 overflow protection externally.
@@ -636,6 +638,9 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     works for LLM decode (M=1), short-sequence audio, small-batch inference.
     For M > 4, stays on matmul_kernel which is optimal for larger GEMM
     (diffusion spatial mm with M in the thousands).
+
+    `_store_fp32`: a half product stored as the kernel accumulates it, in fp32, on every hardware - for a caller that
+    goes on accumulating (the overlap-add of a transposed convolution). The operands stay half.
 
     `out_dtype` (`aten::mm.dtype`): see `_in_out_dtype`.
     """
@@ -740,7 +745,7 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
         set_device(a)
         a = a.contiguous()
         bt = b.t()  # (N, K); contiguous if b came from pre-transpose
-        dtype_out = _matmul_out_dtype(a, M, contract_half=contract_half)
+        dtype_out = DType.float32 if _store_fp32 else _matmul_out_dtype(a, M, contract_half=contract_half)
         c = _nt.empty((M, N), device=a.device, dtype=dtype_out)
         _gemv_rows(bt, a, c, M, contract_half=contract_half)
         return _apply_matmul_epilogue(c, _epilogue)
@@ -753,7 +758,8 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False)
     # census of 2026-09-07). Only a repeated row or column (a zero stride) is materialised: the
     # kernel's integer analysis assumes every stride positive.
     b = _product_operand(b, row_major=False)
-    out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half)
+    out_dtype = (DType.float32 if _store_fp32
+                 else _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half))
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     # IEEE mode (`launch_keys.ieee_dot`, the rule the derived census keys with): strict fp32 tl.dot for an fp32
     # output without native bf16 (else tl.dot casts fp32 -> fp16 HMMA -> saturates at +-65504 -> NaN/Inf), and, on a
@@ -772,6 +778,8 @@ def _launch_gemm(a, b, c, m_bucket, unit_tile, **kwargs) -> None:
     """`c` = `a` @ `b` on the matrix unit (`unit_tile`, `_gemm_unit_tile`) or on `matmul_kernel`, its operands laid as
     the kernels take them (`_product_operand`) and `kwargs` the kernel's constants (`mm`)."""
     (M, K), N = a.shape, b.shape[1]
+    if _lk.empty_product(M, N):                        # no output value: no launch, the key formers agree
+        return
     # ROW BANDING above 2^31 OUTPUT ELEMENTS. A launch whose C holds more than 2^31 elements
     # writes nothing past row `2**31 // N` on the Metal backend: the offsets are promoted to
     # int64 in the kernel (matmul.py:257) and CUDA is exact, but the Metal lowering does not
@@ -988,7 +996,7 @@ def matmul_wrapper(a, b, contract_half: bool = False):
     """General matmul dispatcher: routes to mm, bmm, or mv based on input dims; `contract_half`, the store width the
     caller decided (False: conservative), goes to the product the route takes.
 
-    Matches torch.matmul semantics:
+    The route, by the ranks of the operands:
     - 2D × 2D → mm
     - 3D × 3D → bmm
     - 2D × 1D → mv
@@ -1040,7 +1048,7 @@ def matmul_wrapper(a, b, contract_half: bool = False):
 def linear_wrapper(input, weight, bias=None, contract_half: bool = False):
     """aten::linear - y = input @ weight.T + bias.
 
-    Signature matches torch.nn.functional.linear:
+    The operands:
       input : (..., in_features)
       weight: (out_features, in_features)   - NOT pre-transposed
       bias  : (out_features,) | None
@@ -1054,7 +1062,7 @@ def linear_wrapper(input, weight, bias=None, contract_half: bool = False):
     w_t = weight.t()
     if bias is None:
         return matmul_wrapper(input, w_t, contract_half=contract_half)
-    # matmul then broadcast-add - matches torch's handling for ND inputs.
+    # matmul then broadcast-add, for inputs of any rank.
     # For pure 2D we could use addmm directly, but matmul_wrapper already
     # takes the mm path and `add` broadcasts cleanly.
     out = matmul_wrapper(input, w_t, contract_half=contract_half)
@@ -1062,10 +1070,10 @@ def linear_wrapper(input, weight, bias=None, contract_half: bool = False):
 
 
 def _addmm_bias_shape(op, shape, M, N):
-    """The shape the bias of a product [M, N] is read at, for `addmm` and its cost: [N], [1, N] or, at M <= 4, [M, N].
-    One number ([], [1], [1, 1]) or one number per row ([M, 1]) stands for N columns, as `aten::addmm` spreads it: the
-    kernels read N elements of a row, so a narrower bias handed as it is would be read past its end. Any other shape is
-    refused by name."""
+    """The shape the bias of a product [M, N] is read at, for `addmm` and its cost: [N], [1, N] or [M, N]. One number
+    ([], [1], [1, 1]) or one number per row ([M, 1]) stands for N columns: the kernels read
+    N elements of a row, so a narrower bias handed as it is would be read past its end. Any other shape is refused by
+    name."""
     shape = tuple(int(d) for d in shape)
     rows, columns = shape[:-1], shape[-1] if shape else 1
     if len(rows) > 1 or (rows and rows[0] not in (1, M)):
@@ -1073,12 +1081,6 @@ def _addmm_bias_shape(op, shape, M, N):
                          f"[N], [1, N] or [M, N], where one column stands for N")
     if columns not in (1, N):
         raise ValueError(f"{op}: a bias of shape {shape} has {columns} columns, the product N = {N}")
-    if M > 4 and rows and rows[0] != 1:
-        # The kernel adds ONE bias row [N] to every output row: a per-row bias above the decode rows would be computed
-        # with its first row only. Refused by name, never computed wrong (no catalogue graph forms one: its 10 478
-        # addmm carry a bias [N], read 2026-10-29).
-        raise ValueError(f"{op}: a per-row bias {shape} is served at M <= 4 only (here M = {M}); "
-                         f"the kernel adds one bias row [N] to every row")
     return (*rows, N)
 
 
@@ -1088,8 +1090,8 @@ def addmm(bias, a, b, out_dtype=None, *,
     Kernel accumulates in fp32 (hardware). Output matches input dtype.
     DtypeEngine handles overflow protection externally.
 
-    Small-M fast path (M <= 4): per-row addmv. The bias is broadcast as `aten::addmm` does, a per-row one at M <= 4
-    only (`_addmm_bias_shape`).
+    Small-M fast path (M <= 4): per-row addmv. The bias is broadcast to [M, N] (`_addmm_bias_shape`), and
+    not read where `beta` is 0: a NaN it holds does not reach the output.
 
     `_epilogue` (fusion_vertical pass): fused elementwise epilogue code
     (0 none, 1 silu, 2 gelu exact, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid) with per-stage rounding
@@ -1107,6 +1109,9 @@ def addmm(bias, a, b, out_dtype=None, *,
     if out_dtype is not None:
         bias, a, b = _in_out_dtype("addmm", out_dtype, bias, a, b)
     a = _core._ensure_cuda(a)
+    if beta == 0:
+        spread = (b.shape[1],)
+        bias = _nt.zeros(spread, dtype=bias.nbx_dtype, device=a.device)
 
     # Hardware-gated fp16→fp32 input upcast - same rationale as mm().
     # Use nbx_dtype for guard comparisons; .dtype returns triton.language.dtype.
@@ -1125,9 +1130,7 @@ def addmm(bias, a, b, out_dtype=None, *,
 
     if a.ndim > 2:
         orig_lead = a.shape[:-1]
-        K_ = a.shape[-1]
-        batch = a.numel() // K_
-        a2d = a.contiguous().view(batch, K_)
+        a2d = a.contiguous().view(*rows)
         out2d = addmm(bias, a2d, b, beta=beta, alpha=alpha, _epilogue=_epilogue, contract_half=contract_half)
         return out2d.view(*orig_lead, out2d.shape[-1])
 
@@ -1154,9 +1157,12 @@ def addmm(bias, a, b, out_dtype=None, *,
     bias = bias.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
+    if N == 0:
+        return c
     ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, promote_a, promote_b, _core._compute().native_bf16)
-    # Row banding above 2^31 output elements, exactly as `mm` - see the comment there. The
-    # bias is indexed by COLUMN and is shared by every band, so it is passed whole.
+    per_row = len(spread) == 2 and spread[0] != 1
+    # Row banding above 2^31 output elements, exactly as `mm` - see the comment there. A bias of
+    # one row is shared by every band and passed whole; a bias per row is cut with the output.
     bands = [(0, M)]
     if N > 0 and M * N > _NBX_MM_MAX_OUTPUT_ELEMS:
         per = max(1, _NBX_MM_MAX_OUTPUT_ELEMS // N)
@@ -1167,13 +1173,15 @@ def addmm(bias, a, b, out_dtype=None, *,
         rows = r1 - r0
         a_b = a[r0:r1] if len(bands) > 1 else a
         c_b = c[r0:r1] if len(bands) > 1 else c
-        args = (a_b, b, bias, c_b, rows, N, K, m_bucket, a_b.stride(0), a_b.stride(1), b.stride(0), b.stride(1),
+        bias_b = bias[r0:r1] if per_row and len(bands) > 1 else bias
+        args = (a_b, b, bias_b, c_b, rows, N, K, m_bucket, a_b.stride(0), a_b.stride(1), b.stride(0), b.stride(1),
                 c_b.stride(0), c_b.stride(1), alpha, beta)
         kwargs = dict(IEEE_PRECISION=ieee, PROMOTE_B=promote_b, PROMOTE_A=promote_a, PROMOTE_BIAS=promote_bias,
-                      EPILOGUE=_epilogue)
+                      BIAS_PER_ROW=per_row, EPILOGUE=_epilogue)
         tile = _gemm_route(addmm_kernel, args, kwargs, _mu_tile, rows, N, K, c_dtype=c_b.nbx_dtype, bias_dtype=bias.nbx_dtype)
         if tile is not None:
-            _gemm_m8n8k4(a_b, b, bias, c_b, alpha, beta, promote_bias, _epilogue, tile)
+            _gemm_m8n8k4(a_b, b, bias_b, c_b, alpha, beta, promote_bias, _epilogue, tile,
+                         bias_strides=(0, N, 1) if per_row else None)
             continue
         grid = (lambda META, _m=rows: (triton.cdiv(_m, META['BLOCK_M']) * triton.cdiv(N, META['BLOCK_N']),))
         _core._autotune_headroom_guard(addmm_kernel[grid])(*args, **kwargs)
@@ -1286,6 +1294,8 @@ def _gemv_rows(bt, a, c, M: int, contract_half: bool = False) -> None:
     """The M rows' GEMVs into the output `c`: one launch that reads each weight tile once for all rows (`gemv_rows_kernel`,
     2 to 8 rows) - bit-for-bit M launches of the GEMV kernel - or the GEMV itself at one row. Written in place when the
     product's dtype is the output's, else converted from a product of its own dtype, the same rounding as before."""
+    if _lk.empty_product(M, c.shape[1]):               # no output value: no launch, the key formers agree
+        return
     row_out = _matmul_out_dtype(bt, contract_half=contract_half)
     if M == 1:
         if row_out == c.nbx_dtype:
@@ -1500,7 +1510,7 @@ def addmv_wrapper(
 def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
                                 scales_h=None, scales_w=None) :
     """Bilinear upsampling. The output is `output_size`, or without one the input times the scales, rounded down. A
-    scale given sets the sampling step (1 / scale) as ATen's does, unless `align_corners`; the `.vec` form gives both
+    scale given sets the sampling step (1 / scale), unless `align_corners`; the `.vec` form gives both
     scales as one list, in `scales_h`'s place."""
     N, C, IH, IW = x.shape
     scales_h, scales_w = _sh.axis_scales((scales_h, scales_w))

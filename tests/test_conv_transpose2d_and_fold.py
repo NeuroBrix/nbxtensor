@@ -375,7 +375,7 @@ def test_col2im2d_recipe_supplies_every_non_constexpr_kernel_param(monkeypatch):
     monkeypatch.setattr(el, "per_tile", lambda n, times=1: max(1, (n + 255) // 256))
     expected = {
         p.name for p in inspect.signature(col2im2d_kernel.fn).parameters.values()
-        if p.name not in ("BLOCK_SIZE", "TAPS_H", "TAPS_W")
+        if p.name not in ("BLOCK_SIZE", "TAPS_H", "TAPS_W", "HAS_BIAS")
     }
 
     class _DummySpec:
@@ -384,6 +384,8 @@ def test_col2im2d_recipe_supplies_every_non_constexpr_kernel_param(monkeypatch):
         def attr(self, name):
             if name in ("TAPS_H", "TAPS_W"):
                 return (name, 2)
+            if name == "HAS_BIAS":
+                return (name, True)
             return ""
 
         def int(self, name, default=1):

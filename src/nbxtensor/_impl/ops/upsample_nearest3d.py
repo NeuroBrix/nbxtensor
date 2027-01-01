@@ -28,9 +28,10 @@ def _upsample_nearest3d_recipe(S):
     OH = S.int("OH", 2 * IH if IH < 16 else IH)
     OW = S.int("OW", -(-S.n // (OD * OH)))
     IW = S.int("IW", max(2, OW // 2))
-    id_, rd = _nearest_index(OD, ID)
-    ih, rh = _nearest_index(OH, IH)
-    iw, rw = _nearest_index(OW, IW)
+    exact = S.attr("EXACT")[1]
+    id_, rd = _nearest_index(OD, ID, exact)
+    ih, rh = _nearest_index(OH, IH, exact)
+    iw, rw = _nearest_index(OW, IW, exact)
     ext = (((N * C - 1) * ID + id_) * IH + ih) * IW + iw + 1
     return ({"N": N, "C": C, "OD": OD, "OH": OH, "OW": OW, "ID": ID, "IH": IH, "IW": IW,
              "reciprocal_scale_d": rd, "reciprocal_scale_h": rh, "reciprocal_scale_w": rw,
@@ -61,8 +62,9 @@ def upsample_nearest3d_kernel(
     reciprocal_scale_h,
     reciprocal_scale_w,
     BLOCK_SIZE: tl.constexpr,
+    EXACT: tl.constexpr = False,
 ):
-    """Nearest-neighbor 3D upsample.
+    """Nearest-neighbor 3D upsample: the input entry under the start of each output entry, with EXACT under its middle.
 
     Grid: (cdiv(OD*OH*OW, BLOCK_SIZE), cdiv(N*C, 4))
     Each program handles BLOCK_SIZE output pixels across one (n,c) slice,
@@ -80,9 +82,10 @@ def upsample_nearest3d_kernel(
     od = (idx // (OW * OH)) % OD
 
     # Map output coords to input coords (nearest neighbor)
-    id_ = tl.minimum((od * reciprocal_scale_d).to(tl.int32), ID - 1)
-    ih = tl.minimum((oh * reciprocal_scale_h).to(tl.int32), IH - 1)
-    iw = tl.minimum((ow * reciprocal_scale_w).to(tl.int32), IW - 1)
+    MIDDLE: tl.constexpr = 0.5 if EXACT else 0.0
+    id_ = tl.minimum(((od + MIDDLE) * reciprocal_scale_d).to(tl.int32), ID - 1)
+    ih = tl.minimum(((oh + MIDDLE) * reciprocal_scale_h).to(tl.int32), IH - 1)
+    iw = tl.minimum(((ow + MIDDLE) * reciprocal_scale_w).to(tl.int32), IW - 1)
 
     # Compute offsets for contiguous [N, C, D, H, W] layout
     offset_o = ((nc_iter * OD + od) * OH + oh) * OW + ow

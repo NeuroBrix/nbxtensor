@@ -60,7 +60,6 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 | `constant_pad_1d_kernel` | batch_size, out_size, total | - | in_size, pad_left |
 | `constant_pad_2d_kernel` | out_stride_c, out_stride_h, out_stride_n, out_stride_w, total, x_stride_c, x_stride_h, x_stride_n, x_stride_w | - | channels_times_batch, in_h, in_w, out_h, out_w, pad_left, pad_top |
 | `constant_pad_nd_kernel` | out0, out1, out2, out3, out4, total, xs0 | xs4 | in0-in4, pb0-pb4, xs1, xs2, xs3 |
-| `conv2d_bias_inplace_kernel` | HW, n | C | - |
 | `dft_rfft_matrix_kernel` | N | N_bins | - |
 | `div_scalar_kernel` | n_elements, scalar | - | - |
 | `elu_forward_kernel` | alpha, n_elements | - | - |

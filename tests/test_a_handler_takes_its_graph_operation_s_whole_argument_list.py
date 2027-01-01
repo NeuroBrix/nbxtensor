@@ -79,7 +79,7 @@ PLACEMENT = {"layout", "pin_memory", "memory_format", "non_blocking"}
 #: a legal value of these leaves the result as it is: the training side, a choice of kernel, an order always given, a
 #: size the input already says
 WITHOUT_EFFECT = {"scale_grad_by_freq", "sparse", "padding_idx", "sparse_grad", "implicit", "cudnn_enabled", "cudnn_enable",
-                  "compute_log_sumexp", "return_debug_mask", "sorted", "stable", "N", "C", "HxW"}
+                  "compute_log_sumexp", "return_debug_mask", "sorted", "stable", "N", "C", "HxW", "enable_gqa"}
 
 
 def _overloads():
@@ -209,7 +209,6 @@ def test_what_has_no_effect_is_only_what_some_handler_leaves_unread():
     ("stft", (None, 16, 4, 16, None, False, None, True, True), {}, "align_to_window"),
     ("istft", (None, 16, 4, 16, None, True, False, None, None, True), {}, "return_complex"),
     ("istft", (None, 16, 4, 16, None, True, False, False, None, False), {}, "onesided"),
-    ("scaled_dot_product_attention", (None, None, None), {"enable_gqa": True}, "enable_gqa"),
     ("_scaled_dot_product_flash_attention", (None, None, None, 0.1, 0.1, 0.1, 0.0, True, False), {}, "q_descale"),
     ("view", (None, DType.float32), {}, "dtype"),
     ("view", (None, "torch.float32"), {}, "dtype"),
@@ -250,16 +249,6 @@ def test_each_fused_attention_reads_its_mask_its_causality_and_its_scale(monkeyp
     assert (seen["attn_mask"], seen["is_causal"], seen["scale"]) == read
     assert (seen["qkv"], seen["dropout_p"], seen["k_pre_transposed"], seen["contract_half"]) == (
         ("q", "k", "v"), 0.0, True, True)
-
-
-@pytest.mark.parametrize("op, size, scales", [
-    ("_upsample_nearest_exact1d", None, [1.5]), ("_upsample_nearest_exact1d", [6], None),
-    ("_upsample_nearest_exact2d", None, [2.0, 0.5]), ("_upsample_nearest_exact2d", [8, 6], None)])
-def test_an_exact_upsampling_by_no_whole_factor_is_refused(op, size, scales):
-    class Sized:
-        shape = (1, 1, 4) if op.endswith("1d") else (1, 1, 4, 4)
-    with pytest.raises(ValueError, match=f"aten::{op}'s scale_factors is"):
-        resolve_op(op)(Sized, size, scales)
 
 
 card = pytest.mark.skipif(os.environ.get("CUDA_VISIBLE_DEVICES", None) == "", reason="needs a device")
@@ -395,6 +384,12 @@ def test_an_upsampling_given_one_list_of_scales_scales_each_axis_by_its_own():
     for name in ("upsample_nearest1d", "_upsample_nearest_exact1d"):
         assert np.array_equal(op(name, _t(X), None, [3.0]), X.repeat(3, 2))
         assert np.array_equal(op(name, _t(X), [36]), X.repeat(3, 2))
+    # by no whole factor the exact form reads the entry under the middle of each output entry, the plain one its start
+    at = lambda out, step, middle: np.minimum(((np.arange(out) + middle) * step).astype(int), 7)  # noqa: E731
+    for name, middle in (("upsample_nearest2d", 0.0), ("_upsample_nearest_exact2d", 0.5)):
+        want = IMG[:, :, at(12, 8 / 12, middle)][:, :, :, at(4, 2.0, middle)]
+        assert np.array_equal(op(name, _t(IMG), None, [1.5, 0.5]), want)
+        assert np.array_equal(op(name, _t(IMG), [12, 4]), want)
     cube = _f(1, 2, 2, 3, 4)
     assert np.array_equal(op("upsample_nearest3d", _t(cube), None, [1.0, 2.0, 3.0]), cube.repeat(2, 3).repeat(3, 4))
     assert np.array_equal(op("upsample_nearest3d", _t(cube), [2, 6, 12]), cube.repeat(2, 3).repeat(3, 4))

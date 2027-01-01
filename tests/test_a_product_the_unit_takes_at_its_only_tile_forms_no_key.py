@@ -25,8 +25,8 @@ def _bind(monkeypatch, rel):
     return profile
 
 
-def _keys(M, a, b, **kw):
-    return (LK.mm_launches(M, 3584, 3584, a, b, False) , LK.addmm_launches(M, 3584, 3584, a, b, b, False, **kw))
+def _keys(M, a, b):
+    return LK.mm_launches(M, 3584, 3584, a, b, False), LK.addmm_launches(M, 3584, 3584, a, b, b, False)
 
 
 @pytest.mark.parametrize("a,b", [(F32, F16), (F32, F32), (BF16, BF16), (F16, F32)])
@@ -41,20 +41,6 @@ def test_on_a_v100_a_wide_operand_forms_no_key_from_64_rows_on(monkeypatch, a, b
 def test_two_tiles_leave_a_choice_and_keep_the_key(monkeypatch):
     _bind(monkeypatch, "nvidia/volta.yml")
     assert not LK.matrix_unit_rules(F16, F16, 1024) and all(len(k) == 1 for k in _keys(1024, F16, F16))
-
-
-@pytest.mark.parametrize("rel", ["nvidia/volta.yml", "apple/apple_m4_pro.yml"])
-def test_a_bias_per_row_launches_nothing_above_the_decode_rows(monkeypatch, rel):
-    """The launch refuses it by name, so the rule must not announce a key no launch forms."""
-    _bind(monkeypatch, rel)
-    for M in (5, 63, 1024):
-        for a in (F16, F32):
-            assert _keys(M, a, F16, bias_row=False)[1] == []
-    assert len(_keys(4, F32, F16, bias_row=False)[1]) == 1                # the addmv rows serve it
-    monkeypatch.setattr(LW._core, "_ensure_cuda", lambda t: t)
-    monkeypatch.setattr(LW._core, "_compute", lambda: SimpleNamespace(native_bf16=False))
-    with pytest.raises(ValueError, match="per-row bias"):
-        LW.addmm(*(SimpleNamespace(nbx_dtype=F32, shape=s, ndim=2) for s in ((8, 3), (8, 2), (2, 3))))
 
 
 def test_a_device_without_a_unit_keeps_every_key(monkeypatch):

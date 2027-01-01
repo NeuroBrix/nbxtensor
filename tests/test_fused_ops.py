@@ -46,7 +46,7 @@ def test_conv_transpose1d_batched_col2im2d_arg_mapping(monkeypatch):
         cw,
         "_ct2d_imports",
         lambda: (
-            lambda x2d, w2d: SimpleNamespace(shape=(x2d.shape[0], w2d.shape[1]), _device_idx=0, device="cpu"),
+            lambda x2d, w2d, _store_fp32: SimpleNamespace(shape=(x2d.shape[0], w2d.shape[1]), _device_idx=0, device="cpu"),
             "col2im1d",
             "col2im2d",
             lambda rows, n, meta: ((rows, 1), meta),
@@ -66,8 +66,9 @@ def test_conv_transpose1d_batched_col2im2d_arg_mapping(monkeypatch):
     k, grid, args, kw = captured[0]
     assert k == "col2im2d"
     assert grid == (12, 1)
-    # args[2:15] = C_out, KH=1, KW=3, IH=1, IW=8, OW=16, hw_out=16, sh=1, sw=2, ph=0, pw=1, dh=1, dw=1
-    assert args[2:15] == (6, 1, 3, 1, 8, 16, 16, 1, 2, 0, 1, 1, 1)
+    assert args[2] is None                               # no bias
+    # args[3:16] = C_out, KH=1, KW=3, IH=1, IW=8, OW=16, hw_out=16, sh=1, sw=2, ph=0, pw=1, dh=1, dw=1
+    assert args[3:16] == (6, 1, 3, 1, 8, 16, 16, 1, 2, 0, 1, 1, 1)
     assert kw["TAPS_H"] == 1 and kw["TAPS_W"] == 2
 
 

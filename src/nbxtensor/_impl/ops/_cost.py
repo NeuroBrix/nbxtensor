@@ -186,9 +186,9 @@ def native_layer_norm(x: Spec, normalized_shape: Sequence[int], has_weight: bool
     st.alloc("output", x.nbytes, returned=True)
     st.alloc("mean", rows * itemsize("float32"), returned=True)
     st.alloc("rstd", rows * itemsize("float32"), returned=True)
-    affine = feat * itemsize(x.dtype) * (int(has_weight) + int(has_weight and has_bias))
+    affine = feat * itemsize(x.dtype) * (int(has_weight) + int(has_bias))
     st.moved += 2 * x.nbytes + 2 * rows * itemsize("float32") + affine
-    return st.done((5 + int(has_weight) + int(has_weight and has_bias)) * numel(x.shape))
+    return st.done((5 + int(has_weight) + int(has_bias)) * numel(x.shape))
 
 
 def reduction(x: Spec, dim: Optional[int], keepdim: bool, out_dtype: str, cast_to: Optional[str] = None) -> Cost:
