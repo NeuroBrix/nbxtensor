@@ -56,13 +56,14 @@ def _reduction(door: str, reduction: str, size_average, reduce) -> int:
 # --- activations ---------------------------------------------------------------------------------------------------
 
 def relu(input, inplace=False):
-    """max(input, 0), element-wise (op `relu`)."""
+    """max(input, 0), element-wise (op `relu`). NaN stays NaN; relu(-0.0) is +0.0."""
     _refuse("nn.functional.relu", inplace=inplace)
     return _op("relu")(input)
 
 
 def leaky_relu(input, negative_slope=0.01, inplace=False):
-    """input where positive, negative_slope * input elsewhere (op `leaky_relu`)."""
+    """input where positive, negative_slope * input elsewhere (op `leaky_relu`). Takes a real floating tensor; an
+    integer or bool one is a TypeError."""
     _refuse("nn.functional.leaky_relu", inplace=inplace)
     return _op("leaky_relu")(input, negative_slope)
 
@@ -73,52 +74,58 @@ def prelu(input, weight):
 
 
 def elu(input, alpha=1.0, inplace=False):
-    """input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`)."""
+    """input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`). Takes a real floating tensor; an integer or
+    bool one is a TypeError."""
     _refuse("nn.functional.elu", inplace=inplace)
     return _op("elu")(input, alpha)
 
 
 def celu(input, alpha=1.0, inplace=False):
-    """max(0, input) + min(0, alpha * (exp(input / alpha) - 1)) (op `celu`)."""
+    """max(0, input) + min(0, alpha * (exp(input / alpha) - 1)) (op `celu`). Takes a real floating tensor; an integer or
+    bool one is a TypeError."""
     _refuse("nn.functional.celu", inplace=inplace)
     return _op("celu")(input, alpha)
 
 
 def selu(input, inplace=False):
-    """The scaled exponential linear unit, scale 1.0507009873554805 and alpha 1.6732632423543772 (op `selu`)."""
+    """The scaled exponential linear unit, scale 1.0507009873554805 and alpha 1.6732632423543772 (op `selu`). Takes a
+    real floating tensor; an integer or bool one is a TypeError."""
     _refuse("nn.functional.selu", inplace=inplace)
     return _op("selu")(input)
 
 
 def gelu(input, approximate="none"):
-    """The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`)."""
+    """The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`). Takes a real
+    floating tensor; an integer or bool one is a TypeError."""
     return _op("gelu")(input, approximate)
 
 
 def silu(input, inplace=False):
-    """input * sigmoid(input) (op `silu`)."""
+    """input * sigmoid(input) (op `silu`). Takes a real floating tensor; an integer or bool one is a TypeError."""
     _refuse("nn.functional.silu", inplace=inplace)
     return _op("silu")(input)
 
 
 def mish(input, inplace=False):
-    """input * tanh(softplus(input)) (op `mish`)."""
+    """input * tanh(softplus(input)) (op `mish`). Takes a real floating tensor; an integer or bool one is a
+    TypeError."""
     _refuse("nn.functional.mish", inplace=inplace)
     return _op("mish")(input)
 
 
 def sigmoid(input):
-    """1 / (1 + exp(-input)) (op `sigmoid`)."""
+    """1 / (1 + exp(-input)) (op `sigmoid`). An integer or bool tensor is read in float32."""
     return _op("sigmoid")(input)
 
 
 def tanh(input):
-    """The hyperbolic tangent (op `tanh`)."""
+    """The hyperbolic tangent (op `tanh`). An integer or bool tensor is read in float32."""
     return _op("tanh")(input)
 
 
 def softplus(input, beta=1.0, threshold=20.0):
-    """log(1 + exp(beta * input)) / beta, input itself where beta * input > threshold (op `softplus`)."""
+    """log(1 + exp(beta * input)) / beta, input itself where beta * input > threshold (op `softplus`). Takes a real
+    floating tensor; an integer or bool one is a TypeError."""
     return _op("softplus")(input, beta, threshold)
 
 
@@ -434,7 +441,9 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
 
 def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None):
     """The squared difference of `input` and `target`, averaged, summed or per entry by `reduction` (op `mse_loss`);
-    `weight` is refused."""
+    `weight` is refused. The two are real floating tensors (an integer or bool one is a TypeError) whose shapes
+    broadcast (a ValueError otherwise); the answer is in `input`'s dtype. Over no element: an empty tensor of the
+    broadcast shape ("none"), 0.0 ("sum"), NaN ("mean")."""
     _refuse("nn.functional.mse_loss", weight=weight)
     return _op("mse_loss")(input, target, _reduction("mse_loss", reduction, size_average, reduce))
 

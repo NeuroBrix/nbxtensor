@@ -933,9 +933,9 @@ class Tensor(_TensorBase):
     # ========================================================================
 
     def view_as_real(self) -> 'Tensor':
-        """complex [..,N] → float [..,N,2] (interleaved real/imag)."""
+        """complex [..,N] → float [..,N,2] (interleaved real/imag); any other dtype is a TypeError."""
         if not self.is_complex():
-            return self
+            raise TypeError(f"view_as_real: the tensor holds {self._dtype.name}; it takes complex64 or complex128")
         x = self if self.is_contiguous() else self.contiguous()
         fdt = DType.float64 if x._dtype == DType.complex128 else DType.float32
         new_shape = x._shape + (2,)
@@ -956,11 +956,15 @@ class Tensor(_TensorBase):
         (a real copy), then tag complex64. fp32→complex64 and fp64→complex128
         stay zero-copy views.
         """
+        if self._dtype not in (DType.float16, DType.bfloat16, DType.float32, DType.float64):
+            raise TypeError(f"view_as_complex: the tensor holds {self._dtype.name}; it takes float16, bfloat16, float32 "
+                            f"or float64")
+        if not self._shape or self._shape[-1] != 2:
+            raise RuntimeError(f"view_as_complex: a tensor of shape {self._shape}; its last dimension holds the two "
+                               f"parts of each number, and is 2")
         x = self if self.is_contiguous() else self.contiguous()
         if x._dtype in (DType.float16, DType.bfloat16):
             x = x.to(DType.float32)
-        assert x._shape and x._shape[-1] == 2, \
-            f"view_as_complex expects last dim == 2, got {x._shape}"
         cdt = DType.complex128 if x._dtype == DType.float64 else DType.complex64
         new_shape = x._shape[:-1]
         return Tensor(x._data_ptr, new_shape, contiguous_strides(new_shape),
@@ -1114,7 +1118,7 @@ class Tensor(_TensorBase):
         arr = np.asarray(arr)
         if arr.dtype == np.float64 and want != DType.float64:
             arr = arr.astype(np.float32)
-        out = Tensor.from_numpy(np.ascontiguousarray(arr), device=device)
+        out = Tensor.from_numpy(arr, device=device)      # it makes a strided array contiguous, and keeps ()
         return out.to(want) if out.nbx_dtype != want else out
 
     def new_tensor(self, data) -> 'Tensor':

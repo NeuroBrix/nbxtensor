@@ -302,15 +302,9 @@ def elements_strided_nd_kernel(
     elif OP == "logical_xor":
         out = (x != 0).to(tl.int1) ^ (y != 0).to(tl.int1)
     elif OP == "maximum":
-        if x.dtype == tl.float32:
-            out = _larger(x, y)
-        else:
-            out = tl.maximum(x, y)
+        out = _larger(x, y)
     elif OP == "minimum":
-        if x.dtype == tl.float32:
-            out = _smaller(x, y)
-        else:
-            out = tl.minimum(x, y)
+        out = _smaller(x, y)
     elif OP == "bitwise_and":
         out = x & y
     elif OP == "bitwise_or":

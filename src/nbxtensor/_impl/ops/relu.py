@@ -22,8 +22,5 @@ def relu_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    if x.dtype == tl.float32:
-        out = _larger(x, tl.zeros_like(x))       # by the bits: a NaN stays one, a subnormal keeps its value
-    else:
-        out = tl.maximum(0, x)
+    out = _larger(x, tl.zeros_like(x))           # by the bits: a NaN stays one, a subnormal keeps its value
     tl.store(output_ptr + offset, out, mask=mask)

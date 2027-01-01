@@ -105,6 +105,36 @@ def linf_norm_kernel(
     tl.store(Out, out, mask=row_mask)
 
 
+@kernel_identity("vector_norm.lneginf_norm")
+@triton.jit
+def lneginf_norm_kernel(
+    X, Out,
+    M, N,
+    BLOCK_M: tl.constexpr,
+    BLOCK_N: tl.constexpr,
+):
+    """Negative L-infinity norm per row: out[m] = min(|x[m,:]|), NaN when the row holds one. The magnitudes are ordered
+    by their fp32 bits without the sign (an Apple GPU compares a subnormal as zero); a NaN is put under them all."""
+    pid = tl.program_id(0).to(tl.int64) * BLOCK_M + tl.arange(0, BLOCK_M)[:, None]
+    X = X + pid * N
+    Out = Out + pid
+    row_mask = pid < M
+
+    _min = tl.zeros([BLOCK_M, BLOCK_N], dtype=tl.int32) + 0x7F800000
+    for off in range(0, N, BLOCK_N):
+        cols = off + tl.arange(0, BLOCK_N)[None, :]
+        col_mask = cols < N
+        mask = row_mask & col_mask
+        a = tl.load(X + cols, mask=mask, other=0.0).to(tl.float32)
+        bits = a.to(tl.int32, bitcast=True) & 0x7FFFFFFF
+        bits = tl.where(bits > 0x7F800000, -1, bits)
+        _min = tl.minimum(_min, tl.where(mask, bits, 0x7F800000))
+
+    m = tl.min(_min, axis=1)
+    out = tl.where(m < 0, 0x7FC00000, m).to(tl.float32, bitcast=True)[:, None]
+    tl.store(Out, out, mask=row_mask)
+
+
 @kernel_identity("vector_norm.l0_norm")
 @triton.jit
 def l0_norm_kernel(

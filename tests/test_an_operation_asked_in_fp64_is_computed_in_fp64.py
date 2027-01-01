@@ -105,16 +105,22 @@ _ELEMENT_WISE = sorted((fp64.COMPUTES | {
     "floor_divide.forward", "floor_divide.scalar"})
     - {"argmin", "atan2.atan", "atan2.unit", "cummax.scan_part_max", "cummin.scan_part_min", "floor.round_half_even",
        "cumsum.scan_part_sum", "cumsum.scan_part_sum_abc", "max_reduce", "min_reduce", "trace", "copy", "strided_copy.nd",
-       "floor_divide.of_floats", "remainder.of_floats",
+       "floor_divide.of_floats", "remainder.of_floats", "maximum.of_floats",
        "floor.of_subnormals", "floor.whole_above", "floor.whole_below", "remainder.signed_zero"})
 #: the device library's own double functions that read an fp32 estimate or the high word inside (`__nv_tanh`, `__nv_erf`)
 _LIBRARY_ESTIMATES = {"tanh.forward", "erf.forward", "mish.forward", "gelu.forward", "glu.forward"}
+#: the kernels that choose the larger or the smaller of two floats by their bits
+_BY_THE_BITS = {"maximum.forward", "minimum.forward", "clamp.forward", "relu.forward", "binary_strided.elements_strided_nd"}
 
 
 @pytest.mark.parametrize("name", _ELEMENT_WISE)
 def test_the_instructions_of_an_element_wise_kernel_over_fp64_never_pass_through_fp32(name):
     code = _ptx(name, "fp64", "fp64")
-    assert ".f64" in code or name in ("full", "fill")
+    if name in _BY_THE_BITS:            # no float instruction at all: 64 bits are loaded, compared and stored
+        assert re.search(r"ld\.global[.\w]*\.b64", code) and re.search(r"st\.global[.\w]*\.b64", code)
+        assert ".f32" not in code and ".f16" not in code
+    else:
+        assert ".f64" in code or name in ("full", "fill")
     if name not in _LIBRARY_ESTIMATES:
         assert not re.search(r"cvt\.\w+\.f32\.f64|cvt\.f64\.f32", code)
     assert "rsqrt.approx" not in code
