@@ -249,11 +249,12 @@ def matrix_unit_operands(a: DType, b: DType, M: int, unit: Optional[dict] = None
     return (ra, rb) if M >= min(int(r["block_m"]) for r in rows) else None
 
 
-def empty_product(M: int, N: int) -> bool:
-    """A product with no output row or no output column does no work: its wrapper returns the empty output before
-    any launch, so no key is formed for it (review 1249: an empty bmm formed an M-bucket-0 key the wrapper then swept at
-    run time). A zero CONTRACTED dimension still writes M x N values (zeros, or the bias) and keeps its launch."""
-    return M == 0 or N == 0
+def empty_product(M: int, N: int, K: int = 1) -> bool:
+    """A product [M, K] by [K, N] with no output value (M or N is 0) or no term to sum (K is 0) launches no product
+    kernel, so no key is formed for it (review 1249: an empty bmm formed an M-bucket-0 key the wrapper then swept at run
+    time). Over no term the sum is 0: the wrapper writes the zeros, or the weighted bias, itself. A kernel would be
+    handed the null address of an operand that holds nothing, which a Metal driver refuses."""
+    return 0 in (M, N, K)
 
 
 #: The most activation rows one `gemv_rows` launch carries (one weight read for all of them): the kernel's own limit.
@@ -361,6 +362,8 @@ def mv_launches(N: int, K: int, mat: DType, vec: DType, native_bf16: bool,
                 force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`mv_wrapper` on a [N, K] matrix and a [K] vector: the SIMT GEMV's key - the N and K buckets, then the dtype
     tags of the matrix, the vector and the output (`matmul_out_dtype` of the matrix at one row)."""
+    if empty_product(1, N, K):
+        return []
     out = matmul_out_dtype(mat, 1, False, native_bf16, force_accum, contract_half)
     return [(GEMV_VEC, (bucket_of("N", N), bucket_of("K", K), key_dtype_name(mat), key_dtype_name(vec), key_dtype_name(out)))]
 
@@ -369,6 +372,8 @@ def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_b
                    force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`addmv_wrapper` on a [N, K] matrix, a [K] vector and a [N] bias: the key - the N and K buckets (K the kernel's
     `M`), then the dtype tags of the matrix, the vector, the bias and the output (`matmul_out_dtype` at one row)."""
+    if empty_product(1, N, K):
+        return []
     out = matmul_out_dtype(mat, 1, False, native_bf16, force_accum, contract_half)
     return [(ADDMV, (bucket_of("N", N), bucket_of("M", K), key_dtype_name(mat), key_dtype_name(vec), key_dtype_name(bias), key_dtype_name(out)))]
 
@@ -380,7 +385,7 @@ def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     takes it at its only tile (`matrix_unit_rules`); otherwise one key, matrix unit or not - row bands
     above 2^31 output elements keep the whole shape's M bucket. `store_fp32`: the product `mm` stores single
     whatever its operands (`_store_fp32`)."""
-    if empty_product(M, N):
+    if empty_product(M, N, K):
         return []
     a, b, promote_a, promote_b = mm_dtypes(a, b, native_bf16, force_accum)
     if gemv_takes(a, b, M):
@@ -399,7 +404,7 @@ def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
     """`addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first): M <= 4 runs
     per-row addmv; otherwise one key, the unit running it by rule where it takes it (and at its only tile, no key:
     `matrix_unit_rules`). A bias of one row and a bias per row launch under the same key."""
-    if empty_product(M, N):
+    if empty_product(M, N, K):
         return []
     a, b, bias, promote_a, promote_b, _ = addmm_dtypes(a, b, bias, native_bf16, force_accum)
     if M <= 4:
@@ -426,7 +431,7 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     """`bmm`: always one batched launch through `baddbmm_kernel` (HAS_BIAS False, the output
     passed as the bias pointer), every dim bucketed, the output `bmm_out` (the caller's dtypes); on the matrix unit
     (M > 4, operands taken as they are in memory, before the widening) no key."""
-    if empty_product(M, N):
+    if empty_product(M, N, K):
         return []
     if matrix_unit_takes(a, b, M):
         return []
@@ -440,7 +445,7 @@ def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType) ->
     """`baddbmm_wrapper`: one batched launch at the operands' own dtypes (no promotion, no
     widened store: the output is batch1's dtype), IEEE_PRECISION and HAS_BIAS set, PROMOTE_B
     off, every dim bucketed; the bias pointer keyed at its own dtype. On the matrix unit (M > 4) no key."""
-    if empty_product(M, N):
+    if empty_product(M, N, K):
         return []
     if matrix_unit_takes(a, b, M):
         return []

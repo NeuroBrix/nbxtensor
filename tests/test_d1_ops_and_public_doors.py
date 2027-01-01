@@ -212,6 +212,28 @@ def test_a_product_with_an_empty_side_is_empty_or_zero(floats, rows, inner, colu
 
 @card
 @both_floats
+@pytest.mark.parametrize("rows", [1, 3, 8, 33])
+def test_every_product_of_no_term_is_zero_or_its_weighted_bias(floats, rows):
+    """The sum of no term is 0: a product alone is 0 everywhere, and beside a bias it is the bias times its weight."""
+    left, right = np.zeros((2, rows, 0), floats), np.zeros((2, 0, 5), floats)
+    np.testing.assert_array_equal(nbxtensor.bmm(_on_card(left), _on_card(right)).numpy(), np.zeros((2, rows, 5)))
+    np.testing.assert_array_equal(nbxtensor.mv(_on_card(left[0]), _on_card(right[0, :, 0])).numpy(), np.zeros(rows))
+    nothing = nbxtensor.dot(_on_card(right[0, :, 0]), _on_card(right[0, :, 0])).numpy()
+    assert nothing.shape == () and nothing == 0
+    for added in (_draw(50, 2, rows, 5, floats=floats), _draw(51, rows, 1, floats=floats), _draw(52, 5, floats=floats)):
+        want = np.broadcast_to((_wide(added) * 0.75).astype(floats), (2, rows, 5))
+        batched = nbxtensor.baddbmm(_on_card(added), _on_card(left), _on_card(right), beta=0.75, alpha=3.0).numpy()
+        np.testing.assert_array_equal(batched, want)
+        if added.ndim < 3:
+            flat = nbxtensor.addmm(_on_card(added), _on_card(left[0]), _on_card(right[0]), beta=0.75, alpha=3.0).numpy()
+            np.testing.assert_array_equal(flat.astype(floats), want[0])
+    added = _draw(53, rows, floats=floats)
+    beside = nbxtensor.addmv(_on_card(added), _on_card(left[0]), _on_card(right[0, :, 0]), beta=0.75).numpy()
+    np.testing.assert_array_equal(beside.astype(floats), (_wide(added) * 0.75).astype(floats))
+
+
+@card
+@both_floats
 @pytest.mark.parametrize("batch, into, out, length, size, stride, padding",
                          [(1, 1, 1, 1, 1, 1, 0), (2, 3, 5, 11, 4, 2, 1), (1, 64, 32, 300, 16, 8, 4),
                           (2, 128, 64, 4096, 7, 3, 2), (0, 3, 5, 11, 4, 2, 1)])

@@ -294,6 +294,25 @@ def _apply_matmul_epilogue(c, epilogue_code: int):
     return _ew.sigmoid_wrapper(c)
 
 
+def _sum_of_none(shape, dtype, device, epilogue_code: int = 0):
+    """A product that launches no kernel (`launch_keys.empty_product`): no value to write, or the sum of no term, 0, in
+    each, then the epilogue."""
+    if 0 in shape:
+        return _nt.empty(shape, device=device, dtype=dtype)
+    return _apply_matmul_epilogue(_nt.zeros(shape, device=device, dtype=dtype), epilogue_code)
+
+
+def _bias_alone(bias, beta, shape, dtype, epilogue_code: int = 0):
+    """`_sum_of_none` beside a bias: `beta` * `bias` spread over `shape`, computed in float32 as the kernels accumulate
+    (float64 for a float64 bias) and rounded once to `dtype`, then the epilogue."""
+    if 0 in shape:
+        return _nt.empty(shape, device=bias.device, dtype=dtype)
+    wide = bias.nbx_dtype if bias.nbx_dtype == DType.float64 else DType.float32
+    weighted = _ew.mul(bias if bias.nbx_dtype == wide else bias.to(wide), beta)
+    c = _nt.empty(shape, device=bias.device, dtype=dtype)
+    return _apply_matmul_epilogue(c.copy_(weighted), epilogue_code)
+
+
 _DEQUANT_GEMV_MIN_PROGRAMS = None  # lazy: read once per process
 
 #: Waves of programs per multiprocessor the M=1 dequant-GEMV grid aims for: the value behind every figure the device
@@ -746,6 +765,8 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False,
         a = a.contiguous()
         bt = b.t()  # (N, K); contiguous if b came from pre-transpose
         dtype_out = DType.float32 if _store_fp32 else _matmul_out_dtype(a, M, contract_half=contract_half)
+        if _lk.empty_product(M, N, K):                 # no launch, the key formers agree
+            return _sum_of_none((M, N), dtype_out, a.device, _epilogue)
         c = _nt.empty((M, N), device=a.device, dtype=dtype_out)
         _gemv_rows(bt, a, c, M, contract_half=contract_half)
         return _apply_matmul_epilogue(c, _epilogue)
@@ -760,6 +781,8 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False,
     b = _product_operand(b, row_major=False)
     out_dtype = (DType.float32 if _store_fp32
                  else _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half))
+    if _lk.empty_product(M, N, K):                     # no launch, the key formers agree
+        return _sum_of_none((M, N), out_dtype, a.device, _epilogue)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
     # IEEE mode (`launch_keys.ieee_dot`, the rule the derived census keys with): strict fp32 tl.dot for an fp32
     # output without native bf16 (else tl.dot casts fp32 -> fp16 HMMA -> saturates at +-65504 -> NaN/Inf), and, on a
@@ -778,8 +801,6 @@ def _launch_gemm(a, b, c, m_bucket, unit_tile, **kwargs) -> None:
     """`c` = `a` @ `b` on the matrix unit (`unit_tile`, `_gemm_unit_tile`) or on `matmul_kernel`, its operands laid as
     the kernels take them (`_product_operand`) and `kwargs` the kernel's constants (`mm`)."""
     (M, K), N = a.shape, b.shape[1]
-    if _lk.empty_product(M, N):                        # no output value: no launch, the key formers agree
-        return
     # ROW BANDING above 2^31 OUTPUT ELEMENTS. A launch whose C holds more than 2^31 elements
     # writes nothing past row `2**31 // N` on the Metal backend: the offsets are promoted to
     # int64 in the kernel (matmul.py:257) and CUDA is exact, but the Metal lowering does not
@@ -821,6 +842,9 @@ def prepare_recurrent_mm(w_hh_t, B: int, act_dtype, device):
     out_dtype = _lk.matmul_out_dtype(a_to, B, promote_a and not rows, native_bf16, NBX_FORCE_FP32_ACCUM,
                                      contract_half=False)
     hh = _nt.empty((B, N), device=device, dtype=out_dtype)
+    if _lk.empty_product(B, N, K):                     # no launch, the key formers agree
+        hh.zero_()
+        return lambda h: hh
     set_device(hh)
     launch = _recurrent_gemv(w, hh) if rows else _recurrent_gemm(
         w, hh, _gemm_unit_tile(a_to, b_to, B, N), PROMOTE_B=promote_b, PROMOTE_A=promote_a, EPILOGUE=0,
@@ -923,10 +947,10 @@ def bmm(a, b, out_dtype=None, *, allow_strided_b: bool = False, _epilogue: int =
         a, b = _in_out_dtype("bmm", out_dtype, a, b)
     contract_half = bool(contract_half)
     a = _core._ensure_cuda(a)
-    if _lk.empty_product(a.shape[1], b.shape[2]):      # no output value: no launch, the key formers agree
-        return _nt.empty((a.shape[0], a.shape[1], b.shape[2]), device=a.device, dtype=_lk.bmm_out(
+    if _lk.empty_product(a.shape[1], b.shape[2], a.shape[2]):      # no launch, the key formers agree
+        return _sum_of_none((a.shape[0], a.shape[1], b.shape[2]), _lk.bmm_out(
             a.shape[1], a.nbx_dtype, b.nbx_dtype, _core._compute().native_bf16, NBX_FORCE_FP32_ACCUM, contract_half,
-            keep_range, wide_a))
+            keep_range, wide_a), a.device, _epilogue)
 
     # The matrix unit takes two operands of its operand dtype as they are in memory: the widening below exists
     # because the tl.dot kernel has no PROMOTE_A, and an fp16 value is exact in fp32 with fp16 x fp16 products
@@ -1136,6 +1160,9 @@ def addmm(bias, a, b, out_dtype=None, *,
 
     M, K = a.shape
     N = b.shape[1]
+    if _lk.empty_product(M, N, K):                     # no launch, the key formers agree
+        return _bias_alone(bias, beta, (M, N), _matmul_out_dtype(a, M, force_fp32=promote_a and M > 4,
+                                                                 contract_half=contract_half), _epilogue)
     if spread != tuple(bias.shape):
         bias = bias.expand(spread)              # made dense below, with any other bias of a repeated element
 
@@ -1157,8 +1184,6 @@ def addmm(bias, a, b, out_dtype=None, *,
     bias = bias.contiguous()
     out_dtype = _matmul_out_dtype(a, M, force_fp32=promote_a, contract_half=contract_half)
     c = _nt.empty((M, N), device=a.device, dtype=out_dtype)
-    if N == 0:
-        return c
     ieee = _lk.ieee_dot(a.nbx_dtype, b.nbx_dtype, out_dtype, promote_a, promote_b, _core._compute().native_bf16)
     per_row = len(spread) == 2 and spread[0] != 1
     # Row banding above 2^31 output elements, exactly as `mm` - see the comment there. A bias of
@@ -1267,6 +1292,8 @@ def dot_wrapper(x, y) :
     _core.refuse_apart("dot", input=x, other=y)
     x, y = x.contiguous(), y.contiguous()
     N = x.numel()
+    if N == 0:
+        return _sum_of_none((), x.nbx_dtype, x.device)
     BLOCK_SIZE = min(triton.next_power_of_2(N), 4096)
 
     if N <= BLOCK_SIZE:
@@ -1294,8 +1321,6 @@ def _gemv_rows(bt, a, c, M: int, contract_half: bool = False) -> None:
     """The M rows' GEMVs into the output `c`: one launch that reads each weight tile once for all rows (`gemv_rows_kernel`,
     2 to 8 rows) - bit-for-bit M launches of the GEMV kernel - or the GEMV itself at one row. Written in place when the
     product's dtype is the output's, else converted from a product of its own dtype, the same rounding as before."""
-    if _lk.empty_product(M, c.shape[1]):               # no output value: no launch, the key formers agree
-        return
     row_out = _matmul_out_dtype(bt, contract_half=contract_half)
     if M == 1:
         if row_out == c.nbx_dtype:
@@ -1327,6 +1352,9 @@ def gemv_rows_wrapper(mat, vecs, out, contract_half: bool = False) -> None:
     store = _matmul_out_dtype(mat, contract_half=contract_half)
     if tuple(out.shape) != (M, N) or out.nbx_dtype != store:
         raise ValueError(f"gemv_rows: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({M}, {N}) {store}")
+    if _lk.empty_product(M, N, K):                     # no launch, the key formers agree
+        out.zero_()
+        return
     if mat.stride(1) != 1:
         mat = mat.contiguous()          # justified: the kernel's rows must be K-contiguous
     if vecs.stride(1) != 1:
@@ -1397,6 +1425,8 @@ def mv_wrapper(mat, vec, out=None, contract_half: bool = False) :
     if out is not None and (tuple(out.shape) != (N,) or out.nbx_dtype != store):
         raise ValueError(f"mv: out is {tuple(out.shape)} {out.nbx_dtype}, the product is ({N},) {store}")
     _core.refuse_apart("mv", input=mat, vec=vec, out=out)
+    if _lk.empty_product(1, N, K):                     # no launch, the key formers agree
+        return _sum_of_none((N,), store, mat.device) if out is None else out.zero_()
     # A wrapper that copies whatever it is given cannot honour a caller that took care not to
     # give it a copy. The gemv kernels take the matrix's two strides and the vector's one; what
     # they need is K-contiguous ROWS (stride(1) == 1: the pre-transposed weight layout, where
@@ -1428,11 +1458,11 @@ def baddbmm_wrapper(
     _refuse_another_bias("baddbmm", input.shape, (B, M, N))
     _core.refuse_apart("baddbmm", input=input, batch1=batch1, batch2=batch2)
     input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
+    if _lk.empty_product(M, N, K):                     # no launch, the key formers agree
+        return _bias_alone(input, beta, (B, M, N), batch1.nbx_dtype)
     batch1, batch2 = _product_operand(batch1), _product_operand(batch2)
     input = input.contiguous()
     output = _nt.empty((B, M, N), device=batch1.device, dtype=batch1.nbx_dtype)
-    if _lk.empty_product(M, N):                        # no output value: no launch, the key formers agree
-        return output
 
     # A dim the bias does not have, or has at size 1, is walked with stride 0: the memory stride of a size-1 dim would
     # walk PAST the bias row or column (wrong values, out of bounds on the last batch).
@@ -1487,6 +1517,8 @@ def addmv_wrapper(
     N, M = mat.shape
     _refuse_another_bias("addmv", input.shape, (N,))
     _core.refuse_apart("addmv", input=input, mat=mat, vec=vec)
+    if _lk.empty_product(1, N, M):                     # no launch, the key formers agree
+        return _bias_alone(input, beta, (N,), _matmul_out_dtype(mat, contract_half=contract_half))
     if tuple(input.shape) != (N,):
         input = input.expand(N)                        # laid below: the kernel reads N elements
     mat, vec = mat.contiguous(), vec.contiguous()
@@ -1576,7 +1608,8 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     (a zero stride), the output at `matmul_out_dtype` (fp32 when `a` was promoted), the matrix unit or the
     kernel allocating nothing more (row bands are views, the epilogue runs in the kernel). A local rebound frees its
     old buffer after the new one exists; the rest die at the return. `contract_half`: the store width the caller passes
-    `mm` (False, the default: conservative)."""
+    `mm` (False, the default: conservative). A product that launches nothing (`launch_keys.empty_product`) makes its
+    output, then the epilogue's own on any M."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
@@ -1587,6 +1620,7 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
     M, K = (int(d) for d in a.shape)
     N = int(b.shape[1])
     flops = 2 * M * N * K
+    unlaunched = _lk.empty_product(M, N, K)
     held = {}
 
     def rebind(name, spec, label):
@@ -1612,7 +1646,7 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
         copy = st.alloc("the weight made K-contiguous (mv)", b.nbytes) if copied else None
         # the rows written in place into the output when the product's dtype is the output's (`mm`), else the
         # product of its own dtype (one row's GEMV, or the rows kernel's [M, N]) converted into it
-        r = None if row_out == out else st.alloc("the GEMV rows' output", M * N * dtype_size(row_out))
+        r = None if row_out == out or unlaunched else st.alloc("the GEMV rows' output", M * N * dtype_size(row_out))
         if copy is not None:
             st.free(copy)
         st.free(r)
@@ -1620,9 +1654,10 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
         if _repeats_inside(b.shape, b.strides):
             b = rebind("b", C.Spec.contiguous(b.shape, b.dtype), "b broadcast made dense")
         out = _lk.matmul_out_dtype(DType[a.dtype], M, bool(promote_a), native_bf16, force_accum, contract_half)
-        st.alloc("output", M * N * dtype_size(out), returned=True)
-        return st.done(flops)                                # an epilogue runs inside the kernel here (EPILOGUE)
-    if epilogue:                                             # the GEMV rows: the epilogue after, its own output
+        st.alloc("output", M * N * dtype_size(out), returned=not (epilogue and unlaunched))
+        if not unlaunched:
+            return st.done(flops)                            # an epilogue runs inside the kernel here (EPILOGUE)
+    if epilogue:                                             # no kernel, or the GEMV rows: after, its own output
         for i in st.nest(C.elementwise_unary(C.Spec.contiguous((M, N), out.name)), "epilogue"):
             st.buffers[i][4] = True                          # the epilogue's output is the one returned
     return st.done(flops)
@@ -1638,7 +1673,8 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     then an epilogue's output beside the GEMM's; above, `a` and the bias made contiguous, `b` only when it repeats a row
     or a column, the output at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of
     one column is spread over N (its dense copy counted) and one of another shape refused, by the wrapper's own rule.
-    `contract_half`: the store width the caller passes `addmm` (False, the default: conservative)."""
+    `contract_half`: the store width the caller passes `addmm` (False, the default: conservative). A product that
+    launches nothing (`launch_keys.empty_product`) makes what `_bias_alone` does."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
@@ -1672,6 +1708,19 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
         a = C.Spec.contiguous(rows, a.dtype)
     M, K = (int(d) for d in a.shape)
     N = int(b.shape[1])
+    if _lk.empty_product(M, N, K):
+        out = _lk.matmul_out_dtype(DType[a.dtype], M, promote_a and M > 4, native_bf16, force_accum, contract_half)
+        epilogue = epilogue and M * N                        # no value, no epilogue
+        if M * N:
+            wide = bias.dtype if bias.dtype == "float64" else "float32"
+            cast = None if bias.dtype == wide else st.alloc("bias widened", C.Spec.contiguous(bias.shape, wide).nbytes)
+            st.nest(C.elementwise_unary(C.Spec(bias.shape, bias.strides, wide)), "weighted bias")
+            st.free(cast)
+        st.alloc("output", M * N * dtype_size(out), returned=not epilogue)
+        if epilogue:
+            for i in st.nest(C.elementwise_unary(C.Spec.contiguous((M, N), out.name)), "epilogue"):
+                st.buffers[i][4] = True
+        return st.done(M * N)
     if spread != tuple(bias.shape):                          # one column stands for N: a step of 0
         bias = C.Spec(spread, (*bias.strides[:-1], 0), bias.dtype)
     flops = 2 * M * N * K

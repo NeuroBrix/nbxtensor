@@ -2471,10 +2471,10 @@ def ieee_dot(a: DType, b: DType, out: DType, promote_a: bool, promote_b: bool, n
 def fp32_dot_takes_tf32() -> bool
     # The profiled device's default `tl.dot` on fp32 operands takes a reduced-precision path (TF32 on Ampere and
     # newer, xf32 on AMD CDNA3): its `fp32_dot.tf32_default`
-def empty_product(M: int, N: int) -> bool
-    # A product with no output row or no output column does no work: its wrapper returns the empty output before any
-    # launch, so no key is formed for it (review 1249: an empty bmm formed an M-bucket-0 key the wrapper then swept at
-    # run time)
+def empty_product(M: int, N: int, K: int = 1) -> bool
+    # A product [M, K] by [K, N] with no output value (M or N is 0) or no term to sum (K is 0) launches no product
+    # kernel, so no key is formed for it: the wrapper returns the empty output, or writes the zeros or the weighted bias
+    # itself. `K` left out asks about the output alone
 def gemv_takes(a: DType, b: DType, M: int) -> bool
     # `mm` runs this GEMM as GEMV rows (one weight read for all `M`, `gemv_rows_kernel`; `mv_wrapper` at one row): M
     # <= 4 always (decode, a short verify pass), M up to the device's `gemv_rows_max()` when the matrix unit does not
