@@ -92,3 +92,11 @@ def test_the_deprecated_trial_api_warns_when_called(name):
     if name == "choose":
         with pytest.deprecated_call():
             M.choose({1: 1.0, 2: 1.0}, 0.05)
+
+
+def test_a_folder_without_weight_bytes_is_refused_by_name(tmp_path):
+    with pytest.raises(FileNotFoundError, match="no \\*.safetensors file with bytes to read"):
+        M.read_seconds(str(tmp_path), 1 << 20)
+    (tmp_path / "a.safetensors").write_bytes(b"")
+    with pytest.raises(FileNotFoundError, match="no \\*.safetensors file with bytes to read"):
+        M.read_seconds(str(tmp_path), 1 << 20)

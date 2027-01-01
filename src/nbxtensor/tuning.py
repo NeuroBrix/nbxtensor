@@ -96,7 +96,6 @@ def math_attention_cost(
     is_causal: bool = False,
     native_bf16=None,
     force_accum=None,
-    head_dim_ok: bool = True,
     contract_half: bool = False,
     unit=None,
     weights=None,
@@ -310,7 +309,8 @@ def oracles():
 
 
 def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> float:
-    """Measure parallel read throughput and estimate seconds to read `nbytes`."""
+    """Seconds to read `nbytes` at the rate one worker reads up to `sample` bytes of the `*.safetensors` files under
+    `directory` now, the page cache bypassed; `FileNotFoundError` when it holds none."""
     from nbxtensor.io.read_rate import read_seconds as _read_seconds
     return _read_seconds(directory, nbytes, sample=sample)
 

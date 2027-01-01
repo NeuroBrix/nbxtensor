@@ -31,7 +31,9 @@ def host_values(t) -> np.ndarray:
 
 def non_finite(t) -> Optional[str]:
     """"NaN" when a value of `t` is NaN, else "Inf" when one is infinite, else None (a complex tensor: both parts)."""
-    v = host_values(t)
+    real = _real(t)
+    # a float64 value past float32's range is finite: it is judged as it is stored
+    v = real.numpy() if real.nbx_dtype == DType.float64 else host_values(real)
     if np.isnan(v).any():
         return "NaN"
     return "Inf" if np.isinf(v).any() else None
@@ -89,10 +91,13 @@ def digest(t, algorithm: str, nbytes: Optional[int] = None, **params) -> str:
 def values_at(t, positions) -> list:
     """The values of `t` at the row-major flat `positions`, as Python floats, each element read alone (the tensor is
     never copied whole: a sample of a large output stays cheap). The device is synchronised first, so a kernel still
-    writing `t` is waited for."""
+    writing `t` is waited for. A position outside the tensor is refused (IndexError)."""
     from nbxtensor.memory.allocator import DeviceAllocator
+    shape, positions = list(t.shape), list(positions)
+    outside = [p for p in positions if not 0 <= p < t.numel()]
+    if outside:
+        raise IndexError(f"values_at: positions {outside} are outside a tensor of {t.numel()} elements")
     DeviceAllocator.sync_device()
-    shape = list(t.shape)
     out = []
     for p in positions:
         coords = []

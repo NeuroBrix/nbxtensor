@@ -522,6 +522,9 @@ def randn_like(input, *, dtype=None, device=None, out=None)
     # Draw standard normal random values with the shape of `input` (op `randn_like`).
 
 class QuantizedWeight             # quantized 2D weight container (mode, data, scale, orig_shape, orig_dtype, group_size, hadamard, pretransposed)
+    # nbytes_total() -> int (data plus scale); to(device) -> QuantizedWeight; with_pretransposed(flag=True) ->
+    # QuantizedWeight: `data` and a 2D `scale` held transposed, the layout of a weight its model multiplies as `x @ W`;
+    # `dequantize_weight_2d` gives the weight as it is held, so [K, N] when pretransposed
 nbxtensor.weight_quant.VALID_WEIGHT_QUANT_MODES: tuple = ("none", "int8", "int4", "int4_hadamard")   # a weight's mode
 def parse_weight_quant_mode(mode) -> tuple[str, bool]   # validate and parse "none" | "int8" | "int4" | "int4_hadamard" (refuses 2-bit/int2)
 def quantize_weight_2d(tensor, mode="int8", *, group_size=64, hadamard=False) -> QuantizedWeight
@@ -1110,7 +1113,8 @@ def read_pickled_tensors(path) -> "Dict[str, StoredConstant]"
     # the name "": a file that names anything but a tensor is refused by that name, and nothing it says is ever run.
 # nbxtensor.io (files)
 def read_seconds(directory, nbytes: "int", sample: "int" = 256 << 20) -> "float"
-    # Measure parallel read throughput and estimate seconds to read `nbytes`.
+    # Seconds to read `nbytes` at the rate one worker reads up to `sample` bytes of the `*.safetensors` files under
+    # `directory` now, the page cache bypassed; `FileNotFoundError` when it holds none.
 def read_safetensors(path, keys=None, device="cpu", *, reader, chunk_bytes: "int", slots: "int", hold_as=None) ->
         "Dict[str, Tensor]"
     # The tensors of a safetensors file read by positioned reads, never a mapping: on the host as views of their
@@ -1170,7 +1174,7 @@ interop.host_bytes(t); interop.copy_to_address(t, address)   # host bytes; a cop
 #### `nbxtensor.tuning`
 
 ```python
-def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None, head_dim_ok=True, contract_half: bool=False, unit=None, weights=None)
+def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, weights=None)
     # Estimate memory and compute cost for unfused math attention.
 def chunked_math_attention_cost(q, k, v, chunk_rows, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, weights=None)
     # Estimate memory and compute cost for row-chunked math attention.
@@ -1203,7 +1207,8 @@ def certifying(on: "Optional[bool]" = None) -> "bool"
 def oracles()
     # Return the float64 reference oracle module used for kernel verification.
 def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> "float"
-    # Measure parallel read throughput and estimate seconds to read `nbytes`.
+    # Seconds to read `nbytes` at the rate one worker reads up to `sample` bytes of the `*.safetensors` files under
+    # `directory` now, the page cache bypassed; `FileNotFoundError` when it holds none.
 def reset_run_caches() -> "None"
     # Clear per-run op and dtype widening caches at request start.
 def resolve_op(op_name: str)
@@ -2276,7 +2281,8 @@ PAGED_DECODE_TILE_CANDIDATES: tuple
 def host_values(t) -> np.ndarray
     # every value as one flat float32 array (cast on the device); a complex tensor as its interleaved real/imag parts
 def non_finite(t) -> str | None
-    # "NaN" when a value is NaN, else "Inf" when one is infinite, else None
+    # "NaN" when a value is NaN, else "Inf" when one is infinite, else None (a float64 value past float32's range is
+    # finite)
 def value_stats(t) -> dict
     # shape, dtype, is_complex, head10 (first row), last_pos10 (last position's row, None below rank 2),
     # l2_norm (float64 accumulation), batch_norms (per batch item when the batch is 2 or 3)
@@ -2285,7 +2291,8 @@ def last_position_row(t) -> np.ndarray | None
 def digest(t, algorithm: str, nbytes: int | None = None, **params) -> str
     # hashlib.new(algorithm, bytes, **params).hexdigest() over the elements in row-major order, the first nbytes
 def values_at(t, positions) -> list[float]
-    # the values at row-major flat positions, each element read alone after a device synchronisation
+    # the values at row-major flat positions, each element read alone after a device synchronisation;
+    # a position outside the tensor is refused (IndexError)
 def label(t) -> str
     # shape, dtype, device and the object's id, for a diagnostic line ("-" for None): never the tensor's address
 ```
@@ -2905,7 +2912,7 @@ def paused()                  # a context manager: no launch inside it is sample
 PIECE = 16 << 20                                   # the loaders' read piece
 def pieces(files, max_bytes) -> (list, int)        # (path, offset, bytes) pieces over `files`, and their total
 def trial(pieces, workers) -> float                # bytes/s reading them with `workers` threads, the cache evicted first
-def read_seconds(directory, nbytes, sample=256 << 20) -> float   # seconds to read nbytes at one worker's rate on the weight files under directory, measured now
+def read_seconds(directory, nbytes, sample=256 << 20) -> float   # seconds to read nbytes at one worker's rate on the weight files under directory, measured now; none there: FileNotFoundError
 def can_bypass_the_cache() -> bool                 # the system lets a measure read past its page cache (macOS, Linux; not Windows)
 def choose(rates, within) -> int                   # the smallest count within `within` of the best rate
 def measure(files, max_bytes, max_workers, within=0.05) -> dict
@@ -4573,7 +4580,7 @@ def traits(name: str) -> KernelTraits
 class KernelTraits   # What a kernel's declaration says about its launch key, for whoever certifies its settings
 def renames() -> Dict[str, str]
     # {a name data recorded a kernel under: its stable name}: for every declared kernel, its function's name and
-    # module path, and the attribute and path of every tuner that holds it
+    # module path (as the records hold it, `nbxtensor.ops.<module>.<function>`), and the attribute and path of every tuner that holds it
 def rename_records(directory: Union[str, os.PathLike], apply: bool=False) -> Dict[str, List]
     # Plan, and with `apply` make, the move of every record under `directory` to the stable names (`renames`), at the
     # positions each record format declares as a kernel name and nowhere else:

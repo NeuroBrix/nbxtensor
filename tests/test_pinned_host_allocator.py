@@ -445,6 +445,14 @@ def test_copy_async_h2d_d2h_d2d_and_validation():
     with pytest.raises(ValueError, match="dense memory window"):
         copy_async(cpu_t, non_dense_dst, stream=s, _ops=ops)
 
+    # A transposed destination is dense but orders its elements otherwise: refused, and no byte moves
+    src = Tensor(0x7000, (4, 2), (2, 1), DType.float32, "cpu", owns_data=False, pinned=True)
+    turned = Tensor(0x8000, (4, 2), (1, 4), DType.float32, "cuda", owns_data=False, device_idx=0)
+    before = list(ops.log)
+    with pytest.raises(ValueError, match="strides"):
+        copy_async(src, turned, stream=s, _ops=ops)
+    assert ops.log == before
+
 
 @pytest.mark.cardless
 def test_tensor_to_non_blocking_with_stream(monkeypatch):

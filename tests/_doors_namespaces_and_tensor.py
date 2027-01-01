@@ -3152,11 +3152,15 @@ def _rates(folder):
     return path
 
 
-def _read_seconds(_device):
-    with _folder() as folder:
-        _rates(folder)
-        seconds = io.read_seconds(folder, 1 << 30, sample=_MIB)
-        assert isinstance(seconds, float) and 0 < seconds < math.inf
+def _seconds_to_read(door):
+    def check(_device):
+        with _folder() as folder:
+            with pytest.raises(FileNotFoundError, match="read_seconds"):
+                door(folder, 1 << 30)
+            _rates(folder)
+            seconds = door(folder, 1 << 30, sample=_MIB)
+            assert isinstance(seconds, float) and 0 < seconds < math.inf
+    return check
 
 
 def _cold_read_gbps(_device):
@@ -3509,7 +3513,7 @@ _IO = tuple(DoorInfo.contract("nbxtensor.io", name, check, requires_device=on_ca
     ("Growth", _growth, False), ("Reader", _reader, False), ("constant_array", _constant_array, False),
     ("archived_storage", _archived_storage, False), ("read_stored_constants", _read_stored_constants, False),
     ("StoredConstant", _stored_constant, False), ("read_pickled_tensors", _read_pickled_tensors, False),
-    ("read_seconds", _read_seconds, False), ("cold_read_gbps", _cold_read_gbps, False), ("evict", _evict, False),
+    ("read_seconds", _seconds_to_read(io.read_seconds), False), ("cold_read_gbps", _cold_read_gbps, False), ("evict", _evict, False),
     ("ShardMaps", _shard_maps, False), ("advise_no_cache", _advise_no_cache, False),
     ("can_drop_pages", _can_drop_pages, False), ("SF_DTYPE_INFO", _sf_dtype_info, False),
     ("mapped_view", _mapped_view, False), ("fp16_range_scan", _fp16_range_scan, False),
@@ -3525,7 +3529,759 @@ _IO = tuple(DoorInfo.contract("nbxtensor.io", name, check, requires_device=on_ca
     ("safetensors", _io_safetensors, False)))
 
 
-TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + _MEMORY_CARD + _MEMORY_TIER + _DEVICE_TARGETS + _IO + (
+_UNIT = {"shape": "m8n8k4", "operand_dtype": "float16", "accumulator_dtype": "float32"}
+_FLASH = {"flash": [{"head_dim_le": 64, "block_m": 128, "block_n": 64, "warps_m": 4}]}
+_CARD_FILE = {"_vendor": "maker", "_profile": "card", "matrix_unit": _UNIT,
+              "autotune": {"buckets": {"M": [[64, 1], [1024, 16]]}},
+              "memory": {"max_shared_memory_per_block": 98304}}
+
+
+def _spec(shape, kind="float16"):
+    """An operand held in one row-major run."""
+    return tuning.OperandSpec(shape, tuple(math.prod(shape[axis + 1:]) for axis in range(len(shape))), kind)
+
+
+def _operand_spec(_device):
+    spec = tuning.OperandSpec((2, 3, 4), (12, 4, 1), "float16")
+    assert (spec.shape, spec.strides, spec.nbytes) == ((2, 3, 4), (12, 4, 1), 48)
+    assert spec.contiguous((2, 3, 4), "float16") == spec == _spec((2, 3, 4))
+
+
+def _launch_keys(_device):
+    keys = tuning.launch_keys()
+    assert keys is tuning.launch_keys()
+    assert keys.empty_product(0, 4, 4) and not keys.empty_product(4, 4, 4)
+    sizes = (1, 8, 4096, 4096, 64, 64, 1 << 26, 16, 64)
+    assert keys.sdpa_route(*sizes) == tuning.sdpa_route(*sizes) == ("chunked", 512)
+
+
+def _tiling_sizes(_device):
+    sizes = tuning.tiling_sizes()
+    assert sizes is tuning.tiling_sizes()
+    assert sizes.residual_chain_bands(10, 4, 2) == tuning.residual_chain_bands(10, 4, 2)
+    chunks = sizes.conv3d_chunk_lengths(17, 1 << 20)
+    assert sum(chunks) == 17 and min(chunks) >= 1
+
+
+def _certified(_device):
+    proofs = tuning.certified()
+    assert proofs is tuning.certified()
+    key = (1, 2, True, "x", None)
+    assert proofs.parse_key(proofs.key_repr(key)) == key and proofs.parse_key("nope(") is None
+    assert proofs.tolerance_for("apple", "apple_m4_pro", "float16") == 0.02
+
+
+def _certifying(_device):
+    before = tuning.certifying()
+    try:
+        for state in (True, False):
+            tuning.certifying(state)
+            assert tuning.certifying() is state
+    finally:
+        tuning.certifying(before)
+    assert tuning.certifying() is before
+
+
+def _autotune_bucket(_device):
+    ladders = tuning.autotune_bucket()
+    assert ladders is tuning.autotune_bucket()
+    with tuning.bind_hardware_file(_CARD_FILE):
+        assert [ladders.bucket_of("M", v) for v in (1, 64, 65, 80, 81)] == [1, 64, 80, 80, 96]
+
+
+def _bucket_of(_device):
+    with tuning.bind_hardware_file(_CARD_FILE):
+        assert [tuning.bucket_of("M", v) for v in (0, 1, 64, 65, 80, 81, 1024)] == [0, 1, 64, 80, 80, 96, 1024]
+    wider = {"autotune": {"buckets": {"M": [[64, 32]]}}}
+    assert tuning.bucket_of("M", 33, wider) == 64
+    for ladder in ([[64, 1], [32, 1]], [[64, 0]]):
+        with pytest.raises(ValueError):
+            tuning.bucket_of("M", 33, {"autotune": {"buckets": {"M": ladder}}})
+
+
+def _autotune_cache(_device):
+    store = tuning.autotune_cache()
+    assert store is tuning.autotune_cache()
+    assert store.arch_fingerprint() == tuning.arch_fingerprint()
+    name, tuner = next(iter(tuning.autotuners().items()))
+    config = tuner.configs[0]
+    again = store.config_from_dict(store.config_to_dict(config))
+    assert store.qual_of(tuner) == name
+    assert (again.kwargs, again.num_warps, again.num_stages) == (config.kwargs, config.num_warps, config.num_stages)
+
+
+def _autotune_harness(_device):
+    harness = tuning.autotune_harness()
+    assert harness is tuning.autotune_harness()
+    with pytest.raises((KeyError, ValueError, RuntimeError)):
+        harness.output_tolerance("no_such_type", "kernel", "key")
+
+
+def _autotune_settings(_device):
+    settings = tuning.autotune_settings()
+    assert settings is tuning.autotune_settings()
+    before = settings.miss_explainer()
+
+    def explain(*_args):
+        return "why"
+
+    try:
+        settings.set_miss_explainer(explain)
+        assert settings.miss_explainer() is explain
+    finally:
+        settings.set_miss_explainer(before)
+    assert settings.miss_explainer() is before
+
+
+def _oracles(_device):
+    truth = tuning.oracles()
+    assert truth is tuning.oracles()
+    x, w = _uniform((2, 3, 9, 8), 1), _uniform((4, 3, 3, 3), 2)
+    got = truth.conv2d_oracle(x, w, (1, 1), (1, 1), (1, 1), 1)
+    wide = np.pad(x.astype(np.float64), ((0, 0), (0, 0), (1, 1), (1, 1)))
+    expected = np.zeros((2, 4, 9, 8))
+    for row in range(9):
+        for column in range(8):
+            expected[:, :, row, column] = np.einsum("nchw,ochw->no", wide[:, :, row:row + 3, column:column + 3],
+                                                    w.astype(np.float64))
+    np.testing.assert_allclose(got, expected, rtol=1e-6, atol=1e-6)
+
+
+def _active_hardware(_device):
+    before = tuning.active_hardware()
+    with tuning.bind_hardware_file(_CARD_FILE):
+        assert tuning.active_hardware() == ("maker", "card")
+    assert tuning.active_hardware() == before
+
+
+def _hardware_file(_device):
+    before = tuning.hardware_file()
+    with tuning.bind_hardware_file(_CARD_FILE) as bound:
+        assert tuning.hardware_file() == bound
+        assert bound["autotune"] == _CARD_FILE["autotune"]
+    assert tuning.hardware_file() == before
+
+
+def _bind_hardware_file(_device):
+    before = tuning.active_hardware()
+    with _folder() as folder:
+        path = folder / "maker" / "card.yml"
+        path.parent.mkdir()
+        path.write_text("autotune:\n  buckets:\n    M:\n      - [64, 32]\n", encoding="utf-8")
+        with tuning.bind_hardware_file(path):
+            assert tuning.active_hardware() == ("maker", "card") and tuning.bucket_of("M", 33) == 64
+            with tuning.bind_hardware_file(_CARD_FILE):
+                assert tuning.bucket_of("M", 33) == 33
+            assert tuning.bucket_of("M", 33) == 64
+    with pytest.raises(ZeroDivisionError), tuning.bind_hardware_file(_CARD_FILE):
+        raise ZeroDivisionError
+    assert tuning.active_hardware() == before
+
+
+def _bind_hardware(_device):
+    before = dtype.compute().hardware_profile, dtype.compute().native_bf16
+    for native in (True, False):
+        described = SimpleNamespace(has_native_bf16=native, devices=[])
+        with tuning.bind_hardware(described) as bound:
+            assert bound is described
+            assert dtype.compute().hardware_profile is described and dtype.compute().native_bf16 is native
+        assert (dtype.compute().hardware_profile, dtype.compute().native_bf16) == before
+    with tuning.bind_hardware(None):
+        assert dtype.compute().hardware_profile is before[0]
+
+
+def _matrix_unit(_device):
+    assert tuning.matrix_unit(_CARD_FILE) == _UNIT and tuning.matrix_unit({"memory": {}}) == {}
+    with tuning.bind_hardware_file(_CARD_FILE):
+        assert tuning.matrix_unit() == _UNIT
+    for changed in ({"shape": "zz"}, {"operand_dtype": "int8"}):
+        with pytest.raises(ValueError):
+            tuning.matrix_unit({**_CARD_FILE, "matrix_unit": {**_UNIT, **changed}})
+
+
+def _without_matrix_unit(_device):
+    with tuning.bind_hardware_file(_CARD_FILE):
+        with tuning.without_matrix_unit():
+            assert tuning.matrix_unit() == {}
+        assert tuning.matrix_unit() == _UNIT
+
+
+def _unit_flash_takes(_device):
+    half, single = nt.DType.float16, nt.DType.float32
+    with_flash = {**_UNIT, **_FLASH}
+    assert tuning.unit_flash_takes(64, half, half, half, with_flash) is True
+    assert tuning.unit_flash_takes(65, half, half, half, with_flash) is False
+    assert tuning.unit_flash_takes(64, single, half, half, with_flash) is False
+    assert tuning.unit_flash_takes(64, half, half, half, _UNIT) is False
+    with tuning.bind_hardware_file({**_CARD_FILE, "matrix_unit": with_flash}):
+        assert tuning.unit_flash_takes(64, half, half, half) is True
+
+
+def _sdpa_route(_device):
+    small, large = (1, 8, 64, 64, 64, 64), (1, 8, 4096, 4096, 64, 64)
+    assert tuning.sdpa_route(*small, 1 << 20, 16, 64) == ("math", 0)
+    assert tuning.sdpa_route(*large, 1 << 26, 16, 64) == ("chunked", 512)
+    assert tuning.sdpa_route(*large, 1 << 20, 2000, 2) == ("flash", 0)
+    assert tuning.sdpa_route(*large, 1 << 26, 16, 64, unit_flash=True) == ("flash", 0)
+    assert tuning.sdpa_route(*large, 1 << 26, 16, 64, force_math=True) == ("math", 0)
+    assert tuning.sdpa_route(1, 8, 4096, 4096, 64, 32, 1 << 26, 16, 64) == ("math", 0)
+
+
+def _sdpa_math_budget(device):
+    budget = tuning.sdpa_math_budget(device)
+    assert isinstance(budget, tuning.SdpaMathBudget) and budget == tuning.sdpa_math_budget()
+    assert budget.scores_budget_bytes >= 0 and budget.min_chunk_rows >= 1 and budget.max_chunks >= 0
+
+
+def _sdpa_math_budget_fields(_device):
+    budget = tuning.SdpaMathBudget(1 << 20, 16, 64)
+    assert tuple(budget) == (budget.scores_budget_bytes, budget.min_chunk_rows, budget.max_chunks) == (1 << 20, 16, 64)
+
+
+def _residual_chain_bands(_device):
+    assert tuning.residual_chain_bands(10, 4, 2) == [(0, 3, 0, 5), (3, 6, 1, 8), (6, 9, 4, 10), (9, 10, 7, 10)]
+    for height, tiles, halo in ((1, 4, 2), (64, 1, 3), (65, 7, 0), (4096, 9, 11)):
+        bands = tuning.residual_chain_bands(height, tiles, halo)
+        assert [row for start, end, _, _ in bands for row in range(start, end)] == list(range(height))
+        assert all(first == max(0, start - halo) and last == min(height, end + halo)
+                   for start, end, first, last in bands)
+
+
+def _tolerance_for(_device):
+    asked = ("float16", "fp16", "float32", "no_such_type")
+    assert [tuning.tolerance_for("apple", "apple_m4_pro", d) for d in asked] == [0.02, 0.02, 0.0001, None]
+    assert tuning.tolerance_for("apple", "no_such_card", "float16") is None
+
+
+def _launch_key(_device):
+    key = (1, 2, True, "x", None)
+    assert tuning.launch_key(key) == "(1, 2, True, 'x', None)"
+    assert tuning.certified().parse_key(tuning.launch_key(key)) == key
+    assert tuning.launch_key((1, nt.DType.float16)) != tuning.launch_key((1, nt.DType.float32))
+
+
+def _axis_slices(_device):
+    slices = tuning.axis_slices
+    values = _uniform((3, 20, 5), 4)
+    whole = nt.Tensor.from_numpy(values, device="cpu")
+    # The axis of 20 is the view (2, 5, 2): rows [1, 4) of the 5.
+    parted = values.reshape(3, 2, 5, 2, 5)
+    part = slices.take_slice(whole, 1, 5, 2, 1, 3)
+    assert part.is_contiguous() and np.array_equal(part.numpy(), parted[:, :, 1:4].reshape(3, 12, 5))
+    turned = slices.take_slice_cyclic(whole, 1, 5, 2, 4, 3)
+    assert np.array_equal(turned.numpy(), parted[:, :, [4, 0, 1]].reshape(3, 12, 5))
+    assert tuple(slices.whole_shape(part.shape, 1, 5, 3)) == (3, 20, 5)
+    filled = nt.Tensor.from_numpy(np.zeros_like(values), device="cpu")
+    for start, length in ((0, 2), (2, 3)):
+        slices.put_slice(filled, slices.take_slice(whole, 1, 5, 2, start, length), 1, 5, 2, start, length)
+    assert np.array_equal(filled.numpy(), values)
+    held = slices.own(whole, nt.DType.float16)
+    assert held.nbx_dtype == nt.DType.float16 and np.array_equal(held.numpy(), values.astype(np.float16))
+    kept = slices.own(whole)
+    assert kept.data_ptr() != whole.data_ptr() and np.array_equal(kept.numpy(), values)
+    with pytest.raises(RuntimeError):
+        slices.take_slice(whole, 1, 3, 2, 0, 1)
+
+
+def _axis_slices_sums(device):
+    slices = tuning.axis_slices
+    parts = [_uniform((4, 6), seed).astype(np.float16) for seed in range(3)]
+    total = None
+    for part in parts:
+        total = slices.accumulate(total, _on(device, part), nt.DType.float32)
+    assert total.nbx_dtype == nt.DType.float32
+    exact = sum(part.astype(np.float32) for part in parts)
+    np.testing.assert_allclose(total.numpy(), exact, rtol=1e-6, atol=1e-6)
+    stored = slices.store(total, nt.DType.float16)
+    assert stored.nbx_dtype == nt.DType.float16
+    np.testing.assert_allclose(stored.numpy(), exact, rtol=2e-3, atol=2e-3)
+
+
+def _axis_slices_whole(device):
+    _axis_slices(device)
+    _axis_slices_sums(device)
+
+
+def _math_attention_cost(_device):
+    q = _spec((2, 4, 16, 64))
+    cost = tuning.math_attention_cost(q, q, q)
+    assert [b.nbytes for b in cost.outputs] == [q.nbytes] == [16384]
+    assert (cost.flops, cost.bytes_moved, cost.peak_bytes) == (2 * 2 * 4 * 16 * 16 * (64 + 64), 16384, 24576)
+
+
+def _chunked_math_attention_cost(_device):
+    q = _spec((2, 4, 16, 64))
+    cost, whole = tuning.chunked_math_attention_cost(q, q, q, 8), tuning.math_attention_cost(q, q, q)
+    assert [b.nbytes for b in cost.outputs] == [16384] and cost.flops == whole.flops
+    assert sorted({b.nbytes for b in cost.workspace})[0] == 2 * 4 * 8 * 16 * 4                          # a slice's scores are float32
+
+
+def _flash_attention_cost(_device):
+    q = _spec((2, 4, 16, 64))
+    cost = tuning.flash_attention_cost(q, q, q, 0)
+    assert [b.nbytes for b in cost.outputs] == [16384]
+    assert cost.flops == tuning.math_attention_cost(q, q, q).flops and cost.peak_bytes == 24576
+
+
+def _conv3d_costs(door):
+    def check(_device):
+        x, w = _spec((1, 8, 6, 16, 16), "float32"), _spec((4, 8, 3, 3, 3), "float32")
+        cost = door(x, w, padding=1)
+        assert [b.nbytes for b in cost.outputs] == [4 * 6 * 16 * 16 * 4]
+        assert cost.flops == 2 * 4 * 6 * 16 * 16 * 8 * 27
+        assert cost.peak_bytes >= 4 * 6 * 16 * 16 * 4
+    return check
+
+
+def _copied_operands(_device):
+    turned, straight = tuning.OperandSpec((4, 8), (1, 4), "float16"), _spec((4, 8))
+    assert tuning.copied_operands("aten::softmax", [turned], over=[-1]) == (0,)
+    assert tuning.copied_operands("aten::softmax", [straight], over=[-1]) == ()
+
+
+def _result_strides(_device):
+    assert tuning.result_strides("aten::transpose", _spec((4, 8)), (8, 4), dim0=0, dim1=1) == (1, 8)
+
+
+def _writes_in_its_copy(_device):
+    assert tuning.writes_in_its_copy("aten::rms_norm") is True
+    assert tuning.writes_in_its_copy("aten::softmax") is False
+
+
+def _arch_fingerprint(device):
+    stated = tuning.arch_fingerprint()
+    assert stated == tuning.arch_fingerprint() and stated and stated in str(tuning.autotune_cache().artifact_path())
+
+
+def _registered_kernels(_device):
+    names = tuning.registered_kernels()
+    assert names and list(names) == sorted(set(names)) == sorted(tuning.autotuners())
+
+
+def _autotuners(_device):
+    tuners = tuning.autotuners()
+    assert tuners and all(tuning.kernel_qual(tuner) == name and tuner.configs for name, tuner in tuners.items())
+
+
+def _autotuner(_device):
+    for name, tuner in tuning.autotuners().items():
+        assert tuning.autotuner(name) is tuner
+    with pytest.raises(KeyError, match="is not registered"):
+        tuning.autotuner("no.such.kernel")
+
+
+def _kernel_qual(_device):
+    quals = [tuning.kernel_qual(tuner) for tuner in tuning.autotuners().values()]
+    assert quals == list(tuning.autotuners())
+
+
+def _configs_for(_device):
+    for name, tuner in tuning.autotuners().items():
+        rows = tuning.configs_for(name)
+        assert [(r["kwargs"], r["num_warps"]) for r in rows] == [(c.kwargs, c.num_warps) for c in tuner.configs]
+    with pytest.raises(KeyError, match="Unknown registered kernel"):
+        tuning.configs_for("no.such.kernel")
+
+
+def _resolve_op(device):
+    values = _uniform((5, 33), 6)
+    got = tuning.resolve_op("softmax")(_on(device, values), -1).numpy()
+    wide = np.exp(values.astype(np.float64))
+    np.testing.assert_allclose(got, wide / wide.sum(-1, keepdims=True), rtol=1e-5, atol=1e-7)
+    assert tuning.resolve_op("no_such_operation") is None
+
+
+_SELECTING = """
+import json, numpy as np, nbxtensor as nt
+from nbxtensor import tuning
+seeded = tuning.seed_autotune()
+x = nt.Tensor.from_numpy(np.ones((37, 53), np.float32), device=0)
+nt.matmul(x, nt.Tensor.from_numpy(np.ones((53, 41), np.float32), device=0)).numpy()
+print(json.dumps([seeded, tuning.capture_autotune(), tuning.capture_autotune(),
+                  str(tuning.autotune_cache().artifact_path())]))
+"""
+
+
+def _replayed(_device):
+    """What a process selected is written once, and seeds the next process, which then has nothing new to write."""
+    with _folder() as folder:
+        seeded, written, again, path = _child(_SELECTING, NEUROBRIX_REPLAY_CACHE=str(folder))
+        assert seeded == 0 and written >= 1 and again == 0 and Path(path).is_file()
+        seeded, written, _again, _path = _child(_SELECTING, NEUROBRIX_REPLAY_CACHE=str(folder))
+        assert seeded >= 1 and written == 0
+
+
+def _bench_flush_to_allocate(device):
+    sizes = _child("""
+import json, numpy as np, nbxtensor as nt
+from nbxtensor import tuning
+x = nt.Tensor.from_numpy(np.ones((64, 64), np.float32), device=0)
+first = tuning.bench_flush_to_allocate()
+tuning.measure_ms(lambda: nt.matmul(x, x), warmup=1, rep=2)
+print(json.dumps([first, tuning.bench_flush_to_allocate()]))
+""")
+    assert sizes[0] >= 0 and sizes[1] == 0
+
+
+def _measure_ms(device):
+    x, runs = _on(device, _uniform((256, 256), 7)), []
+
+    def launch():
+        runs.append(1)
+        nt.matmul(x, x)
+
+    began = time.perf_counter()
+    spent = tuning.measure_ms(launch, warmup=2, rep=5)
+    whole = (time.perf_counter() - began) * 1e3
+    assert isinstance(spent, float) and 0 < spent < whole and len(runs) >= 2
+
+
+def _reset_run_caches(device):
+    values = _uniform((16, 16), 8)
+    x = _on(device, values)
+    before = (x + x).numpy()
+    assert tuning.reset_run_caches() is None
+    assert np.array_equal((x + x).numpy(), before) and np.array_equal(before, values + values)
+
+
+def _declare_proof_cards(_device):
+    try:
+        assert tuning.declare_proof_cards([1, 0, 1]) is None
+        with pytest.raises(ValueError, match="0 or more"):
+            tuning.declare_proof_cards([-1])
+    finally:
+        assert tuning.declare_proof_cards(None) is None
+
+
+class _Observer:
+    def active(self):
+        return True
+
+    def record(self, *_args, **_named):
+        return None
+
+    def shadow_run(self, *_args, **_named):
+        return None
+
+
+def _launch_observer(_device):
+    door = tuning.launch_observer()
+    assert door is tuning.launch_observer()
+    before, watching = door.launch_observer(), _Observer()
+    try:
+        door.set_launch_observer(watching)
+        assert door.launch_observer() is watching
+        with pytest.raises(TypeError):
+            door.set_launch_observer(object())
+        assert door.launch_observer() is watching
+        door.set_launch_observer(None)
+        assert door.launch_observer().active() is False
+        with pytest.raises(RuntimeError, match="no launch observer"):
+            door.launch_observer().shadow_run()
+    finally:
+        door.set_launch_observer(before)
+
+
+def _proof(passed, variant="one"):
+    return json.dumps({"stamps": {"stamp": {"stamp": {"arch": "a"}, "canary": {"guard": {"id": {"ok": True}}},
+                       "variants": {variant: {"kernel": "add", "passed": passed, "independent": True}}}}})
+
+
+def _export_ew_proofs(_device):
+    with _folder() as folder:
+        kept, shipped = folder / "kept.json", folder / "out" / "shipped.json"
+        for passed, variant in (([64, 128], "one"), ([32], "two")):
+            kept.write_text(_proof(passed, variant), encoding="utf-8")
+            assert "1 variant(s) added" in tuning.export_ew_proofs(kept, shipped)
+        variants = json.loads(shipped.read_text(encoding="utf-8"))["stamps"]["stamp"]["variants"]
+        assert {name: row["passed"] for name, row in variants.items()} == {"one": [64, 128], "two": [32]}
+        kept.write_text(_proof([64]), encoding="utf-8")
+        with pytest.raises(errors.TileUnproven):
+            tuning.export_ew_proofs(kept, shipped)
+
+
+def _tile_blend(device):
+    values = _uniform((1, 2, 10, 7), 9)
+    like = _on(device, values)
+    for starts in ([0, 4], [0, 2, 4]):
+        blend = tuning.TileBlend(like, values.shape, (1, 1, 10, 7), [(2, starts, 6)])
+        for index, start in enumerate(starts):
+            blend.add(_on(device, values[:, :, start:start + 6]), (index,))
+        # Tiles that agree where they overlap blend back to the whole, whatever the ramps.
+        np.testing.assert_allclose(blend.result().numpy(), values, rtol=1e-5, atol=1e-5)
+
+
+def _chain_sentinel(_device):
+    place = nt.Device("cpu", 0)
+    held = tuning.ChainSentinel(7, (2, 3), nt.DType.float32, place)
+    assert (held.chain_id, tuple(held.shape), held.ndim, held.nbytes()) == (7, (2, 3), 2, 0)
+    assert held.dtype == nt.DType.float32 and held.device == place
+    assert repr(held) == "ChainSentinel(chain_id=7, shape=(2, 3))"
+
+
+def _broadcast_clone(_device):
+    view = nt.Tensor.from_numpy(_uniform((2, 1, 3)), device="cpu")
+    held = tuning.BroadcastClonePyroxy(view, 1, 4, (2, 4, 3), (8, 3))
+    assert (tuple(held.shape), held.ndim, held.nbytes()) == ((2, 4, 3), 3, 0)
+    assert held.dtype == view.dtype and held.device == view.device
+
+
+def _fusion_upsample(_device):
+    for width in (4, 16):
+        values = _uniform((1, 2, 3, width), 10)
+        source = nt.Tensor.from_numpy(values, device="cpu")
+        held = tuning.FusionUpsampleProxy(source, 2, 2, (1, 2, 6, 2 * width))
+        assert (tuple(held.shape), held.ndim, held.nbytes()) == ((1, 2, 6, 2 * width), 4, 0)
+        assert held.dtype == source.dtype and held.device == source.device
+        larger = values.repeat(2, axis=2).repeat(2, axis=3)
+        summary = held.nbx_observable_summary()
+        assert "error" not in summary and list(summary["shape"]) == list(larger.shape)
+        np.testing.assert_allclose(summary["head10"], larger.ravel()[:10], rtol=1e-6)
+        np.testing.assert_allclose(summary["l2_norm"], np.linalg.norm(larger.astype(np.float64)), rtol=1e-6)
+
+
+_TUNING = tuple(DoorInfo.contract("nbxtensor.tuning", name, check, requires_device=on_card) for name, check, on_card in (
+    ("OperandSpec", _operand_spec, False), ("launch_keys", _launch_keys, False),
+    ("tiling_sizes", _tiling_sizes, False), ("certified", _certified, False), ("certifying", _certifying, False),
+    ("autotune_bucket", _autotune_bucket, False), ("bucket_of", _bucket_of, False),
+    ("autotune_cache", _autotune_cache, False), ("autotune_harness", _autotune_harness, False),
+    ("autotune_settings", _autotune_settings, False), ("oracles", _oracles, False),
+    ("active_hardware", _active_hardware, False), ("hardware_file", _hardware_file, False),
+    ("bind_hardware_file", _bind_hardware_file, False), ("bind_hardware", _bind_hardware, False),
+    ("matrix_unit", _matrix_unit, False), ("without_matrix_unit", _without_matrix_unit, False),
+    ("unit_flash_takes", _unit_flash_takes, False), ("sdpa_route", _sdpa_route, False),
+    ("sdpa_math_budget", _sdpa_math_budget, True), ("SdpaMathBudget", _sdpa_math_budget_fields, False),
+    ("residual_chain_bands", _residual_chain_bands, False), ("tolerance_for", _tolerance_for, False),
+    ("launch_key", _launch_key, False), ("axis_slices", _axis_slices_whole, True),
+    ("math_attention_cost", _math_attention_cost, False),
+    ("chunked_math_attention_cost", _chunked_math_attention_cost, False),
+    ("flash_attention_cost", _flash_attention_cost, False), ("conv3d_cost", _conv3d_costs(tuning.conv3d_cost), False),
+    ("conv3d_chunked_cost", _conv3d_costs(tuning.conv3d_chunked_cost), False),
+    ("copied_operands", _copied_operands, False), ("result_strides", _result_strides, False),
+    ("writes_in_its_copy", _writes_in_its_copy, False), ("arch_fingerprint", _arch_fingerprint, True),
+    ("registered_kernels", _registered_kernels, False), ("autotuners", _autotuners, False),
+    ("autotuner", _autotuner, False), ("kernel_qual", _kernel_qual, False), ("configs_for", _configs_for, False),
+    ("resolve_op", _resolve_op, True), ("seed_autotune", _replayed, True), ("capture_autotune", _replayed, True),
+    ("bench_flush_to_allocate", _bench_flush_to_allocate, True), ("measure_ms", _measure_ms, True),
+    ("reset_run_caches", _reset_run_caches, True), ("declare_proof_cards", _declare_proof_cards, False),
+    ("launch_observer", _launch_observer, False), ("export_ew_proofs", _export_ew_proofs, False),
+    ("read_seconds", _seconds_to_read(tuning.read_seconds), False), ("TileBlend", _tile_blend, True),
+    ("ChainSentinel", _chain_sentinel, False), ("BroadcastClonePyroxy", _broadcast_clone, False),
+    ("FusionUpsampleProxy", _fusion_upsample, False)))
+
+
+# ---- nbxtensor: its own names outside the operations ----------------------------------------------------------------
+def _tensor(device):
+    """A copy of a scalar, a nested list or an array, in the dtype the contract gives each Python type."""
+    place = "cpu" if device is None else device
+    for data, kind, kept in ((True, nt.DType.bool_, np.bool_), (7, nt.DType.int64, np.int64),
+                             (1.5, nt.DType.float32, np.float32), (1 + 2j, nt.DType.complex64, np.complex64),
+                             ([[1, 2, 3], [4, 5, 6]], nt.DType.int64, np.int64), ([[0.5], [2.5]], nt.DType.float32, np.float32),
+                             ([True, False], nt.DType.bool_, np.bool_), ([1j, 2.0], nt.DType.complex64, np.complex64)):
+        made = nt.tensor(data, device=place)
+        assert made.nbx_dtype == kind and tuple(made.shape) == np.shape(data)
+        assert np.array_equal(made.numpy(), np.asarray(data, dtype=kept))
+    for kept in (np.float16, np.float32, np.int8, np.int16, np.int32, np.int64, np.uint8, np.bool_):
+        source = (_uniform((3, 5, 7), 20, 0.0, 100.0)).astype(kept)
+        made = nt.tensor(source, device=place)
+        before = source.copy()
+        source[...] = 0                                                                  # a copy: the source is free
+        assert made.numpy().dtype == kept and np.array_equal(made.numpy(), before)
+    assert nt.tensor([1, 2], dtype=nt.DType.float32, device=place).numpy().dtype == np.float32
+    halves = [1.0, -2.5, 0.0, 3.140625]                                                  # exact in eight bits of mantissa
+    brain = nt.tensor(halves, dtype=nt.DType.bfloat16, device=place)
+    assert brain.nbx_dtype == nt.DType.bfloat16 and brain.to(nt.DType.float32).numpy().tolist() == halves
+    large = _uniform((1024, 1025), 21)
+    assert np.array_equal(nt.tensor(large, device=place).numpy(), large)
+    assert nt.tensor.Tensor is nt.Tensor                                                 # the name is also the submodule
+
+
+def _tensor_class(_device):
+    """The class itself: what every door returns, built over memory the caller names, which it does not copy."""
+    values = _uniform((4, 6), 22)
+    held = nt.Tensor.from_numpy(values, device="cpu")
+    assert type(held) is nt.Tensor and nt.Tensor is nt.tensor.Tensor and type(nt.zeros(2, device="cpu")) is nt.Tensor
+    view = nt.Tensor(held.data_ptr(), (6, 4), (1, 6), nt.DType.float32, "cpu", owns_data=False)
+    assert np.array_equal(view.numpy(), values.T) and view.data_ptr() == held.data_ptr() and view.stride() == (1, 6)
+    assert (view.shape, view.ndim, view.numel(), view.is_cpu) == ((6, 4), 2, 24, True)
+    values[0, 1] = 9.0                                                                   # the same host memory, seen by both
+    assert view.numpy()[1, 0] == held.numpy()[0, 1] == 9.0
+
+
+def _quantized_weight(device):
+    place = "cpu" if device is None else device
+    data, scale = np.arange(-12, 12, dtype=np.int8).reshape(4, 6), _uniform((4, 3), 23, 0.1, 1.0)
+    kept = nt.QuantizedWeight("int8", nt.tensor(data, device=place), nt.tensor(scale, device=place), (4, 6), nt.DType.float16)
+    assert (kept.mode, kept.orig_shape, kept.orig_dtype) == ("int8", (4, 6), nt.DType.float16)
+    assert (kept.group_size, kept.hadamard, kept.pretransposed) == (64, False, False)
+    assert kept.nbytes_total() == data.nbytes + scale.nbytes == 24 + 48
+    turned = kept.with_pretransposed()
+    assert turned.pretransposed and not kept.pretransposed and turned.orig_shape == (4, 6)
+    assert np.array_equal(turned.data.numpy(), data.T) and np.array_equal(turned.scale.numpy(), scale.T)
+    assert turned.with_pretransposed(True) is turned
+    back = turned.with_pretransposed(False)
+    assert np.array_equal(back.data.numpy(), data) and np.array_equal(back.scale.numpy(), scale) and not back.pretransposed
+    host = turned.to("cpu")
+    assert host.data.is_cpu and host.scale.is_cpu and host.pretransposed and np.array_equal(host.data.numpy(), data.T)
+    whole = nt.QuantizedWeight("none", nt.tensor(scale, device=place), None, (4, 3), nt.DType.float32, 32, True, True)
+    assert whole.nbytes_total() == scale.nbytes and whole.to("cpu").scale is None
+    assert (whole.group_size, whole.hadamard, whole.to("cpu").group_size, whole.to("cpu").hadamard) == (32, True, 32, True)
+    weight = _uniform((64, 128), 24)
+    for mode in ("int8", "int4", "int4_hadamard"):                                       # the same weight, as it is stored
+        made = nt.quantize_weight_2d(nt.tensor(weight, device=place), mode)
+        assert type(made) is nt.QuantizedWeight and made.nbytes_total() < weight.nbytes
+        straight = nt.dequantize_weight_2d(made).numpy()
+        assert np.array_equal(nt.dequantize_weight_2d(made.with_pretransposed()).numpy(), straight.T)
+
+
+def _inspection(device):
+    place, look = "cpu" if device is None else device, nt.inspection
+    for extents in ((2, 5, 12), (3, 16), (7,), (2, 3, 4, 5), (1, 600, 700)):
+        values = _uniform(extents, 25)
+        t = nt.tensor(values, device=place)
+        assert look.host_values(t).dtype == np.float32 and np.array_equal(look.host_values(t), values.reshape(-1))
+        stats, first = look.value_stats(t), values.reshape(-1, extents[-1])[0]
+        assert stats["shape"] == list(extents) and stats["dtype"] == str(t.dtype) and stats["is_complex"] is False
+        assert stats["head10"] == first[:10].tolist()
+        assert abs(stats["l2_norm"] - math.sqrt(float((values.astype(np.float64) ** 2).sum()))) <= 1e-9 * stats["l2_norm"]
+        last = None if len(extents) < 2 else (values[0, -1] if len(extents) > 2 else values[-1]).reshape(-1)
+        row = look.last_position_row(t)
+        assert row is None and stats["last_pos10"] is None if last is None else (
+            np.array_equal(row, last) and stats["last_pos10"] == last[:10].tolist())
+        if len(extents) > 1 and extents[0] in (2, 3):
+            norms = [math.sqrt(float((item.astype(np.float64) ** 2).sum())) for item in values]
+            assert np.allclose(stats["batch_norms"], norms, rtol=1e-9, atol=0)
+        else:
+            assert stats["batch_norms"] is None
+        spots = [0, values.size // 2, values.size - 1]
+        assert look.values_at(t, spots) == [float(values.reshape(-1)[spot]) for spot in spots]
+        with pytest.raises(IndexError):
+            look.values_at(t, [values.size])                                             # never another element's value
+        assert look.digest(t, "sha256") == hashlib.sha256(values.tobytes()).hexdigest()
+        assert look.digest(t, "blake2b", 20, digest_size=8) == hashlib.blake2b(values.tobytes()[:20], digest_size=8).hexdigest()
+        said = look.label(t)
+        assert str(extents) in said and "float32" in said and f"{id(t):#x}" in said and f"{t.data_ptr():#x}" not in said
+    turned = nt.tensor(_uniform((3, 4), 26), device=place).t()
+    assert look.digest(turned, "md5") == hashlib.md5(np.ascontiguousarray(_uniform((3, 4), 26).T).tobytes()).hexdigest()
+    waves = (_uniform((2, 3), 27) + 1j * _uniform((2, 3), 28)).astype(np.complex64)
+    assert np.array_equal(look.host_values(nt.tensor(waves, device=place)), waves.view(np.float32).reshape(-1))
+    assert look.value_stats(nt.tensor(waves, device=place))["is_complex"] is True
+    for values, seen in (([1.0, 2.0], None), ([1.0, np.inf], "Inf"), ([-np.inf, np.nan], "NaN"), ([0.0, np.nan], "NaN")):
+        assert look.non_finite(nt.tensor(np.array(values, np.float32), device=place)) == seen
+    wide = nt.Tensor.from_numpy(np.array([1e300, -1e200]), device="cpu")                 # finite, past float32's range
+    assert look.non_finite(wide) is None
+    assert look.label(None) == "-"
+
+
+def _kernel_names(_device):
+    """Every declared name leads to a kernel, every recorded name to a declared one, and a record moves once."""
+    names = nt.kernel_names
+    declared, renames = names.declared(), names.renames()
+    assert len(declared) > 400 and declared["abs.forward"].endswith("abs_forward_kernel")
+    assert len(set(declared.values())) == len(declared) and set(renames.values()) <= set(declared)
+    for name, path in declared.items():
+        assert renames[path.replace("._impl.", ".")] == name                             # the path records were written under
+        kept = names.traits(name)
+        assert type(kept) is names.KernelTraits
+        assert {type(kept.padded_row), type(kept.element_count_key), type(kept.matrix_unit_candidate)} == {bool}
+    plain = names.KernelTraits()
+    assert (plain.padded_row, plain.element_count_key, plain.matrix_unit_candidate) == (False, False, False)
+    with pytest.raises(LookupError) as unknown:
+        names.traits("no.such.kernel")
+    assert type(unknown.value).__name__ == "KernelNameMissing"
+    with _folder() as folder:
+        cards = folder / "nvidia" / "volta"
+        cards.mkdir(parents=True)
+        old, new = cards / "addmm_kernel.fp16.json", cards / "matmul.addmm.fp16.json"
+        old.write_text('{"kernel": "addmm_kernel", "entries": {}}\n')
+        plan = names.rename_records(folder)
+        assert plan["files"] == [(str(old), str(new))] and old.exists() and not new.exists()            # a plan moves nothing
+        names.rename_records(str(folder), apply=True)
+        assert new.read_text() == '{"kernel": "matmul.addmm", "entries": {}}\n' and not old.exists()
+        assert names.rename_records(folder)["files"] == []
+        old.write_text('{"kernel": "addmm_kernel", "entries": {}}\n')
+        with pytest.raises(names.RenameRefused):
+            names.rename_records(folder, apply=True)                                     # onto a file that exists
+        assert issubclass(names.RenameRefused, RuntimeError) and old.exists() and new.exists()
+
+
+def _stream(device):
+    """Two streams of the card: the copies of one wait for the other's, and a stream the caller holds stays its own."""
+    values = _uniform((1 << 20,), 29)
+    with contextlib.closing(memory.Stream(device)) as first, contextlib.closing(memory.Stream()) as second:
+        assert first.device_idx == device and type(first.handle) is int and first.handle and first.handle != second.handle
+        source = _on("cpu", values)
+        there, next_, back = nt.zeros(1 << 20, device=device), nt.zeros(1 << 20, device=device), nt.zeros(1 << 20, device="cpu")
+        memory.copy_async(source, there, stream=first)
+        done = first.mark()
+        assert type(done) is memory.Event and not done.enable_timing
+        second.after(done)
+        memory.copy_async(there, next_, stream=second)
+        first.after(second)                                                              # the second's present work
+        memory.copy_async(next_, back, stream=first)
+        first.synchronize()
+        assert np.array_equal(back.numpy(), values) and np.array_equal(next_.numpy(), values)
+        given = memory.Event()
+        assert first.mark(given) is given
+        given.synchronize()
+        given.close()
+        with pytest.raises(errors.ClosedEventRefused):
+            second.after(given)
+        held = memory.Stream(handle=second.handle)
+        assert held.handle == second.handle
+        held.close()                                                                     # not its own: still alive
+        memory.copy_async(there, next_, stream=second)
+        second.synchronize()
+        done.close()
+    first.close()
+    assert first.handle == 0
+
+
+def _event(device):
+    """An event is complete once the work recorded before it is, and two timing events give the time between them."""
+    values = _uniform((1 << 22,), 30)
+    source, there = _on("cpu", values), nt.zeros(1 << 22, device=device)
+    with contextlib.closing(memory.Stream(device)) as stream:
+        start, end = memory.Event(enable_timing=True), memory.Event(enable_timing=True)
+        assert start.enable_timing and type(start.handle) is int and start.handle and start.handle != end.handle
+        began = time.perf_counter()
+        start.record(stream)
+        for _ in range(8):
+            memory.copy_async(source, there, stream=stream)
+        end.record(stream.handle)                                                        # a stream or its handle
+        end.synchronize()
+        waited = (time.perf_counter() - began) * 1000
+        assert np.array_equal(there.numpy(), values)
+        assert 0 < end.ms_since(start) <= waited * 1.05 + 1
+        plain = memory.Event()
+        plain.record()                                                                   # the default stream
+        plain.synchronize()
+        assert not plain.enable_timing
+        with pytest.raises(RuntimeError):
+            end.ms_since(plain)
+        held = memory.Event(handle=plain.handle)
+        held.close()
+        plain.synchronize()
+        for event in (plain, start, end):
+            event.close()
+            event.close()
+            assert event.handle == 0
+        with pytest.raises(errors.ClosedEventRefused):
+            plain.record(stream)
+        with pytest.raises(errors.ClosedEventRefused):
+            plain.synchronize()
+
+
+_TOP = (
+    DoorInfo.contract("nbxtensor", "tensor", _tensor), DoorInfo.contract("nbxtensor", "Tensor", _tensor_class),
+    DoorInfo.contract("nbxtensor", "QuantizedWeight", _quantized_weight),
+    DoorInfo.contract("nbxtensor", "inspection", _inspection),
+    DoorInfo.contract("nbxtensor", "kernel_names", _kernel_names),
+    DoorInfo.contract("nbxtensor.memory", "Stream", _stream, aliases=[("nbxtensor", "Stream")], requires_device=True),
+    DoorInfo.contract("nbxtensor.memory", "Event", _event, aliases=[("nbxtensor", "Event")], requires_device=True))
+
+
+TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + _MEMORY_CARD + _MEMORY_TIER + _DEVICE_TARGETS + _IO + _TUNING + _TOP + (
     DoorInfo.contract("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
     DoorInfo.contract("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
 )
