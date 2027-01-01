@@ -72,7 +72,7 @@ def _ptx(name, dtype, numbers):
         k, backend = _jit(name), make_backend(GPUTarget("cuda", 70, 32))
         params = inspect.signature(k.fn).parameters
         const = {n: (p.default if p.default is not inspect._empty else {"BLOCK_SIZE": 64, "NDIM": 2, "BLOCK_M": 8,
-                                                                         "BLOCK_N": 64}.get(n, True))
+                                                                         "BLOCK_N": 64, "OP": "maximum"}.get(n, True))
                  for n, p in params.items() if "constexpr" in str(p.annotation)}
         if "act_func" in const:
             const["act_func"] = "gelu"

@@ -10,6 +10,25 @@ from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+# A float32 is compared by its IEEE-754 bits. An Apple GPU reads a number below the smallest normal one (1.18e-38) as
+# zero wherever it compares: 1e-40 was equal to 0.0 and was not over it. No compiler flag changes it, so the device's
+# comparison is not asked. Every other dtype takes the device's own comparison.
+@kernel_identity("eq.order")
+@triton.jit
+def _order(x):
+    """The int32 in the order of the fp32 `x`: one whole number for +0.0 and -0.0, a subnormal's own for a subnormal."""
+    bits = x.to(tl.int32, bitcast=True)
+    size = bits & 0x7FFFFFFF
+    return tl.where(bits < 0, -size, size)
+
+
+@kernel_identity("eq.is_number")
+@triton.jit
+def _is_number(x):
+    """Whether the fp32 `x` is not a NaN, read from its bits."""
+    return (x.to(tl.int32, bitcast=True) & 0x7FFFFFFF) <= 0x7F800000
+
+
 @tile_independent
 @kernel_identity("eq.forward")
 @triton.jit
@@ -24,7 +43,11 @@ def eq_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, (x == y).to(tl.int1), mask=mask)
+    if x.dtype == tl.float32:
+        answer = (_order(x) == _order(y)) & _is_number(x) & _is_number(y)
+    else:
+        answer = x == y
+    tl.store(output_ptr + offset, answer.to(tl.int1), mask=mask)
 
 @synthetic(flat("n_elements"))
 @tile_independent
@@ -41,4 +64,8 @@ def eq_scalar_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, (x == scalar).to(tl.int1), mask=mask)
+    if x.dtype == tl.float32:
+        answer = (_order(x) == _order(scalar)) & _is_number(x) & _is_number(scalar)
+    else:
+        answer = x == scalar
+    tl.store(output_ptr + offset, answer.to(tl.int1), mask=mask)

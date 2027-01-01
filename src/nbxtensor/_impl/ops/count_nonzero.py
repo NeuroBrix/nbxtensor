@@ -14,6 +14,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.floor import _not_zero
 
 @kernel_identity("count_nonzero")
 @triton.jit
@@ -34,7 +35,10 @@ def count_nonzero_kernel(
     mask = offsets < numel
 
     x = tl.load(x_ptr + offsets, mask=mask, other=0)
-    is_nonzero = (x != 0).to(tl.int64)
+    if x.dtype == tl.float32:       # by its bits: an Apple GPU compares a subnormal as zero
+        is_nonzero = _not_zero(x).to(tl.int64)
+    else:
+        is_nonzero = (x != 0).to(tl.int64)
     nonzero_count = tl.sum(is_nonzero, axis=0)
 
     tl.atomic_add(out_ptr, nonzero_count)
@@ -65,7 +69,10 @@ def count_nonzero_dim_kernel(
         col_mask = (offset < numel) & (cols_offsets < N)
 
         x = tl.load(x_ptr + offset, mask=col_mask, other=0)
-        is_nonzero = (x != 0).to(tl.int64)
+        if x.dtype == tl.float32:       # by its bits: an Apple GPU compares a subnormal as zero
+            is_nonzero = _not_zero(x).to(tl.int64)
+        else:
+            is_nonzero = (x != 0).to(tl.int64)
         nonzero_count += tl.sum(is_nonzero)
 
     tl.store(out_ptr + pid_x, nonzero_count)

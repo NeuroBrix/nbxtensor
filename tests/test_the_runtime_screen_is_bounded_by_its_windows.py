@@ -159,12 +159,16 @@ HOST_PEAK_BOUND = WHOLE_INPUT_F64 // 8
 
 
 def _device_free_bytes():
+    import nbxtensor.device as _dev
+    import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     try:
-        import nbxtensor.memory as _mem
+        if _dev.count() == 0:
+            return 0
         free = _mem.device_free_bytes()
-        return int(free) if free and free > 0 else 0
-    except Exception:
+    except NoGpuRuntime:
         return 0
+    return int(free) if free and free > 0 else 0
 
 
 def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monkeypatch, tmp_path, without_matrix_unit):
@@ -184,11 +188,14 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     for qual, at in atc._autotuners():
         if qual == "conv2d.forward":
             monkeypatch.setattr(at, "cache", {})
+    import nbxtensor.device as _dev
     import nbxtensor.memory as _mem
+    from nbxtensor.errors import NoGpuRuntime
     from nbxtensor.tensor import Tensor
     try:
-        _mem.release_cached()
-    except Exception:                                   # noqa: BLE001
+        if _dev.count() > 0:
+            _mem.release_cached()
+    except NoGpuRuntime:
         pass
     need = N_ * CIN * H_ * W_ * 2 * 3 + (1 << 30)       # input, a candidate's traffic, headroom
     free = _device_free_bytes()

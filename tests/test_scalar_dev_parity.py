@@ -53,12 +53,12 @@ if pytest is not None:
 
 
 def _dev0d(value, np_dtype):
-    """True 0-d CUDA Tensor. numpy ascontiguousarray promotes 0-d to
+    """True 0-d device Tensor. numpy ascontiguousarray promotes 0-d to
     (1,), so build a shape-() view over a 1-element upload."""
     from nbxtensor import Tensor
     holder = Tensor.from_numpy(np.array([value], dtype=np_dtype))
-    return Tensor.from_raw(holder._data_ptr, (), holder._dtype, 'cuda',
-                              base=holder, device_idx=holder._device_idx)
+    return Tensor.from_raw(holder._data_ptr, (), holder._dtype, holder._device,
+                           base=holder, device_idx=holder._device_idx)
 
 
 def _kernels_carry_fp64() -> bool:

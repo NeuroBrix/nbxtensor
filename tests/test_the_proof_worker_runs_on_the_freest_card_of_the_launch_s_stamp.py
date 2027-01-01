@@ -138,14 +138,22 @@ def test_a_proof_that_could_not_run_says_the_remedy_and_the_variant_s_signature(
 
 
 def test_preexisting_parent_pool_segment_is_isolated_from_fake_backend(monkeypatch):
-    """A segment left in DeviceAllocator._POOL by an earlier GPU test must never trigger return_to_driver against
-    the faked backend_table (no 'free' key) nor pass a real parent pointer to a fake AbiMemory."""
+    """A segment left in DeviceAllocator._POOL on the worker's chosen card (1) by an earlier GPU test must never
+    trigger return_to_driver against the faked backend_table (no 'free' key) nor pass a real parent pointer to a
+    fake AbiMemory, and reclaim_idle > 0 must hit the patched return_to_driver rather than device_memory()."""
     dirty_pool = SegmentPool()
-    dirty_pool.add_free_segment(0, 0x100000, 1024 * 1024, 1024 * 1024)
+    dirty_pool.add_free_segment(1, 0x100000, 1024 * 1024, 1024 * 1024)
     monkeypatch.setattr(DeviceAllocator, "_POOL", dirty_pool)
     monkeypatch.setattr(_rt, "device_memory", lambda: (_ for _ in ()).throw(AssertionError("device_memory called")))
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3")
     _cards(monkeypatch, [32169, 709], [70, 70], own=0)
+    assert DeviceAllocator._POOL is not dirty_pool
     env = _started_env(monkeypatch)
     assert env["CUDA_VISIBLE_DEVICES"] == "3"
-    assert 0x100000 in dirty_pool.blocks and dirty_pool.cached[0] == 1024 * 1024
+    assert 0x100000 in dirty_pool.blocks and dirty_pool.cached[1] == 1024 * 1024
+
+    # Even if a card looks short and reclaim_idle reports freed bytes, _cards patched return_to_driver so device_memory is never touched.
+    _cards(monkeypatch, [32400, 32400], [70, 70], own=0)
+    monkeypatch.setattr(DeviceAllocator, "reclaim_idle", staticmethod(lambda _c: 1024))
+    with pytest.raises(_errors.ProofCouldNotRun, match="insufficient free GPU memory"):
+        _started_env(monkeypatch)

@@ -18,13 +18,13 @@ def _standard_site_dirs() -> set[Path]:
     try:
         for p in site.getsitepackages():
             dirs.add(Path(p).resolve())
-    except Exception:
+    except (OSError, AttributeError):
         pass
     try:
         user_site = site.getusersitepackages()
         if user_site:
             dirs.add(Path(user_site).resolve())
-    except Exception:
+    except (OSError, AttributeError):
         pass
     for key in ("purelib", "platlib"):
         val = sysconfig.get_paths().get(key)
