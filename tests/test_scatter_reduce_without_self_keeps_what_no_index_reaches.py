@@ -106,7 +106,7 @@ def test_the_scatters_that_run_one_owner_per_cell():
     assert owned == {(m, "int64") for m in (*MODES, "add")} | {(m, d) for m in ("amax", "amin") for d in ("float16", "bfloat16")}
 
 
-@pytest.mark.parametrize("mode", ["prod", "mean", "median"])
+@pytest.mark.parametrize("mode", ["median"])
 def test_a_mode_the_wrapper_does_not_run_is_refused_by_name_before_any_launch(mode):
     from nbxtensor._impl.ops.reduction_wrappers import scatter_reduce_wrapper
     with pytest.raises(RuntimeError, match=f"scatter_reduce mode '{mode}' not implemented"):

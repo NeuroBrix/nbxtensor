@@ -1858,7 +1858,7 @@ def sort_wrapper(x, dim: int = -1,
     if x.numel() == 0:
         return x.clone(), _nt.empty(x.shape, device=x.device, dtype=DType.int64)
     if dim != x.ndim - 1:
-        vals, idxs = sort_wrapper(x.movedim(dim, -1).contiguous(), -1, descending=descending, stable=stable)
+        vals, idxs = sort_wrapper(x.movedim(dim, -1).contiguous(), -1, descending=descending)
         return vals.movedim(-1, dim).contiguous(), idxs.movedim(-1, dim).contiguous()
 
     n = x.shape[dim]
@@ -2042,7 +2042,7 @@ def topk_wrapper(x, k: int, dim: int = -1,
     if dim < 0:
         dim = dim + x.ndim
     if dim != x.ndim - 1:
-        vals, idxs = topk_wrapper(x.movedim(dim, -1).contiguous(), k, -1, largest=largest, sorted=sorted)
+        vals, idxs = topk_wrapper(x.movedim(dim, -1).contiguous(), k, -1, largest=largest)
         return vals.movedim(-1, dim).contiguous(), idxs.movedim(-1, dim).contiguous()
 
     topk_n = x.shape[dim]
