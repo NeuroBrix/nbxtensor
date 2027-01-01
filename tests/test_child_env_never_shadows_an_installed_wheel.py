@@ -96,14 +96,16 @@ def _param_default_defs(func: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[st
     return defs
 
 
-def _iter_shallow_nodes(stmt: ast.stmt):
-    """Yield AST nodes in `stmt` without descending into nested function/class bodies."""
+def _iter_shallow_nodes(stmt: ast.stmt, nested_defs: list[ast.stmt]):
+    """Yield AST nodes in `stmt` without descending into nested function/class bodies,
+    recording any nested function/class definitions encountered so the caller can scan them."""
     stack: list[ast.AST] = [stmt]
     while stack:
         node = stack.pop()
         yield node
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                nested_defs.append(child)
                 continue
             stack.append(child)
 
@@ -119,26 +121,8 @@ def _find_hardcoded_src_pythonpath(source: str, filename: str = "<memory>") -> l
         _collect_scope_defs(stmts, local_defs)
 
         for stmt in stmts:
-            if isinstance(stmt, ast.Assign):
-                for target in stmt.targets:
-                    if (
-                        isinstance(target, ast.Subscript)
-                        and isinstance(target.slice, ast.Constant)
-                        and target.slice.value == "PYTHONPATH"
-                    ):
-                        if _expr_references_src(stmt.value, local_defs, set()):
-                            hits.append((stmt.lineno, "subscript assignment to PYTHONPATH references src"))
-            elif isinstance(stmt, ast.AugAssign):
-                if (
-                    isinstance(stmt.target, ast.Subscript)
-                    and isinstance(stmt.target.slice, ast.Constant)
-                    and stmt.target.slice.value == "PYTHONPATH"
-                ):
-                    if _expr_references_src(stmt.value, local_defs, set()):
-                        hits.append((stmt.lineno, "augmented assignment to PYTHONPATH references src"))
-
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                # Scan default values in outer scope, then scan body with parameter defaults bound
+                # Scan body with parameter defaults bound
                 fn_defs = {k: list(v) for k, v in local_defs.items()}
                 for k, v in _param_default_defs(stmt).items():
                     fn_defs.setdefault(k, []).extend(v)
@@ -148,9 +132,28 @@ def _find_hardcoded_src_pythonpath(source: str, filename: str = "<memory>") -> l
                 _scan_scope(stmt.body, local_defs)
                 continue
 
-            # Inspect expressions in this statement without descending into nested defs
-            for node in _iter_shallow_nodes(stmt):
-                if isinstance(node, ast.Call):
+            # Inspect statements and expressions in this statement (including nested if/for/while/with/try blocks,
+            # without descending into nested function/class bodies)
+            nested_defs: list[ast.stmt] = []
+            for node in _iter_shallow_nodes(stmt, nested_defs):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if (
+                            isinstance(target, ast.Subscript)
+                            and isinstance(target.slice, ast.Constant)
+                            and target.slice.value == "PYTHONPATH"
+                        ):
+                            if _expr_references_src(node.value, local_defs, set()):
+                                hits.append((node.lineno, "subscript assignment to PYTHONPATH references src"))
+                elif isinstance(node, ast.AugAssign):
+                    if (
+                        isinstance(node.target, ast.Subscript)
+                        and isinstance(node.target.slice, ast.Constant)
+                        and node.target.slice.value == "PYTHONPATH"
+                    ):
+                        if _expr_references_src(node.value, local_defs, set()):
+                            hits.append((node.lineno, "augmented assignment to PYTHONPATH references src"))
+                elif isinstance(node, ast.Call):
                     for kw in node.keywords:
                         if kw.arg == "PYTHONPATH" and _expr_references_src(kw.value, local_defs, set()):
                             hits.append((node.lineno, "PYTHONPATH keyword argument references src"))
@@ -169,6 +172,8 @@ def _find_hardcoded_src_pythonpath(source: str, filename: str = "<memory>") -> l
                             and _expr_references_src(v, local_defs, set())
                         ):
                             hits.append((node.lineno, "PYTHONPATH dict literal references src"))
+            if nested_defs:
+                _scan_scope(nested_defs, local_defs)
 
     _scan_scope(tree.body, {})
     return list(dict.fromkeys(hits))
@@ -322,3 +327,41 @@ def f(HERE):
     return child_env(HERE, TRITON_INTERPRET="1")
 """
     assert _find_hardcoded_src_pythonpath(clean_sample, filename="clean.py") == []
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        """
+def f(c, env, ROOT):
+    if c:
+        env["PYTHONPATH"] = str(ROOT / "src")
+""",
+        """
+def f(cm, env, ROOT):
+    with cm:
+        env["PYTHONPATH"] = str(ROOT / "src")
+""",
+        """
+import os
+def f(ROOT):
+    try:
+        os.environ["PYTHONPATH"] += os.pathsep + str(ROOT / "src")
+    except KeyError:
+        pass
+""",
+        """
+def f(envs, ROOT):
+    for env in envs:
+        env["PYTHONPATH"] = f"{ROOT}/src"
+""",
+        """
+import os
+if True:
+    os.environ["PYTHONPATH"] = "/x/src"
+""",
+    ],
+)
+def test_static_guard_catches_subscript_pythonpath_in_nested_blocks(snippet: str) -> None:
+    hits = _find_hardcoded_src_pythonpath(snippet, filename="nested_block.py")
+    assert hits, f"static guard missed nested-block PYTHONPATH assignment:\n{snippet}"

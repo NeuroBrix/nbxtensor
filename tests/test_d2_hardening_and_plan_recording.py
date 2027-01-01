@@ -156,6 +156,21 @@ def test_configs_sweep_notifies_launcher_autotune_sweep_epoch(monkeypatch):
     assert _L._AUTOTUNE_SWEEP_EPOCH == before + 1
 
 
+def test_do_bench_notifies_launcher_autotune_sweep_epoch(monkeypatch):
+    """launcher.do_bench must bump _AUTOTUNE_SWEEP_EPOCH so record_op_plan retries after a benchmark."""
+    from nbxtensor.backend import completion_bound as _completion
+    monkeypatch.setattr(_completion, "wait", lambda *_a, **_k: None)
+    monkeypatch.setattr(_completion, "bound_s", lambda: 1.0)
+    monkeypatch.setattr(_L, "_bench_flush_scratch", lambda: SimpleNamespace(data_ptr=lambda: 0, _nbytes=0))
+    monkeypatch.setattr(_L, "_probe_within_budget", lambda fn, budget_ms: 1.0)
+    monkeypatch.setattr(_L, "_launches_an_interval", lambda fn, t_est: (1, 1.0))
+    monkeypatch.setattr(_L, "_timed_repetitions", lambda fn, flush, rep, n, t_est, by: [0.5])
+    before = _L._AUTOTUNE_SWEEP_EPOCH
+    ms = _L.do_bench(lambda: None, warmup=0, rep=1)
+    assert ms == pytest.approx(0.5)
+    assert _L._AUTOTUNE_SWEEP_EPOCH == before + 1
+
+
 # ---------------------------------------------------------------------------
 # 2. _certified_depths exception narrowing (#4280)
 # ---------------------------------------------------------------------------
