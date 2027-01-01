@@ -2918,7 +2918,7 @@ def _metal_backend(_device):
         return
     assert devices.selected_metal_backend() == "triton_ext"
     compiler = devices.backend_compiler_class()
-    assert isinstance(compiler, type) and callable(compiler.make_launcher_stub)
+    assert isinstance(compiler, type) and compiler.supports_target(devices.metal_target())
 
 
 def _metal_target(_device):
@@ -3196,7 +3196,7 @@ def _shard_maps(_device):
         for unknown in (view, _on("cpu", values)):
             with pytest.raises(RuntimeError, match="copied host tensor"):
                 maps.give_back(unknown)
-        del view
+        del view, unknown, mapping, maps                                 # a network folder keeps a file still mapped
 
 
 def _advise_no_cache(_device):
@@ -3315,7 +3315,7 @@ def _place_held(_device):
     placed = io.place_held(held, 0, {"w": "F16", "n": nt.DType.int64, "e": nt.DType.float32})
     assert set(placed) == {"w", "n", "e", "_arenas"} and placed["e"].numel() == 0
     assert np.array_equal(placed["w"].numpy(), values.astype(np.float16)) and np.array_equal(placed["n"].numpy(), whole)
-    with pytest.raises(ValueError, match="w"):
+    with pytest.raises(RuntimeError, match="no target dtype.*w"):
         io.place_held(held, 0, {"n": nt.DType.int64, "e": nt.DType.float32})
 
 
@@ -3326,10 +3326,12 @@ def _place_host_tensors(_device):
     assert set(placed) == {"turned", "image", "_arenas"}
     assert np.array_equal(placed["turned"].numpy(), values.T.astype(np.float16))
     assert placed["image"].stride(1) == 1 and np.array_equal(placed["image"].numpy(), image)
-    for wrong, targets in (({"x": _on(0, values)}, {"x": "F32"}), ({"x": values}, {"x": "F32"}), (tensors, {"image": "F32"}),
+    for wrong, targets in (({"x": _on(0, values)}, {"x": "F32"}), ({"x": values}, {"x": "F32"}),
                            ({"x": _on("cpu", values)}, {"x": "no_such_type"})):
         with pytest.raises(ValueError):
             io.place_host_tensors(wrong, 0, targets)
+    with pytest.raises(RuntimeError, match="no target dtype.*turned"):
+        io.place_host_tensors(tensors, 0, {"image": "F32"})
 
 
 def _convert_into(_device):
@@ -3804,23 +3806,29 @@ def _axis_slices_whole(device):
 
 def _math_attention_cost(_device):
     q = _spec((2, 4, 16, 64))
-    cost = tuning.math_attention_cost(q, q, q)
-    assert [b.nbytes for b in cost.outputs] == [q.nbytes] == [16384]
-    assert (cost.flops, cost.bytes_moved, cost.peak_bytes) == (2 * 2 * 4 * 16 * 16 * (64 + 64), 16384, 24576)
+    # the weights reach their product at fp32 on a device that declares "single", else at V's own half precision
+    for weights, peak in (("single", 24576), ("operand", 20480)):
+        cost = tuning.math_attention_cost(q, q, q, weights=weights)
+        assert [b.nbytes for b in cost.outputs] == [q.nbytes] == [16384]
+        assert (cost.flops, cost.bytes_moved, cost.peak_bytes) == (2 * 2 * 4 * 16 * 16 * (64 + 64), 16384, peak)
 
 
 def _chunked_math_attention_cost(_device):
     q = _spec((2, 4, 16, 64))
-    cost, whole = tuning.chunked_math_attention_cost(q, q, q, 8), tuning.math_attention_cost(q, q, q)
-    assert [b.nbytes for b in cost.outputs] == [16384] and cost.flops == whole.flops
-    assert sorted({b.nbytes for b in cost.workspace})[0] == 2 * 4 * 8 * 16 * 4                          # a slice's scores are float32
+    rows = 2 * 4 * 8 * 16
+    for weights, smallest in (("single", rows * 4), ("operand", rows * 2)):                                # a slice's weights
+        cost = tuning.chunked_math_attention_cost(q, q, q, 8, weights=weights)
+        whole = tuning.math_attention_cost(q, q, q, weights=weights)
+        assert [b.nbytes for b in cost.outputs] == [16384] and cost.flops == whole.flops
+        assert min(b.nbytes for b in cost.workspace) == smallest
 
 
 def _flash_attention_cost(_device):
     q = _spec((2, 4, 16, 64))
-    cost = tuning.flash_attention_cost(q, q, q, 0)
-    assert [b.nbytes for b in cost.outputs] == [16384]
-    assert cost.flops == tuning.math_attention_cost(q, q, q).flops and cost.peak_bytes == 24576
+    for unit, peak in (({}, 24576), (_UNIT, 20480)):                      # the matrix unit needs no scratch of log-sum-exp
+        cost = tuning.flash_attention_cost(q, q, q, 0, unit=unit)
+        assert [b.nbytes for b in cost.outputs] == [16384]
+        assert cost.flops == tuning.math_attention_cost(q, q, q).flops and cost.peak_bytes == peak
 
 
 def _conv3d_costs(door):
@@ -3897,18 +3905,21 @@ from nbxtensor import tuning
 seeded = tuning.seed_autotune()
 x = nt.Tensor.from_numpy(np.ones((37, 53), np.float32), device=0)
 nt.matmul(x, nt.Tensor.from_numpy(np.ones((53, 41), np.float32), device=0)).numpy()
-print(json.dumps([seeded, tuning.capture_autotune(), tuning.capture_autotune(),
-                  str(tuning.autotune_cache().artifact_path())]))
+path = tuning.autotune_cache().artifact_path()
+kept = path.is_file()                                                     # the launch's own screen recorded its choice
+if not seeded:
+    path.unlink()
+print(json.dumps([seeded, kept, tuning.capture_autotune(), tuning.capture_autotune(), str(path)]))
 """
 
 
 def _replayed(_device):
     """What a process selected is written once, and seeds the next process, which then has nothing new to write."""
     with _folder() as folder:
-        seeded, written, again, path = _child(_SELECTING, NEUROBRIX_REPLAY_CACHE=str(folder))
-        assert seeded == 0 and written >= 1 and again == 0 and Path(path).is_file()
-        seeded, written, _again, _path = _child(_SELECTING, NEUROBRIX_REPLAY_CACHE=str(folder))
-        assert seeded >= 1 and written == 0
+        seeded, kept, written, again, path = _child(_SELECTING, NEUROBRIX_REPLAY_CACHE=str(folder))
+        assert seeded == 0 and kept and written >= 1 and again == 0 and Path(path).is_file()
+        seeded, kept, written, _again, _path = _child(_SELECTING, NEUROBRIX_REPLAY_CACHE=str(folder))
+        assert seeded >= 1 and kept and written == 0
 
 
 def _bench_flush_to_allocate(device):
