@@ -88,8 +88,8 @@ def celu(input, alpha=1.0, inplace=False):
 
 
 def selu(input, inplace=False):
-    """The scaled exponential linear unit, scale 1.0507009873554805 and alpha 1.6732632423543772 (op `selu`). Takes a real
-    floating tensor; an integer or bool one is a TypeError."""
+    """The scaled exponential linear unit, scale 1.0507009873554805 and alpha 1.6732632423543772 (op `selu`). Takes a
+    real floating tensor; an integer or bool one is a TypeError."""
     _refuse("nn.functional.selu", inplace=inplace)
     return _op("selu")(input)
 

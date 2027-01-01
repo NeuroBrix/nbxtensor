@@ -673,7 +673,7 @@ def safe_softmax(input, dim=None, _stacklevel=3, dtype=None)
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, *, k_pre_transposed: bool | None=None, contract_half: bool=False)
     # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); the operands are (batch, heads, length, head size). `enable_gqa=False` refuses key and value heads fewer than the query heads; `enable_gqa=True` lets each key and value head serve a group of query heads (grouped-query attention), whose count must be a whole multiple of theirs (`ValueError` otherwise). `attn_mask` may be an additive floating-point bias or a boolean mask (True attends, False hides, matching torch; integer masks are refused). `k_pre_transposed` states the layout of `key`: True for (..., head size, keys), False for (..., keys, head size); None reads it from the shapes and refuses a square key as long as the query.
 def selu(input, inplace=False)
-    # The scaled exponential linear unit, its published constants (op `selu`). Takes a real floating tensor; an integer or bool one is a TypeError.
+    # The scaled exponential linear unit, scale 1.0507009873554805 and alpha 1.6732632423543772 (op `selu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def sigmoid(input)
     # 1 / (1 + exp(-input)) (op `sigmoid`). An integer or bool tensor is read in float32.
 def silu(input, inplace=False)
