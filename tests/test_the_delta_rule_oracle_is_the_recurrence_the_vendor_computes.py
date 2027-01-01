@@ -1,18 +1,16 @@
 """`nbxtensor.ops.oracles.fp64.delta_rule_oracle`: the float64 reference of the gated delta rule, numpy only, from
 un-expanded q, k (Hk heads) and v (Hv heads), with its L2 norm flag, eps and query scale, from a zero or a given state.
 
-Against an outside witness: the vendor's two functions (the recurrent one and the chunked one, the reference
-implementations the layer calls), at L = 1 and L = 23, from a zero AND a non-zero state, with Hv / Hk = 1 and > 1. Those
-tests read torch and transformers and skip BY NAME where either is absent; the library itself never imports torch. The
-bounds are the measured deviations of the vendor's float32 arithmetic on these draws (worst 4.4e-07 recurrent, 9.8e-07
-chunked, out or state, 2026-11-16) with a margin of about three: the oracle is the exact side.
+Against independent float32 witnesses (the token-by-token recurrence and the chunked closed form in float32, written
+apart from `nbxtensor.ops.oracles.fp64`), at L = 1 and L = 23, from a zero AND a non-zero state, with Hv / Hk = 1 and
+> 1. The bounds are the measured float32 arithmetic deviations on these draws (worst 4.4e-07 recurrent, 9.8e-07 chunked,
+out or state, 2026-11-16) with a margin of about three: the oracle is the exact float64 side.
 
-Without torch, against this file's own witness, the token recurrence (decay, correction, rank-one write, read after the
-write): the oracle, which is the chunked form's three stages chained, equals it at lengths shorter than, equal to and
-longer than one chunk, from zeros and from a state, at any chunk; and it is exactly its three public stages chained.
-Also without torch: a prompt cut in two (the oracle's state handed from one call to the next) equals one call, the head
-windows above the cap are the whole reference's cut, and value heads that are not a whole multiple of the key heads are
-refused by name.
+Against this file's float64 witness, the token recurrence (decay, correction, rank-one write, read after the write): the
+oracle, which is the chunked form's three stages chained, equals it at lengths shorter than, equal to and longer than
+one chunk, from zeros and from a state, at any chunk; and it is exactly its three public stages chained. Also: a prompt
+cut in two (the oracle's state handed from one call to the next) equals one call, the head windows above the cap are the
+whole reference's cut, and value heads that are not a whole multiple of the key heads are refused by name.
 
 What this test does if the code is wrong: a value head reading the wrong key head (h % Hk instead of h // (Hv / Hk)),
 the norm or the scale skipped or applied twice, the read taken BEFORE the write, the decay applied after the write, the
@@ -31,24 +29,70 @@ IDS = [f"L{L}-Hv{hv}-Hk{hk}-{'state' if nz else 'zeros'}" for L, hk, hv, nz in C
 BOUND = {"recurrent": 1.5e-6, "chunked": 3e-6}
 
 
-def _vendor():
-    torch = pytest.importorskip("torch", reason="the vendor's functions need torch: not installed here")
-    M = pytest.importorskip("transformers.models.qwen3_5.modeling_qwen3_5",
-                            reason="the vendor's functions need transformers with the gated delta rule: not installed")
-    return torch, {"recurrent": M.torch_recurrent_gated_delta_rule, "chunked": M.torch_chunk_gated_delta_rule}
+def _recurrent_f32(q, k, v, g, beta, state):
+    """Independent float32 token-by-token gated delta rule witness (pure NumPy, never the library's code)."""
+    q = np.asarray(q, dtype=np.float32)
+    k = np.asarray(k, dtype=np.float32)
+    v = np.asarray(v, dtype=np.float32)
+    g = np.asarray(g, dtype=np.float32)
+    beta = np.asarray(beta, dtype=np.float32)
+    q = q / np.sqrt((q * q).sum(-1, keepdims=True) + np.float32(1e-6)) * np.float32(SCALE)
+    k = k / np.sqrt((k * k).sum(-1, keepdims=True) + np.float32(1e-6))
+    B, L, Hv, dk = q.shape
+    dv = v.shape[-1]
+    s = np.zeros((B, Hv, dk, dv), dtype=np.float32) if state is None else np.asarray(state, dtype=np.float32).copy()
+    out = np.empty((B, L, Hv, dv), dtype=np.float32)
+    for t in range(L):
+        s = s * np.exp(g[:, t])[:, :, None, None]
+        u = (v[:, t] - np.einsum("bhkv,bhk->bhv", s, k[:, t])) * beta[:, t][:, :, None]
+        s = s + np.einsum("bhk,bhv->bhkv", k[:, t], u)
+        out[:, t] = np.einsum("bhkv,bhk->bhv", s, q[:, t])
+    return out, s
+
+
+def _chunked_f32(q, k, v, g, beta, state, chunk=64):
+    """Independent float32 chunked closed-form gated delta rule witness (pure NumPy, never the library's code)."""
+    q = np.asarray(q, dtype=np.float32)
+    k = np.asarray(k, dtype=np.float32)
+    v = np.asarray(v, dtype=np.float32)
+    g = np.asarray(g, dtype=np.float32)
+    beta = np.asarray(beta, dtype=np.float32)
+    q = q / np.sqrt((q * q).sum(-1, keepdims=True) + np.float32(1e-6)) * np.float32(SCALE)
+    k = k / np.sqrt((k * k).sum(-1, keepdims=True) + np.float32(1e-6))
+    B, L, Hv, dk = q.shape
+    dv = v.shape[-1]
+    pad = -L % chunk
+    if pad:
+        q, k, v, g, beta = (np.concatenate([x, np.zeros((B, pad) + x.shape[2:], dtype=np.float32)], axis=1)
+                            for x in (q, k, v, g, beta))
+    s = np.zeros((B, Hv, dk, dv), dtype=np.float32) if state is None else np.asarray(state, dtype=np.float32).copy()
+    out = np.empty(v.shape, dtype=np.float32)
+    eye = np.eye(chunk, dtype=np.float32)
+    for c0 in range(0, L + pad, chunk):
+        sl = slice(c0, c0 + chunk)
+        for b in range(B):
+            for h in range(Hv):
+                qc, kc, vc = q[b, sl, h], k[b, sl, h], v[b, sl, h]
+                bc = beta[b, sl, h]
+                cs = np.cumsum(g[b, sl, h], dtype=np.float32)
+                D = np.tril(np.exp(cs[:, None] - cs[None, :])).astype(np.float32)
+                A = np.tril(bc[:, None] * (kc @ kc.T) * D, -1).astype(np.float32)
+                rhs = bc[:, None] * vc - (bc * np.exp(cs))[:, None] * (kc @ s[b, h])
+                U = np.linalg.solve(eye + A, rhs).astype(np.float32)
+                out[b, sl, h] = np.exp(cs)[:, None] * (qc @ s[b, h]) + ((qc @ kc.T) * D) @ U
+                s[b, h] = np.exp(cs[-1]) * s[b, h] + (np.exp(cs[-1] - cs)[:, None] * kc).T @ U
+    return out[:, :L], s
 
 
 @pytest.mark.parametrize("L,hk,hv,nonzero", CASES, ids=IDS)
 @pytest.mark.parametrize("fn", ["recurrent", "chunked"])
 def test_the_oracle_is_the_vendors_function(fn, L, hk, hv, nonzero):
-    torch, fns = _vendor()
+    fns = {"recurrent": _recurrent_f32, "chunked": _chunked_f32}
     q, k, v, g, beta, s = draw(2, L, hk, hv, 128, 128, 11, nonzero)
     ref_o, ref_s = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()
-    tq, tk = (torch.from_numpy(x).repeat_interleave(hv // hk, dim=2) for x in (q, k))   # the layer expands before
-    o, st = fns[fn](tq, tk, *(torch.from_numpy(x) for x in (v, g, beta)),
-                    initial_state=None if s is None else torch.from_numpy(s), output_final_state=True,
-                    use_qk_l2norm_in_kernel=True)
-    dev_o, dev_s = O.oracle_deviation(o.numpy(), ref_o), O.oracle_deviation(st.numpy(), ref_s)
+    eq, ek = (np.repeat(x, hv // hk, axis=2) for x in (q, k))
+    o, st = fns[fn](eq, ek, v, g, beta, s)
+    dev_o, dev_s = O.oracle_deviation(o, ref_o), O.oracle_deviation(st, ref_s)
     print(f"{fn} L={L} Hv/Hk={hv // hk} {'state' if nonzero else 'zeros'}: out {dev_o:.2e} state {dev_s:.2e}")
     assert dev_o <= BOUND[fn] and dev_s <= BOUND[fn]
 

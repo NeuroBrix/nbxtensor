@@ -19,93 +19,11 @@ def _main():
 
     import numpy as np
 
+    from _interp_buffer import _InterpBuffer, _InterpStorage, as_buf as _as_buf, as_view as _as_view, f32_to_bf16_bits
     from _moe_route_draw import draw
     from nbxtensor._impl.ops import moe_route as R
-    from nbxtensor.dtype.convert import f32_to_bf16_bits
 
     TUNER = R.moe_route_kernel
-
-
-    class _InterpStorage:
-        def __init__(self, arr):
-            self._arr = arr
-
-        def data_ptr(self):
-            return self._arr.ctypes.data
-
-        def cpu(self):
-            return self
-
-        def copy_(self, other):
-            if other._arr is not self._arr:
-                np.copyto(self._arr, other._arr)
-
-
-    class _InterpBuffer:
-        """NumPy host buffer (contiguous or strided view) exposing the protocol Triton's CPU interpreter expects."""
-
-        def __init__(self, arr, dtype_name=None, offset=0, shape=None, strides=None, storage=None):
-            self._arr = arr
-            self._dtype_name = dtype_name or str(arr.dtype)
-            self._offset = offset
-            self._shape = tuple(arr.shape) if shape is None else tuple(shape)
-            self._strides = tuple(s // arr.itemsize for s in arr.strides) if strides is None else tuple(strides)
-            self._storage = _InterpStorage(arr) if storage is None else storage
-
-        @property
-        def dtype(self):
-            return self._dtype_name
-
-        @property
-        def shape(self):
-            return self._shape
-
-        def dim(self):
-            return len(self._shape)
-
-        def size(self, dim=None):
-            return self._shape if dim is None else self._shape[dim]
-
-        def stride(self, dim=None):
-            return self._strides if dim is None else self._strides[dim]
-
-        def storage_offset(self):
-            return self._offset
-
-        def data_ptr(self):
-            return self._storage.data_ptr() + self._offset * self._arr.itemsize
-
-        def untyped_storage(self):
-            return self._storage
-
-        def new_empty(self, *_a, **_k):
-            return _InterpBuffer(self._arr, self._dtype_name, storage=self._storage)
-
-        def set_(self, storage, offset, size, stride):
-            self._arr = storage._arr
-            self._storage = storage
-            self._offset = offset
-            self._shape = tuple(size)
-            self._strides = tuple(stride)
-            return self
-
-        def numpy(self):
-            return self._arr
-
-
-    def _as_buf(arr, dtype_name):
-        if dtype_name == "bfloat16":
-            bits = f32_to_bf16_bits(np.ascontiguousarray(arr, np.float32))
-            return _InterpBuffer(np.ascontiguousarray(bits), "bfloat16")
-        return _InterpBuffer(np.ascontiguousarray(arr, dtype=np.dtype(dtype_name)), dtype_name)
-
-
-    def _as_view(arr, dtype_name, base_storage=None):
-        base = np.ascontiguousarray(arr) if base_storage is None else base_storage._arr
-        storage = _InterpStorage(base) if base_storage is None else base_storage
-        offset = (arr.ctypes.data - base.ctypes.data) // arr.itemsize
-        strides = tuple(s // arr.itemsize for s in arr.strides)
-        return _InterpBuffer(base, dtype_name, offset=offset, shape=arr.shape, strides=strides, storage=storage)
 
 
     class Pinned:

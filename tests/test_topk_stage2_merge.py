@@ -1,18 +1,18 @@
 """Unit test - top-k iterative-selection merge (P-TOPK-STAGE2-MERGE).
 
 Permanent differential microtest for `wrappers.topk_wrapper` and the stage-1 /
-stage-2 kernels against EXTERNAL references (torch and numpy), never against a
+stage-2 kernels against pure NumPy / IEEE-754 exact references, never against a
 recorded NeuroBrix baseline.
 
 Covers both:
   1. CPU tests (always run without a GPU): structural guards (no bitonic sort
      or dead helpers, no merge-tile cap constants) and Triton-interpreter
      differential tests of `topk_stage1_kernel` + hierarchical
-     `topk_stage2_kernel` against `torch.topk` (fp32/fp16/bf16, largest True
-     and False, ties, fewer than k finite values with -inf/+inf, short last
-     chunk < k, NaN, multi-row, multi-level merge).
-  2. GPU tests (run on CUDA/V100): full `nbxtensor.topk` differential matrix
-     against `torch.topk` and numpy across fp32/fp16/bf16, k in
+     `topk_stage2_kernel` against exact IEEE-754 NumPy ordering (fp32/fp16/bf16,
+     largest True and False, ties, fewer than k finite values with -inf/+inf,
+     short last chunk < k, NaN, multi-row, multi-level merge).
+  2. GPU tests (run on CUDA/V100 and Metal): full `nbxtensor.topk` differential
+     matrix against exact NumPy ordering across fp32/fp16/bf16, k in
      {1, 6, 20, 50, 100, 1024, 5000}, N in {64, 6562, 151748, 262144},
      multi-row, ties, <k finite values (-inf/+inf), and NaN.
 
@@ -26,10 +26,14 @@ import ctypes
 import inspect
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 
+from _interp_buffer import bf16_bits_to_f32, f32_to_bf16_bits
 from _library_path import child_env
+
+HERE = Path(__file__).resolve().parent
 
 try:
     import pytest
@@ -122,9 +126,21 @@ def _run(x16: np.ndarray, k: int):
     return _d2h(v).reshape(-1).astype(np.float32), _d2h(i).reshape(-1), x16[0].astype(np.float32)
 
 
-def _assert_topk_vs_torch(got_v: np.ndarray, got_i: np.ndarray, x_f32: np.ndarray,
-                          want_v: np.ndarray, k: int, largest: bool, label: str) -> None:
-    """Compare (got_v, got_i) against torch.topk values row-by-row."""
+def _numpy_topk_values(x_f32: np.ndarray, k: int, largest: bool) -> np.ndarray:
+    """Exact IEEE-754 top-k values along the last axis.
+
+    NumPy ascending sort orders: -inf < finite ascending < +inf < NaN.
+    Reversing for largest=True places NaN first, then +inf, finite descending, -inf.
+    """
+    sorted_x = np.sort(x_f32, axis=-1, kind="stable")
+    if largest:
+        return sorted_x[..., ::-1][..., :k].copy()
+    return sorted_x[..., :k].copy()
+
+
+def _assert_topk_vs_ref(got_v: np.ndarray, got_i: np.ndarray, x_f32: np.ndarray,
+                        want_v: np.ndarray, k: int, largest: bool, label: str) -> None:
+    """Compare (got_v, got_i) against exact reference top-k values row-by-row."""
     assert got_v.shape == want_v.shape == got_i.shape, (
         f"{label}: shape mismatch got={got_v.shape} want={want_v.shape}")
     N = x_f32.shape[-1]
@@ -171,7 +187,7 @@ def _assert_topk(x16: np.ndarray, k: int, label: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# CPU tests (no GPU required) - structural guards + Triton interpreter vs torch
+# CPU tests (no GPU required) - structural guards + Triton interpreter vs NumPy
 # ---------------------------------------------------------------------------
 
 
@@ -199,51 +215,60 @@ def test_topk_kernels_do_not_specialize_k_or_N() -> None:
 
 def test_topk_kernels_match_torch_on_interpreter() -> None:
     """Run topk_stage1_kernel + hierarchical topk_stage2_kernel on CPU via TRITON_INTERPRET=1
-    and compare every case directly against torch.topk.
+    and compare every case directly against exact IEEE-754 NumPy top-k ordering.
 
     Exercises: fp32/fp16/bf16, largest True/False, multi-row, non-power-of-two candidate count,
     short last chunk (< k elements), multi-level stage-2 reduction, all-equal ties,
     fewer than k finite values (-inf/+inf), and NaN.
     """
-    pytest.importorskip("torch")
     script = r"""
 import os
 os.environ["TRITON_INTERPRET"] = "1"
 import numpy as np
-import torch
 import triton
+from _interp_buffer import _InterpBuffer, bf16_bits_to_f32, empty_buf, f32_to_bf16_bits
 from nbxtensor._impl.ops.topk import topk_stage1_kernel, topk_stage2_kernel
 
-def run_hierarchical(x: torch.Tensor, k: int, chunk_size: int, merge_chunk: int, largest: bool):
-    B, N = x.shape
+def _from_f32(arr_f32, dtype_name):
+    a = np.ascontiguousarray(arr_f32, dtype=np.float32)
+    if dtype_name == "bfloat16":
+        bits = f32_to_bf16_bits(a)
+        return _InterpBuffer(np.ascontiguousarray(bits), "bfloat16"), bf16_bits_to_f32(bits)
+    b = np.ascontiguousarray(a, dtype=np.dtype(dtype_name))
+    return _InterpBuffer(b, dtype_name), b.astype(np.float32)
+
+def _numpy_topk_values(xf, k, largest):
+    s = np.sort(xf, axis=-1, kind="stable")
+    return s[..., ::-1][..., :k].copy() if largest else s[..., :k].copy()
+
+def run_hierarchical(x_buf, k, chunk_size, merge_chunk, largest):
+    B, N = x_buf.shape
+    dt = x_buf.dtype
     chunk_num = triton.cdiv(N, chunk_size)
-    s1_v = torch.empty(B * chunk_num * k, dtype=x.dtype)
-    s1_i = torch.empty(B * chunk_num * k, dtype=torch.int64)
-    topk_stage1_kernel[(B, chunk_num)](s1_v, s1_i, x.contiguous(), k, N, chunk_size, largest)
+    s1_v = empty_buf((B * chunk_num * k,), dt)
+    s1_i = empty_buf((B * chunk_num * k,), "int64")
+    topk_stage1_kernel[(B, chunk_num)](s1_v, s1_i, x_buf, k, N, chunk_size, largest)
     if chunk_num == 1:
-        return s1_v.reshape(B, k), s1_i.reshape(B, k)
+        return s1_v.to_f32().reshape(B, k), s1_i.numpy().reshape(B, k)
     cur_v, cur_i, cur_n = s1_v, s1_i, chunk_num * k
     while True:
         if cur_n <= merge_chunk:
             blk = triton.next_power_of_2(cur_n)
-            out_v = torch.empty((B, k), dtype=x.dtype)
-            out_i = torch.empty((B, k), dtype=torch.int64)
+            out_v = empty_buf((B, k), dt)
+            out_i = empty_buf((B, k), "int64")
             topk_stage2_kernel[(B, 1)](out_v, out_i, cur_v, cur_i, k, cur_n, blk, largest)
-            return out_v, out_i
+            return out_v.to_f32().reshape(B, k), out_i.numpy().reshape(B, k)
         mc = triton.cdiv(cur_n, merge_chunk)
         nxt_n = mc * k
-        nxt_v = torch.empty(B * nxt_n, dtype=x.dtype)
-        nxt_i = torch.empty(B * nxt_n, dtype=torch.int64)
+        nxt_v = empty_buf((B * nxt_n,), dt)
+        nxt_i = empty_buf((B * nxt_n,), "int64")
         topk_stage2_kernel[(B, mc)](nxt_v, nxt_i, cur_v, cur_i, k, cur_n, merge_chunk, largest)
         cur_v, cur_i, cur_n = nxt_v, nxt_i, nxt_n
 
-def check(x: torch.Tensor, k: int, chunk_size: int, merge_chunk: int, largest: bool, label: str):
-    gv, gi = run_hierarchical(x, k, chunk_size, merge_chunk, largest)
-    wv, _ = torch.topk(x, k, dim=-1, largest=largest, sorted=True)
-    gvf = gv.float().numpy()
-    wvf = wv.float().numpy()
-    gin = gi.numpy()
-    xf = x.float().numpy()
+def check(arr_f32, dtype_name, k, chunk_size, merge_chunk, largest, label):
+    x_buf, xf = _from_f32(arr_f32, dtype_name)
+    gvf, gin = run_hierarchical(x_buf, k, chunk_size, merge_chunk, largest)
+    wvf = _numpy_topk_values(xf, k, largest)
     B, N = xf.shape
     for r in range(B):
         ng, nw = np.isnan(gvf[r]), np.isnan(wvf[r])
@@ -255,48 +280,48 @@ def check(x: torch.Tensor, k: int, chunk_size: int, merge_chunk: int, largest: b
         assert np.array_equal(np.isnan(picked), ng), f"{label} r={r}: nan coherence"
         assert np.array_equal(picked[~ng], gvf[r][~ng]), f"{label} r={r}: coherence"
 
-gen = torch.Generator().manual_seed(42)
+rng = np.random.default_rng(42)
 
 # 1. fp32, fp16, bf16 x largest True/False, non-pow2 candidates, multi-row, multi-level merge
-for dt in (torch.float32, torch.float16, torch.bfloat16):
+for dt in ("float32", "float16", "bfloat16"):
     for largest in (True, False):
-        x = torch.randn((3, 133), generator=gen, dtype=torch.float32).to(dt)
-        check(x, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"hier-{dt}-{largest}")
-        x_s = torch.randn((2, 13), generator=gen, dtype=torch.float32).to(dt)
-        check(x_s, k=5, chunk_size=16, merge_chunk=16, largest=largest, label=f"single-{dt}-{largest}")
+        x = rng.standard_normal((3, 133)).astype(np.float32)
+        check(x, dt, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"hier-{dt}-{largest}")
+        x_s = rng.standard_normal((2, 13)).astype(np.float32)
+        check(x_s, dt, k=5, chunk_size=16, merge_chunk=16, largest=largest, label=f"single-{dt}-{largest}")
 
 # 2. Fewer than k finite values (-inf for largest=True, +inf for largest=False), single & multi-chunk with short tail
 for largest in (True, False):
     fill = float("-inf") if largest else float("inf")
-    x = torch.full((2, 35), fill, dtype=torch.float32)
-    x[0, [1, 17, 34]] = torch.tensor([2.5, 9.0, 4.0])
-    x[1, [0, 33]] = torch.tensor([-1.0, 3.0])
-    check(x, k=8, chunk_size=16, merge_chunk=16, largest=largest, label=f"few-finite-multi-{largest}")
-    xs = torch.full((2, 12), fill, dtype=torch.float32)
-    xs[0, [2, 9]] = torch.tensor([1.0, 5.0])
-    check(xs, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"few-finite-single-{largest}")
+    x = np.full((2, 35), fill, dtype=np.float32)
+    x[0, [1, 17, 34]] = np.array([2.5, 9.0, 4.0], dtype=np.float32)
+    x[1, [0, 33]] = np.array([-1.0, 3.0], dtype=np.float32)
+    check(x, "float32", k=8, chunk_size=16, merge_chunk=16, largest=largest, label=f"few-finite-multi-{largest}")
+    xs = np.full((2, 12), fill, dtype=np.float32)
+    xs[0, [2, 9]] = np.array([1.0, 5.0], dtype=np.float32)
+    check(xs, "float32", k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"few-finite-single-{largest}")
 
 # 3. All-equal values
 for largest in (True, False):
-    x = torch.full((2, 45), 1.5, dtype=torch.float16)
-    check(x, k=7, chunk_size=16, merge_chunk=16, largest=largest, label=f"equal-{largest}")
+    x = np.full((2, 45), 1.5, dtype=np.float32)
+    check(x, "float16", k=7, chunk_size=16, merge_chunk=16, largest=largest, label=f"equal-{largest}")
 
 # 4. NaN mixed with finite, -inf, +inf (single-chunk and multi-chunk)
-for dt in (torch.float32, torch.float16, torch.bfloat16):
+for dt in ("float32", "float16", "bfloat16"):
     for largest in (True, False):
-        x = torch.randn((2, 37), generator=gen, dtype=torch.float32).to(dt)
+        x = rng.standard_normal((2, 37)).astype(np.float32)
         x[0, 3] = float("nan")
         x[0, 19] = float("nan")
         x[0, 36] = float("inf")
         x[0, 12] = float("-inf")
         x[1, 0] = float("nan")
         x[1, 35] = float("-inf")
-        check(x, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"nan-{dt}-{largest}")
-        check(x[:, :14].contiguous(), k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"nan-s1-{dt}-{largest}")
+        check(x, dt, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"nan-{dt}-{largest}")
+        check(np.ascontiguousarray(x[:, :14]), dt, k=6, chunk_size=16, merge_chunk=16, largest=largest, label=f"nan-s1-{dt}-{largest}")
 
 print("INTERPRETER_OK")
 """
-    env = child_env(CUDA_VISIBLE_DEVICES="", TRITON_INTERPRET="1")
+    env = child_env(HERE, CUDA_VISIBLE_DEVICES="", TRITON_INTERPRET="1")
     res = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120)
     assert res.returncode == 0, f"interpreter failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}"
     assert "INTERPRETER_OK" in res.stdout
@@ -468,21 +493,17 @@ def test_topk_all_equal() -> None:
     assert len(np.unique(got_i)) == k and got_i.min() >= 0 and got_i.max() < V
 
 
-def _to_nbx_and_torch(arr_f32: np.ndarray, dtype_name: str):
-    import torch
+def _to_nbx_and_ref(arr_f32: np.ndarray, dtype_name: str):
     if dtype_name == "fp32":
-        tx = torch.from_numpy(arr_f32.astype(np.float32))
-        nx = Tensor.from_numpy(arr_f32.astype(np.float32))
-    elif dtype_name == "fp16":
-        a16 = arr_f32.astype(np.float16)
-        tx = torch.from_numpy(a16)
-        nx = Tensor.from_numpy(a16)
-    elif dtype_name == "bf16":
-        tx = torch.from_numpy(arr_f32.astype(np.float32)).to(torch.bfloat16)
-        nx = Tensor.from_numpy(arr_f32.astype(np.float32)).to(DType.bfloat16)
-    else:
-        raise ValueError(dtype_name)
-    return nx, tx, tx.float().numpy()
+        a32 = np.ascontiguousarray(arr_f32, dtype=np.float32)
+        return Tensor.from_numpy(a32), a32
+    if dtype_name == "fp16":
+        a16 = np.ascontiguousarray(arr_f32, dtype=np.float16)
+        return Tensor.from_numpy(a16), a16.astype(np.float32)
+    if dtype_name == "bf16":
+        a32 = np.ascontiguousarray(arr_f32, dtype=np.float32)
+        return Tensor.from_numpy(a32).to(DType.bfloat16), bf16_bits_to_f32(f32_to_bf16_bits(a32))
+    raise ValueError(dtype_name)
 
 
 @pytest.mark.parametrize("dtype_name", ["fp32", "fp16", "bf16"])
@@ -501,18 +522,17 @@ def _to_nbx_and_torch(arr_f32: np.ndarray, dtype_name: str):
     (262144, 1024),
 ])
 def test_topk_gpu_matrix_vs_torch(dtype_name: str, largest: bool, N: int, k: int) -> None:
-    """Full matrix against torch.topk: fp32/fp16/bf16, largest True/False, k up to 1024, N up to 262144."""
+    """Full matrix against exact NumPy top-k ordering: fp32/fp16/bf16, largest True/False, k up to 1024, N up to 262144."""
     if not _has_gpu():
         pytest.skip("no GPU")
-    torch = pytest.importorskip("torch")
     rows = 3 if N <= 6562 else 2
     arr = np.random.default_rng(17 + k).standard_normal((rows, N)).astype(np.float32)
-    nx, tx, xf = _to_nbx_and_torch(arr, dtype_name)
+    nx, xf = _to_nbx_and_ref(arr, dtype_name)
     gv, gi = _nbx.topk(nx, k, dim=-1, largest=largest, sorted=True)
-    wv, _ = torch.topk(tx, k, dim=-1, largest=largest, sorted=True)
-    _assert_topk_vs_torch(_d2h(gv).astype(np.float32), _d2h(gi), xf,
-                          wv.float().numpy(), k, largest,
-                          f"{dtype_name} largest={largest} N={N} k={k}")
+    wv = _numpy_topk_values(xf, k, largest=largest)
+    _assert_topk_vs_ref(_d2h(gv).astype(np.float32), _d2h(gi), xf,
+                        wv, k, largest,
+                        f"{dtype_name} largest={largest} N={N} k={k}")
 
 
 @pytest.mark.parametrize("largest", [True, False])
@@ -525,28 +545,26 @@ def test_topk_gpu_fewer_than_k_finite(largest: bool, N: int, k: int, n_finite: i
     """Fewer than k finite values (rest -inf / +inf): indices stay in range and strictly distinct."""
     if not _has_gpu():
         pytest.skip("no GPU")
-    torch = pytest.importorskip("torch")
     fill = -np.inf if largest else np.inf
     arr = np.full((2, N), fill, dtype=np.float32)
     rng = np.random.default_rng(99)
     for r in range(2):
         pos = rng.choice(N, size=n_finite, replace=False)
         arr[r, pos] = rng.standard_normal(n_finite).astype(np.float32)
-    nx, tx, xf = _to_nbx_and_torch(arr, "fp16")
+    nx, xf = _to_nbx_and_ref(arr, "fp16")
     gv, gi = _nbx.topk(nx, k, dim=-1, largest=largest, sorted=True)
-    wv, _ = torch.topk(tx, k, dim=-1, largest=largest, sorted=True)
-    _assert_topk_vs_torch(_d2h(gv).astype(np.float32), _d2h(gi), xf,
-                          wv.float().numpy(), k, largest,
-                          f"few-finite largest={largest} N={N} k={k}")
+    wv = _numpy_topk_values(xf, k, largest=largest)
+    _assert_topk_vs_ref(_d2h(gv).astype(np.float32), _d2h(gi), xf,
+                        wv, k, largest,
+                        f"few-finite largest={largest} N={N} k={k}")
 
 
 @pytest.mark.parametrize("dtype_name", ["fp32", "fp16", "bf16"])
 @pytest.mark.parametrize("largest", [True, False])
 def test_topk_gpu_nan_matches_torch(dtype_name: str, largest: bool) -> None:
-    """NaN ordering matches torch.topk (first for largest=True, last for largest=False)."""
+    """NaN ordering: first for largest=True, last for largest=False."""
     if not _has_gpu():
         pytest.skip("no GPU")
-    torch = pytest.importorskip("torch")
     for N, k in ((64, 10), (6562, 20)):
         arr = np.random.default_rng(7).standard_normal((2, N)).astype(np.float32)
         arr[0, [0, 5, N - 1]] = np.nan
@@ -554,28 +572,27 @@ def test_topk_gpu_nan_matches_torch(dtype_name: str, largest: bool) -> None:
         arr[0, 3] = -np.inf
         arr[1, [1, N // 2]] = np.nan
         arr[1, N - 2] = -np.inf
-        nx, tx, xf = _to_nbx_and_torch(arr, dtype_name)
+        nx, xf = _to_nbx_and_ref(arr, dtype_name)
         gv, gi = _nbx.topk(nx, k, dim=-1, largest=largest, sorted=True)
-        wv, _ = torch.topk(tx, k, dim=-1, largest=largest, sorted=True)
-        _assert_topk_vs_torch(_d2h(gv).astype(np.float32), _d2h(gi), xf,
-                              wv.float().numpy(), k, largest,
-                              f"nan {dtype_name} largest={largest} N={N} k={k}")
+        wv = _numpy_topk_values(xf, k, largest=largest)
+        _assert_topk_vs_ref(_d2h(gv).astype(np.float32), _d2h(gi), xf,
+                            wv, k, largest,
+                            f"nan {dtype_name} largest={largest} N={N} k={k}")
 
 
 def test_topk_gpu_large_k_routes_to_sort_wrapper() -> None:
     """k > _TOPK_CHUNK_MAX // 2 (cannot be shrunk by hierarchical chunks) falls through to sort_wrapper."""
     if not _has_gpu():
         pytest.skip("no GPU")
-    torch = pytest.importorskip("torch")
     N, k = 10000, 5000
     arr = np.random.default_rng(123).standard_normal((2, N)).astype(np.float32)
     for largest in (True, False):
-        nx, tx, xf = _to_nbx_and_torch(arr, "fp32")
+        nx, xf = _to_nbx_and_ref(arr, "fp32")
         gv, gi = _nbx.topk(nx, k, dim=-1, largest=largest, sorted=True)
-        wv, _ = torch.topk(tx, k, dim=-1, largest=largest, sorted=True)
-        _assert_topk_vs_torch(_d2h(gv).astype(np.float32), _d2h(gi), xf,
-                              wv.float().numpy(), k, largest,
-                              f"sort-route largest={largest} N={N} k={k}")
+        wv = _numpy_topk_values(xf, k, largest=largest)
+        _assert_topk_vs_ref(_d2h(gv).astype(np.float32), _d2h(gi), xf,
+                            wv, k, largest,
+                            f"sort-route largest={largest} N={N} k={k}")
 
 
 if __name__ == "__main__":  # script mode
