@@ -2,11 +2,13 @@
 written)."""
 from __future__ import annotations
 
+import base64
 import contextlib
 import dataclasses
 import hashlib
 import json
 import math
+import mmap
 import os
 import pickle
 import platform
@@ -14,8 +16,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
+import zlib
 from collections import OrderedDict
-from io import StringIO
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO, StringIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -2948,7 +2953,579 @@ _DEVICE_TARGETS = tuple(DoorInfo.contract("nbxtensor.device", name, check, requi
     DoorInfo.contract("nbxtensor.dtype", "default_classes", _default_classes))
 
 
-TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + _MEMORY_CARD + _MEMORY_TIER + _DEVICE_TARGETS + (
+# ---- nbxtensor.io ---------------------------------------------------------------------------------------------------
+_STORED_CODES = {"float16": "F16", "float32": "F32", "float64": "F64", "int8": "I8", "int16": "I16", "int32": "I32",
+                 "int64": "I64", "uint8": "U8", "bool": "BOOL"}
+
+
+def _container(path, codes=None, **arrays):
+    """A safetensors file written from its format: eight bytes of header size, the JSON header, the payload.
+    `codes` names the stored code of the arrays whose numpy type does not say it (uint16 bits of bfloat16)."""
+    header, payload = {"__metadata__": {"written_by": "a test"}}, b""
+    for name, array in arrays.items():
+        raw = np.ascontiguousarray(array).tobytes()
+        code = (codes or {}).get(name) or _STORED_CODES[array.dtype.name]
+        header[name] = {"dtype": code, "shape": list(array.shape), "data_offsets": [len(payload), len(payload) + len(raw)]}
+        payload += raw
+    said = json.dumps(header).encode()
+    said += b" " * (-len(said) % 8)
+    Path(path).write_bytes(len(said).to_bytes(8, "little") + said + payload)
+    return 8 + len(said)
+
+
+@contextlib.contextmanager
+def _folder():
+    with tempfile.TemporaryDirectory() as held:
+        yield Path(held)
+
+
+@contextlib.contextmanager
+def _workers(count=4):
+    """The `io` argument of a host conversion: (threads, their executor)."""
+    with ThreadPoolExecutor(count) as pool:
+        yield count, pool
+
+
+def _growth(_device):
+    growth = io.Growth(8)
+    assert (growth.ceiling, growth.start, growth.width, growth.settled) == (8, None, 1, False)
+    growth.note(4, 100, 1.0)                                             # another width's read says nothing of this one
+    growth.note(1, 100, 0.0)
+    growth.note(1, 0, 1.0)
+    assert growth.width == 1 and not growth.settled
+    growth.note(1, 100, 1.0)                                             # 100 bytes/s, then 200: wider pays
+    growth.note(2, 200, 1.0)
+    assert growth.width == 4 and not growth.settled
+    growth.note(4, 150, 1.0)                                             # slower than the best: back to it, for good
+    assert growth.width == 2 and growth.settled
+    growth.note(2, 1, 1.0)
+    assert growth.width == 2 and growth.settled
+    capped = io.Growth(3)
+    for width, rate in ((1, 100), (2, 200), (3, 300)):
+        assert capped.width == width
+        capped.note(width, rate, 1.0)
+    assert capped.width == 3 and capped.settled                          # the ceiling, not the next doubling
+    started = io.Growth(8, start=16)
+    assert started.width == 8 and started.settled
+    for ceiling, start in ((0, None), (2.5, None), (4, 0)):
+        with pytest.raises(ValueError):
+            io.Growth(ceiling, start)
+
+
+def _reader(_device):
+    data = np.random.default_rng(3).integers(0, 256, 5 * _MIB + 77, dtype=np.uint8)
+    with _folder() as folder:
+        path = folder / "bytes.bin"
+        path.write_bytes(data.tobytes())
+        reader = io.Reader(4)
+        try:
+            assert reader.ceiling == 4 and reader.io[0] == reader.width and "no width measured" in reader.said()
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+            try:
+                whole = reader.read_bytes(fd, 0, data.nbytes)
+                assert np.array_equal(np.frombuffer(whole, np.uint8), data)
+                out = np.zeros(_MIB + 5, np.uint8)
+                reader.read_bytes(fd, 1234, out.nbytes, out=out)
+                assert np.array_equal(out, data[1234:1234 + out.nbytes])
+            finally:
+                os.close(fd)
+            assert sorted(reader.map(lambda item: item * item, range(20), lambda item: 1)) == [item * item for item in range(20)]
+            told = reader.measured()
+            assert {"workers", "settled", "rates", "bytes", "seconds", "ceiling", "start", "draws", "spread"} <= set(told)
+            assert told["ceiling"] == 4 and told["start"] is None and reader.bytes >= data.nbytes and reader.seconds > 0
+            assert reader.said().startswith("read ") and "of at most 4" in reader.said()
+        finally:
+            reader.close()
+        again = io.Reader(4, start=2)
+        try:
+            assert again.width == 2 and again.measured()["start"] == 2 and "started at 2" in again.said()
+        finally:
+            again.close()
+
+
+def _constant_array(_device):
+    bits, values = _bf16_values()
+    kept = np.isfinite(values)
+    bits, values = bits[kept][:60000], values[kept][:60000]
+    raw = bits.tobytes()
+    held, as_ = io.constant_array(raw, "bfloat16", (300, 200), "bfloat16", True)
+    assert as_ == nt.DType.bfloat16 and held.dtype == np.uint16 and np.array_equal(held.reshape(-1), bits)
+    held, as_ = io.constant_array(raw, "bfloat16", (300, 200), "float32", True)
+    assert held.dtype == np.float32 and held.shape == (300, 200) and np.array_equal(held.reshape(-1), values)
+    with np.errstate(over="ignore"):
+        narrow = values.astype(np.float16)
+    held, as_ = io.constant_array(raw, "bfloat16", (300, 200), "float16", True)
+    assert held.dtype == np.float16 and np.array_equal(held.reshape(-1), narrow)
+    wide = np.linspace(-1, 1, 6)
+    for stores, want in ((True, np.float64), (False, np.float32)):
+        held, _ = io.constant_array(wide.tobytes(), "float64", (2, 3), "float16", stores)
+        assert held.dtype == want and np.array_equal(held, wide.reshape(2, 3).astype(want))
+    counts = np.arange(4, dtype=np.int64)
+    held, _ = io.constant_array(counts.tobytes(), "int64", (4,), "float16", False)
+    assert held.dtype == np.int64 and np.array_equal(held, counts)
+
+
+def _zipped(**members):
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+        for name, blob in members.items():
+            archive.writestr(name, blob)
+    return out.getvalue()
+
+
+def _archived_storage(_device):
+    blob = _zipped(**{"archive/data.pkl": b"no storage", "archive/data/0": b"the first", "archive/data/1": b"the second"})
+    assert bytes(io.archived_storage(blob)) == b"the first"
+    assert io.archived_storage(_zipped(**{"archive/version": b"3"})) is None
+
+
+def _read_stored_constants(_device):
+    a, b = np.arange(12, dtype=np.float32).reshape(3, 4), np.arange(5, dtype=np.int64)
+    bits = _bf16_values()[0][:7]
+    with _folder() as folder:
+        path = folder / "constants.safetensors"
+        _container(path, {"c": "BF16"}, a=a, b=b, c=bits)
+        read = io.read_stored_constants(path)
+        assert set(read) == {"a", "b", "c"}
+        for name, array, held in (("a", a, "float32"), ("b", b, "int64"), ("c", bits, "bfloat16")):
+            constant = read[name]
+            assert constant.dtype == held and tuple(constant.shape) == array.shape
+            assert bytes(constant.raw) == array.tobytes()
+        assert set(io.read_stored_constants(path, ["b"])) == {"b"} and io.read_stored_constants(path, []) == {}
+        for missing in ("z", "__metadata__"):
+            with pytest.raises(KeyError):
+                io.read_stored_constants(path, [missing])
+        whole = path.read_bytes()
+        path.write_bytes(whole[:-3])
+        with pytest.raises((RuntimeError, ValueError)):
+            io.read_stored_constants(path)
+        _container(path, {"a": "Q9"}, a=a)
+        with pytest.raises(ValueError, match="Q9"):
+            io.read_stored_constants(path)
+
+
+def _stored_constant(_device):
+    constant = io.StoredConstant(memoryview(b"12345678"), "float32", (2,))
+    raw, name, shape = constant
+    assert (bytes(raw), name, shape) == (b"12345678", "float32", (2,)) == (bytes(constant.raw), constant.dtype, constant.shape)
+    with pytest.raises(AttributeError):
+        constant.dtype = "int32"
+
+
+# The pickled table {"a": a 3x2 transposed view of six float32, "n": two int64}, compressed
+_PICKLED_TABLE = ("eNo9jc1qwkAURicTG3Wsra0/z5BuxPoMxc0USuMmuxAngxMYMv0mN90JbhR868aIXV24nO+cIz+AxWnAGMsRKHJemWXWUGlr"
+                  "kXm9a0pbZKSr2vnsdy3A4zjtt3DdkvleI7xNxMa6nLa3p0CvE67wkIbtVT8NIhkR+t+SyVDyMwYykOEZw4tSzlqtqHRVLb58"
+                  "ob0uPkpFAuItwYjwmGDc2So8mbZu7sVPV+3/g88d8o6JiSQnvFxD/IRXGZwwvZira0aYJ1g0yz/6xUVe")
+
+
+def _read_pickled_tensors(_device):
+    table = zlib.decompress(base64.b64decode(_PICKLED_TABLE))
+    values, counts = np.arange(6, dtype=np.float32), np.array([1, 2], dtype=np.int64)
+    with _folder() as folder:
+        path = folder / "table.pt"
+        path.write_bytes(_zipped(**{"archive/data.pkl": table, "archive/byteorder": b"little",
+                                    "archive/data/0": values.tobytes(), "archive/data/1": counts.tobytes()}))
+        read = io.read_pickled_tensors(path)
+        assert set(read) == {"a", "n"} and read["a"].dtype == "float32" and tuple(read["a"].shape) == (3, 2)
+        assert bytes(read["a"].raw) == np.ascontiguousarray(values.reshape(2, 3).T).tobytes()     # in row-major order
+        assert read["n"].dtype == "int64" and bytes(read["n"].raw) == counts.tobytes()
+        ran = folder / "ran"
+        path.write_bytes(_zipped(**{"archive/data.pkl": pickle.dumps(_Ran(str(ran))), "archive/byteorder": b"little"}))
+        with pytest.raises(ValueError, match="is not a file of tensors this reader opens"):
+            io.read_pickled_tensors(path)
+        assert not ran.exists()                                          # a pickled call is refused, never run
+
+
+class _Ran:
+    """An object whose pickle asks its reader to create a folder."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def __reduce__(self):
+        return os.mkdir, (self.path,)
+
+
+def _rates(folder):
+    path = folder / "weights.safetensors"
+    _container(path, a=_uniform((1 << 20,), 1))
+    return path
+
+
+def _read_seconds(_device):
+    with _folder() as folder:
+        _rates(folder)
+        seconds = io.read_seconds(folder, 1 << 30, sample=_MIB)
+        assert isinstance(seconds, float) and 0 < seconds < math.inf
+
+
+def _cold_read_gbps(_device):
+    with _folder() as folder:
+        rate = io.cold_read_gbps(_rates(folder))
+        assert isinstance(rate, float) and 0 < rate < math.inf
+
+
+def _evict(_device):
+    with _folder() as folder:
+        path, empty = _rates(folder), folder / "empty"
+        empty.write_bytes(b"")
+        before = path.read_bytes()
+        assert io.evict([path, empty]) is None and io.evict([]) is None
+        assert path.read_bytes() == before                               # the cache only: no byte of the file moves
+
+
+def _shard_maps(_device):
+    with _folder() as folder:
+        path = folder / "a.safetensors"
+        values = _uniform((64, 128), 4)
+        start = _container(path, a=values)
+        maps = io.ShardMaps()
+        assert maps.no_cache is False
+        mapping = maps.map(str(path))
+        assert maps.map(str(path)) is mapping and mapping[:8] == path.read_bytes()[:8]
+        view = io.mapped_view(mapping, start, values.shape, "F32")
+        maps.note(view, str(path), start, values.nbytes)
+        first, length = maps.give_back(view)
+        assert first % mmap.PAGESIZE == 0 and (length == 0 or first <= start < start + values.nbytes <= first + length)
+        assert np.array_equal(view.numpy(), values)                      # given back to the system, read again from it
+        maps.give_back(view, forget=True)
+        for unknown in (view, _on("cpu", values)):
+            with pytest.raises(RuntimeError, match="copied host tensor"):
+                maps.give_back(unknown)
+        del view
+
+
+def _advise_no_cache(_device):
+    with _folder() as folder:
+        path = _rates(folder)
+        assert isinstance(io.advise_no_cache(path), bool)
+        with open(path, "rb") as file:
+            assert isinstance(io.advise_no_cache(file), bool) and isinstance(io.advise_no_cache(file.fileno()), bool)
+            with mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as mapping:
+                assert isinstance(io.advise_no_cache(mapping, 0, 4096), bool)
+        with open(path, "r+b") as file, mmap.mmap(file.fileno(), 0) as mapping:
+            with pytest.raises(ValueError):
+                io.advise_no_cache(mapping)                              # its pages may hold what the file does not
+        with pytest.raises(TypeError):
+            io.advise_no_cache(3.5)
+
+
+def _can_drop_pages(_device):
+    assert isinstance(io.can_drop_pages(), bool)
+    assert io.can_drop_pages() or not sys.platform.startswith("linux")
+
+
+def _sf_dtype_info(_device):
+    kinds = {"F16": (np.float16, "float16"), "BF16": (None, "bfloat16"), "F32": (np.float32, "float32"),
+             "F64": (np.float64, "float64"), "I8": (np.int8, "int8"), "I16": (np.int16, "int16"),
+             "I32": (np.int32, "int32"), "I64": (np.int64, "int64"), "U8": (np.uint8, "uint8"), "BOOL": (np.bool_, "bool_")}
+    assert set(io.SF_DTYPE_INFO) == set(kinds)
+    for code, (read, held, width) in io.SF_DTYPE_INFO.items():
+        assert read is kinds[code][0] and held.name == kinds[code][1]
+        assert width == dtype.dtype_size(held) == (2 if read is None else np.dtype(read).itemsize)
+
+
+def _mapped_view(_device):
+    values = _uniform((5, 7), 5)
+    with _folder() as folder:
+        path = folder / "a.safetensors"
+        start = _container(path, a=values)
+        with open(path, "rb") as file:
+            mapping = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)
+        view = io.mapped_view(mapping, start, (5, 7), "F32")
+        address = np.frombuffer(mapping, np.uint8).ctypes.data
+        assert view.is_cpu and view.nbx_dtype == nt.DType.float32 and view.data_ptr() == address + start
+        del mapping                                                      # the view holds the mapping
+        assert np.array_equal(view.numpy(), values)
+        del view
+
+
+def _fp16_range_scan(_device):
+    limit = 65504.0
+    with _folder() as folder:
+        fits, over = folder / "fits.safetensors", folder / "over.safetensors"
+        _container(fits, a=np.array([limit, -limit, np.nan], np.float32), n=np.array([1 << 40], np.int64))
+        _container(over, {"c": "BF16"}, b=np.array([1.0], np.float64),
+                   c=(np.array([-131072.0], np.float32).view(np.uint32) >> 16).astype(np.uint16))
+        told = io.fp16_range_scan([fits])
+        assert told.fits is True and told.scanned == 3
+        told = io.fp16_range_scan([fits, over])
+        assert told.fits is False and str(told.path) == str(over) and told.key == "c" and told.abs_max == 131072.0
+        _container(over, b=np.array([np.inf], np.float32))
+        assert not io.fp16_range_scan([over]).fits
+
+
+def _load_to_pinned_host(_device):
+    values = _uniform((600, 500), 6)
+    with _workers() as pool:
+        for target, kind in ((nt.DType.float32, np.float32), (nt.DType.float16, np.float16)):
+            for workers in (None, pool):
+                held = io.load_to_pinned_host(memoryview(values.tobytes()), (600, 500), nt.DType.float32, target, workers)
+                assert held.is_cpu and held.is_pinned and held.nbx_dtype == target and held.shape == (600, 500)
+                assert np.array_equal(held.numpy(), values.astype(kind))
+
+
+def _held_form(_device):
+    values = _uniform((8, 9), 7)
+    raw = memoryview(values.tobytes())
+    same, held, read = io.held_form(raw, (8, 9), nt.DType.float32, np.float32, nt.DType.float32, None)
+    assert same is raw and held == nt.DType.float32 and read is np.float32
+    narrow, held, read = io.held_form(raw, (8, 9), nt.DType.float32, None, nt.DType.float16, None)
+    assert held == nt.DType.float16 and np.dtype(read) == np.float16
+    assert bytes(narrow) == values.astype(np.float16).tobytes()
+    bits = _bf16_values()[0][:72].tobytes()
+    same, held, _ = io.held_form(bits, (8, 9), nt.DType.bfloat16, None, nt.DType.float16, None)
+    assert same is bits and held == nt.DType.bfloat16                    # narrowed on the card, never on the host
+
+
+def _place_in_arena(_device):
+    values, image = _uniform((31, 17), 8), _uniform((4, 3, 5, 6), 9)
+    bits, wide = _bf16_values()
+    chosen = np.isfinite(wide) & (np.abs(wide) <= 65504)
+    bits, wide = bits[chosen][:4096], wide[chosen][:4096]
+    held = memory.weight_arenas()
+    for size in (values.nbytes, values.nbytes // 2, image.nbytes, bits.nbytes):
+        held.reserve(0, size)
+    held.allocate()
+
+    def place(raw, shape, stored, target, krsc=False):
+        return io.place_in_arena(memoryview(raw), shape, stored, None, target, krsc, held.devices[0], 0, None)
+    same = place(values.tobytes(), values.shape, nt.DType.float32, nt.DType.float32)
+    assert not same.is_cpu and np.array_equal(same.numpy(), values)
+    narrow = place(values.tobytes(), values.shape, "F32", "F16")
+    assert narrow.nbx_dtype == nt.DType.float16 and np.array_equal(narrow.numpy(), values.astype(np.float16))
+    inner = place(image.tobytes(), image.shape, nt.DType.float32, nt.DType.float32, True)
+    assert inner.shape == image.shape and inner.stride(1) == 1 and np.array_equal(inner.numpy(), image)
+    half = place(bits.tobytes(), (4096,), nt.DType.bfloat16, nt.DType.float16)
+    assert half.nbx_dtype == nt.DType.float16 and np.array_equal(half.numpy(), wide.astype(np.float16))
+    empty = place(b"", (0, 4), nt.DType.float32, nt.DType.float32)
+    assert empty.shape == (0, 4) and empty.numel() == 0
+    with pytest.raises(ValueError):
+        place(values.tobytes(), values.shape, "no_such_type", nt.DType.float32)
+
+
+def _place_held(_device):
+    values, whole = _uniform((9, 4), 10), np.arange(6, dtype=np.int64)
+    held = {"w": (memoryview(values.tobytes()), (9, 4), nt.DType.float32),
+            "n": (memoryview(whole.tobytes()), (6,), "I64"), "e": (b"", (0,), nt.DType.float32)}
+    placed = io.place_held(held, 0, {"w": "F16", "n": nt.DType.int64, "e": nt.DType.float32})
+    assert set(placed) == {"w", "n", "e", "_arenas"} and placed["e"].numel() == 0
+    assert np.array_equal(placed["w"].numpy(), values.astype(np.float16)) and np.array_equal(placed["n"].numpy(), whole)
+    with pytest.raises(ValueError, match="w"):
+        io.place_held(held, 0, {"n": nt.DType.int64, "e": nt.DType.float32})
+
+
+def _place_host_tensors(_device):
+    values, image = _uniform((12, 5), 11), _uniform((2, 3, 4, 4), 12)
+    tensors = {"turned": _on("cpu", values).transpose(0, 1), "image": _on("cpu", image)}
+    placed = io.place_host_tensors(tensors, 0, {"turned": nt.DType.float16, "image": "F32"}, krsc={"image"})
+    assert set(placed) == {"turned", "image", "_arenas"}
+    assert np.array_equal(placed["turned"].numpy(), values.T.astype(np.float16))
+    assert placed["image"].stride(1) == 1 and np.array_equal(placed["image"].numpy(), image)
+    for wrong, targets in (({"x": _on(0, values)}, {"x": "F32"}), ({"x": values}, {"x": "F32"}), (tensors, {"image": "F32"}),
+                           ({"x": _on("cpu", values)}, {"x": "no_such_type"})):
+        with pytest.raises(ValueError):
+            io.place_host_tensors(wrong, 0, targets)
+
+
+def _convert_into(_device):
+    values = np.random.default_rng(13).normal(0, 100, 1 << 21).astype(np.float32)
+    bits, wide = _bf16_values()
+    with _workers() as pool, np.errstate(over="ignore", invalid="ignore"):
+        for workers in (None, pool):
+            out = np.zeros(values.nbytes // 2, np.uint8)
+            assert io.convert_into(memoryview(values.tobytes()), nt.DType.float32, nt.DType.float16, out, workers) is out
+            assert np.array_equal(out.view(np.float16), values.astype(np.float16))
+            out = np.zeros(wide.nbytes, np.uint8)
+            io.convert_into(memoryview(bits.tobytes()), nt.DType.bfloat16, nt.DType.float32, out, workers)
+            assert np.array_equal(out.view(np.uint32), bits.astype(np.uint32) << 16)
+            out = np.zeros(bits.nbytes, np.uint8)
+            io.convert_into(memoryview(bits.tobytes()), nt.DType.bfloat16, nt.DType.float16, out, workers)
+            bound = np.clip(wide, -65504, 65504).astype(np.float16)               # saturating, infinities included
+            assert np.array_equal(out.view(np.float16), bound, equal_nan=True)
+    with pytest.raises(ValueError):
+        io.convert_into(memoryview(b"\0" * 8), nt.DType.int64, nt.DType.bfloat16, np.zeros(2, np.uint8))
+
+
+def _convert_workspace_bytes(_device):
+    ask = io.convert_workspace_bytes
+    assert ask("bfloat16", "float16", 1 << 20) == 0 == ask("float32", "float32", 1 << 20) == ask("float32", "float16", 0)
+    one, four = ask("float32", "bfloat16", 64 * _MIB, workers=1), ask("float32", "bfloat16", 64 * _MIB, workers=4)
+    assert isinstance(one, int) and 0 <= one <= four
+    for wrong in (dict(nbytes=-1), dict(nbytes=6), dict(nbytes=True), dict(nbytes=8, workers=0)):
+        with pytest.raises(ValueError):
+            ask("float32", "float16", **wrong)
+    with pytest.raises(ValueError):
+        ask("int64", "bfloat16", 8)
+
+
+def _shard_ref(_device):
+    ref = io.ShardRef("a.safetensors", "w")
+    assert tuple(ref) == ("a.safetensors", "w") == (ref.path, ref.name) and ref == io.ShardRef(path="a.safetensors", name="w")
+
+
+def _declared(door):
+    def check(_device):
+        sources = (io.ShardRef("a", "w"), io.ShardRef("b", "w"))
+        joined = door(sources, 1)
+        assert joined.sources is sources and joined.axis == 1 and tuple(joined) == (sources, 1)
+        assert door(sources=(joined, joined), axis=0).sources[0] is joined                # a source may be a declaration
+    return check
+
+
+def _joined(door, join):
+    """`concat_shards` / `stack_shards` against numpy on the same pieces, nested, and its refusals."""
+    def check(_device):
+        pieces = [_uniform((4, 6), seed) for seed in (14, 15, 16, 17)]
+        with _folder() as folder:
+            paths = [str(folder / f"{index}.safetensors") for index in range(len(pieces))]
+            for path, piece in zip(paths, pieces):
+                _container(path, w=piece, n=np.arange(3, dtype=np.int64), s=piece[:, :5])
+            refs = [io.ShardRef(path, "w") for path in paths]
+            for axis in (0, 1, -1):
+                whole = door(refs, axis)
+                assert whole.is_cpu and whole.nbx_dtype == nt.DType.float32
+                assert np.array_equal(whole.numpy(), join(pieces, axis))
+            nested = door([io.ShardConcat(tuple(refs[:2]), 1), io.ShardConcat(tuple(refs[2:]), 1)], 0)
+            assert np.array_equal(nested.numpy(), join([np.concatenate(pieces[:2], 1), np.concatenate(pieces[2:], 1)], 0))
+            assert np.array_equal(door(refs, 0, out_dtype=nt.DType.float32).numpy(), join(pieces, 0))
+            for sources, axis, options in ((refs, 0, {"out_dtype": nt.DType.float16}), (refs, 5, {}),
+                                           ([refs[0], io.ShardRef(paths[1], "absent")], 0, {}),
+                                           ([refs[0], io.ShardRef(paths[1], "n")], 0, {}),
+                                           ([refs[0], io.ShardRef(paths[1], "s")], 0, {})):
+                with pytest.raises(errors.ShardsRefused):
+                    door(sources, axis, **options)
+    return check
+
+
+def _read_safetensors(_device):
+    values, whole = _uniform((700, 300), 18), np.arange(9, dtype=np.int64)
+    with _folder() as folder:
+        path = folder / "weights.safetensors"
+        _container(path, z=values, a=whole, m=values[:3])
+        reader = io.Reader(2)
+        sizes = dict(reader=reader, chunk_bytes=256 << 10, slots=2)
+        try:
+            for device in ("cpu", 0):
+                read = io.read_safetensors(path, device=device, **sizes)
+                assert list(read) == ["a", "m", "z"] and all(tensor.is_cpu is (device == "cpu") for tensor in read.values())
+                assert np.array_equal(read["z"].numpy(), values) and np.array_equal(read["a"].numpy(), whole)
+                narrow = io.read_safetensors(path, ["z", "absent"], device, **sizes,
+                                             hold_as=lambda stored: nt.DType.float16)
+                assert list(narrow) == ["z"] and np.array_equal(narrow["z"].numpy(), values.astype(np.float16))
+            for wrong in (dict(chunk_bytes=0), dict(slots=0)):
+                with pytest.raises(ValueError):
+                    io.read_safetensors(path, device="cpu", **{**sizes, **wrong})
+        finally:
+            reader.close()
+
+
+def _shard_layout(_device):
+    values, whole = _uniform((4, 8), 19), np.arange(3, dtype=np.int64)
+    with _folder() as folder:
+        path = folder / "weights.safetensors"
+        start = _container(path, a=values, b=whole)
+        layout = io.ShardLayout(path)
+        entry = layout.entries["a"]
+        assert set(layout.entries) == {"a", "b"} and layout.dtype_of("b") == nt.DType.int64
+        assert entry.dtype == nt.DType.float32 and tuple(entry.shape) == (4, 8)
+        assert (entry.begin, entry.end) == (start, start + values.nbytes) and layout.entries["b"].end == path.stat().st_size
+        raw = path.read_bytes()
+        header = json.loads(raw[8:start])
+        assert io.ShardLayout(path, header, start).entries["a"] == entry
+        with pytest.raises(errors.ReadRefused):
+            io.ShardLayout(path, header)
+
+        def refused(edit, match=None):
+            changed = json.loads(raw[8:start])
+            edit(changed)
+            with pytest.raises(errors.ReadRefused, match=match):
+                io.ShardLayout(path, changed, start).dtype_of("a")
+        refused(lambda said: said["b"].update(data_offsets=[128, 1 << 30]))
+        refused(lambda said: said["a"].update(shape=[4, 9]))
+        refused(lambda said: said["a"].update(dtype="Q9"))
+        refused(lambda said: said["b"].update(data_offsets=[120, 144]), "overlaps")
+        for blob in (b"\1\0", (4).to_bytes(8, "little") + b"nope"):
+            path.write_bytes(blob)
+            with pytest.raises(errors.ReadRefused):
+                io.ShardLayout(path)
+
+
+def _coalesce(_device):
+    rows = {name: np.zeros(1024, np.float32) for name in "abcd"}
+    with _folder() as folder:
+        path = folder / "weights.safetensors"
+        start = _container(path, **rows)
+        layout = io.ShardLayout(path)
+        whole = io.coalesce(layout, list("dcba"), 1 << 20)
+        assert [(run.begin, run.end, list(run.keys)) for run in whole] == [(start, start + 4 * 4096, list("abcd"))]
+        cut = io.coalesce(layout, list("abcd"), 8192)                    # no run above the size asked
+        assert [list(run.keys) for run in cut] == [["a", "b"], ["c", "d"]]
+        apart = io.coalesce(layout, ["a", "c"], 1 << 20, gap=4095)       # a hole wider than `gap` is not read
+        assert [(run.begin - start, run.end - start) for run in apart] == [(0, 4096), (8192, 12288)]
+        assert len(io.coalesce(layout, ["a", "c"], 1 << 20, gap=4096)) == 1
+
+
+def _read_bound(_device):
+    assert io.read_bound(10_000, 1 << 20) == 12288 and io.read_bound(1 << 30, 1 << 20) == 1 << 20
+    assert io.read_bound(1, 1) == 4096 and io.read_bound(5000, 4097) == 8192
+    for chunk in (0, True, 2.5):
+        with pytest.raises(ValueError):
+            io.read_bound(4096, chunk)
+
+
+def _convert_read_bound(_device):
+    ask = io.convert_read_bound
+    assert ask(4096, 64 * _MIB, 64 * _MIB) == 24 * _MIB and ask(32 * _MIB, 64 * _MIB, 64 * _MIB) == 32 * _MIB
+    assert ask(4096, _MIB, 64 * _MIB) == _MIB and ask(4096, _MIB, 5000) == 8192 and ask(8192, _MIB, 0) == 8192
+
+
+def _direct_storage_status(_device):
+    with _folder() as folder:
+        told = io.direct_storage_status(folder)
+        assert isinstance(told.available, bool) and told.used is False and isinstance(told.reason, str)
+        assert told.available or told.reason                             # a route that is not there says why
+        if sys.platform != "linux":
+            assert not told.available and "Linux" in told.reason
+
+
+def _io_safetensors(_device):
+    doors = io.safetensors
+    pairs = ((doors.SF_DTYPE_INFO, io.SF_DTYPE_INFO), (doors.ShardConcat, io.ShardConcat),
+             (doors.ShardRef, io.ShardRef), (doors.ShardStack, io.ShardStack),
+             (doors.convert_into, io.convert_into), (doors.convert_workspace_bytes, io.convert_workspace_bytes),
+             (doors.concat_shards, io.concat_shards), (doors.fp16_range_scan, io.fp16_range_scan),
+             (doors.held_form, io.held_form), (doors.load_to_pinned_host, io.load_to_pinned_host),
+             (doors.mapped_view, io.mapped_view), (doors.place_held, io.place_held),
+             (doors.place_host_tensors, io.place_host_tensors), (doors.place_in_arena, io.place_in_arena),
+             (doors.stack_shards, io.stack_shards))
+    assert all(inner is outer for inner, outer in pairs)
+    assert {"SF_DTYPE_INFO", "ShardConcat", "ShardRef", "ShardStack", "convert_into",
+            "convert_workspace_bytes", "concat_shards", "fp16_range_scan", "held_form", "load_to_pinned_host",
+            "mapped_view", "place_held", "place_host_tensors", "place_in_arena", "stack_shards"} <= set(doors.__all__)
+
+
+_IO = tuple(DoorInfo.contract("nbxtensor.io", name, check, requires_device=on_card) for name, check, on_card in (
+    ("Growth", _growth, False), ("Reader", _reader, False), ("constant_array", _constant_array, False),
+    ("archived_storage", _archived_storage, False), ("read_stored_constants", _read_stored_constants, False),
+    ("StoredConstant", _stored_constant, False), ("read_pickled_tensors", _read_pickled_tensors, False),
+    ("read_seconds", _read_seconds, False), ("cold_read_gbps", _cold_read_gbps, False), ("evict", _evict, False),
+    ("ShardMaps", _shard_maps, False), ("advise_no_cache", _advise_no_cache, False),
+    ("can_drop_pages", _can_drop_pages, False), ("SF_DTYPE_INFO", _sf_dtype_info, False),
+    ("mapped_view", _mapped_view, False), ("fp16_range_scan", _fp16_range_scan, False),
+    ("load_to_pinned_host", _load_to_pinned_host, True), ("held_form", _held_form, False),
+    ("place_in_arena", _place_in_arena, True), ("place_held", _place_held, True),
+    ("place_host_tensors", _place_host_tensors, True), ("convert_into", _convert_into, False),
+    ("convert_workspace_bytes", _convert_workspace_bytes, False), ("ShardRef", _shard_ref, False),
+    ("ShardConcat", _declared(io.ShardConcat), False), ("ShardStack", _declared(io.ShardStack), False),
+    ("concat_shards", _joined(io.concat_shards, np.concatenate), False),
+    ("stack_shards", _joined(io.stack_shards, np.stack), False), ("read_safetensors", _read_safetensors, True),
+    ("ShardLayout", _shard_layout, False), ("coalesce", _coalesce, False), ("read_bound", _read_bound, False),
+    ("convert_read_bound", _convert_read_bound, False), ("direct_storage_status", _direct_storage_status, False),
+    ("safetensors", _io_safetensors, False)))
+
+
+TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + _MEMORY_CARD + _MEMORY_TIER + _DEVICE_TARGETS + _IO + (
     DoorInfo.contract("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
     DoorInfo.contract("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
 )
