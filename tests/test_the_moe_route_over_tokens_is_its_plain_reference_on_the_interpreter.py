@@ -1,6 +1,6 @@
 """`moe_route` over T tokens in ONE launch (the token step T = 1 and the prefill, hidden [T, H] and [B, T, H]) against
 the routing written plainly in the test (`_moe_route_compare.plain_route`, token by token in float64), on ANY host:
-Triton's interpreter runs the kernel through the op's own launch on torch CPU buffers, in a child process started with
+Triton's interpreter runs the kernel through the op's own launch on NumPy CPU buffers, in a child process started with
 TRITON_INTERPRET=1 (`_moe_route_interpreter_run.py`), pinned to one of its configurations, the configuration changing
 from case to case so each hidden tile is read.
 
@@ -24,7 +24,7 @@ near-tie. WEIGHTS 1e-6 is 2.6 times the worst (room for the tile order of the ot
 choice values' bound of the device test's host emulation, gives the near-tie band (two of them). The device bounds are the device test's
 (`test_one_token_of_the_moe_route_on_a_device_is_its_oracle`); its prefill case is the same byte-equality on a card.
 
-Needs torch (the interpreter's buffers; the library never imports it): without it the test skips by name. What it
+What it
 catches: a row read at the wrong batch or token stride, a row written to another row's slot, the token step and the
 prefill computing a row differently, a gate, a bias, a group score, a fill, a normalisation or a scale wrong for any
 pair, a tie not resolved lower id first, k = E dropping an expert - red."""
@@ -96,10 +96,6 @@ def _read_as(a, dtype):
 
 @pytest.fixture(scope="module")
 def results():
-    try:
-        import torch  # noqa: F401  (the interpreter's buffers; torch is never imported by the library)
-    except ImportError:
-        pytest.skip("needs torch for Triton's interpreter buffers: torch is absent on this host")
     env = child_env(HERE, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1")
     run = subprocess.run([sys.executable, str(HERE / "_moe_route_interpreter_run.py"), json.dumps(list(CASES.values()))],
                          env=env, capture_output=True, text=True, timeout=1800)

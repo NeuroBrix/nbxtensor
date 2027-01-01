@@ -1,4 +1,4 @@
-"""Boolean attention mask (True = attend, False = hide, matching torch) across every attention route.
+"""Boolean attention mask (True = attend, False = hide) across every attention route.
 
 What this test proves:
 - Card-less:
@@ -8,7 +8,7 @@ What this test proves:
   * `_prepare_attn_mask` returns a float mask untouched (same object) and refuses integer masks by their dtype.
 - On GPU (skipped with reason when no accelerator is present):
   * Every route (math, chunked, m8n8k4 native fp16, m8n8k4 split fp32, flash certified, flash simple, decode_vec q=1,
-    and return_lse=True) matches `torch.nn.functional.scaled_dot_product_attention` on boolean masks:
+    and return_lse=True) matches the float64 NumPy SDPA oracle on boolean masks:
     (B, 1, 1, K) left-padded and right-padded, (B, H, Q, K), and a fully-masked query row.
   * A broadcast bool mask with stride-0 axes stays stride-0 after conversion (no full-matrix materialization).
   * Integer masks (int8, int16, int32, int64, uint8) are refused by their dtype.
@@ -16,7 +16,6 @@ What this test proves:
 """
 from __future__ import annotations
 
-import importlib.util
 import math
 from unittest.mock import patch
 
@@ -42,9 +41,6 @@ def _dev(a: np.ndarray) -> Tensor:
     return Tensor.from_numpy(np.ascontiguousarray(a))
 
 
-_HAS_TORCH = importlib.util.find_spec("torch") is not None
-
-
 def _numpy_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
     qf = q.astype(np.float64)
     kf = k.astype(np.float64)
@@ -63,29 +59,27 @@ def _numpy_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, s
     return np.einsum("bhqk,bhkd->bhqd", w, vf).astype(np.float32)
 
 
-def _torch_only_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
-    import torch
-    import torch.nn.functional as F
-
-    qt = torch.from_numpy(q.astype(np.float32))
-    kt = torch.from_numpy(k.astype(np.float32))
-    vt = torch.from_numpy(v.astype(np.float32))
-    g = q.shape[1] // k.shape[1]
-    if g > 1:
-        kt = kt.repeat_interleave(g, dim=1)
-        vt = vt.repeat_interleave(g, dim=1)
-    mt = torch.from_numpy(mask)
-    out = F.scaled_dot_product_attention(qt, kt, vt, attn_mask=mt, scale=scale)
-    # Match nbxtensor's fully-masked-row guard (0 instead of NaN) when an entire row is False.
-    out = torch.nan_to_num(out, nan=0.0)
-    return out.numpy()
-
-
-def _torch_sdpa(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
-    try:
-        return _torch_only_sdpa(q, k, v, mask, scale)
-    except ModuleNotFoundError:
-        return _numpy_sdpa(q, k, v, mask, scale)
+def _explicit_row_sdpa_fp64(q: np.ndarray, k: np.ndarray, v: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
+    """Independent scalar-loop float64 SDPA oracle for cross-checking `_numpy_sdpa`."""
+    B, H, Tq, D = q.shape
+    Hk, Tk = k.shape[1], k.shape[2]
+    g = H // Hk
+    mb = np.broadcast_to(mask, (B, H, Tq, Tk))
+    out = np.zeros((B, H, Tq, D), dtype=np.float64)
+    for b in range(B):
+        for h in range(H):
+            kh = h // g
+            kf = k[b, kh].astype(np.float64)
+            vf = v[b, kh].astype(np.float64)
+            for qi in range(Tq):
+                keep = mb[b, h, qi]
+                if not np.any(keep):
+                    continue
+                scores = (q[b, h, qi].astype(np.float64) @ kf[keep].T) * scale
+                ex = np.exp(scores - np.max(scores))
+                weights = ex / np.sum(ex)
+                out[b, h, qi] = weights @ vf[keep]
+    return out.astype(np.float32)
 
 
 def _oracle_lse(q: np.ndarray, k: np.ndarray, mask: np.ndarray, scale: float) -> np.ndarray:
@@ -147,7 +141,6 @@ def _make_mask(kind: str, B: int, H: int, Tq: int, Tk: int, seed: int = 0) -> np
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed: numpy sdpa oracle active")
 @pytest.mark.parametrize("mask_kind", ["pad_right", "pad_left", "full_4d", "fully_masked_row"])
 @pytest.mark.parametrize("hk", [4, 2])
 def test_numpy_sdpa_oracle_matches_torch(mask_kind, hk):
@@ -156,8 +149,10 @@ def test_numpy_sdpa_oracle_matches_torch(mask_kind, hk):
     q, k, v = _make_qkv(101 + hk, B, H, hk, Tq, Tk, D, np.float16)
     mask = _make_mask(mask_kind, B, H, Tq, Tk, seed=102)
     got = _numpy_sdpa(q, k, v, mask, scale)
-    ref = _torch_only_sdpa(q, k, v, mask, scale)
+    ref = _explicit_row_sdpa_fp64(q, k, v, mask, scale)
     assert np.allclose(got, ref, atol=1e-6), f"max abs diff {float(np.max(np.abs(got - ref))):.3e}"
+    if mask_kind == "fully_masked_row":
+        assert np.all(got[:, :, 2, :] == 0.0)
 
 
 def test_launch_keys_map_bool_bias_to_converted_q_dtype():
@@ -286,7 +281,7 @@ def test_float_mask_is_returned_unchanged_cardless():
 
 
 # ---------------------------------------------------------------------------
-# GPU tests (every route against torch + stride-0 preservation + float parity)
+# GPU tests (every route against float64 NumPy SDPA + stride-0 + float parity)
 # ---------------------------------------------------------------------------
 
 
@@ -340,7 +335,7 @@ def test_mixed_operands_q_fp32_kv_fp16_bool_mask(_gpu, q_dtype_of_kv):
     q, k, v = _make_qkv(60, B, H, Hk, Tq, Tk, D, np.float16)
     q32 = q.astype(np.float32)
     mask = _make_mask("pad_right", B, H, Tq, Tk, seed=61)
-    ref = _torch_sdpa(q, k, v, mask, scale)
+    ref = _numpy_sdpa(q, k, v, mask, scale)
 
     qg, kg, vg, mg = _dev(q32), _dev(k), _dev(v), _dev(mask)
     # Also test an already-expanded stride-0 broadcast bool mask view on mixed operands.
@@ -359,7 +354,7 @@ def test_math_route_bool_mask(_gpu, mask_kind, monkeypatch):
     scale = 1.0 / math.sqrt(D)
     q, k, v = _make_qkv(10, B, H, Hk, Tq, Tk, D, np.float16)
     mask = _make_mask(mask_kind, B, H, Tq, Tk, seed=11)
-    ref = _torch_sdpa(q, k, v, mask, scale)
+    ref = _numpy_sdpa(q, k, v, mask, scale)
     ref_lse = _oracle_lse(q, k, mask, scale)
 
     qg, kg, vg, mg = _dev(q), _dev(k), _dev(v), _dev(mask)
@@ -390,7 +385,7 @@ def test_chunked_route_bool_mask(_gpu, mask_kind):
     scale = 1.0 / math.sqrt(D)
     q, k, v = _make_qkv(20, B, H, Hk, Tq, Tk, D, np.float16)
     mask = _make_mask(mask_kind, B, H, Tq, Tk, seed=21)
-    ref = _torch_sdpa(q, k, v, mask, scale)
+    ref = _numpy_sdpa(q, k, v, mask, scale)
     ref_lse = _oracle_lse(q, k, mask, scale)
 
     qg, kg, vg, mg = _dev(q), _dev(k), _dev(v), _dev(mask)
@@ -419,7 +414,7 @@ def test_decode_vec_route_bool_mask(_gpu, mask_kind, monkeypatch):
         mask = np.zeros((1, 1, 1, Tk), dtype=bool)
     else:
         mask = _make_mask(mask_kind, 1, 1, 1, Tk, seed=31)
-    ref = _torch_sdpa(q, k, v, mask, scale)
+    ref = _numpy_sdpa(q, k, v, mask, scale)
 
     qg, kg, vg, mg = _dev(q), _dev(k), _dev(v), _dev(mask)
     called = []
@@ -456,7 +451,7 @@ def test_flash_m8n8k4_route_bool_mask(_gpu, dtype, mask_kind):
     scale = 1.0 / math.sqrt(D)
     q, k, v = _make_qkv(40, B, H, Hk, Tq, Tk, D, dtype)
     mask = _make_mask(mask_kind, B, H, Tq, Tk, seed=41)
-    ref = _torch_sdpa(q, k, v, mask, scale)
+    ref = _numpy_sdpa(q, k, v, mask, scale)
     ref_lse = _oracle_lse(q, k, mask, scale)
 
     qg, kg, vg, mg = _dev(q), _dev(k), _dev(v), _dev(mask)
@@ -493,7 +488,7 @@ def test_flash_tl_dot_routes_bool_mask(_gpu, certified, mask_kind):
     scale = 1.0 / math.sqrt(D)
     q, k, v = _make_qkv(50, B, H, Hk, Tq, Tk, D, np.float16)
     mask = _make_mask(mask_kind, B, H, Tq, Tk, seed=51)
-    ref = _torch_sdpa(q, k, v, mask, scale)
+    ref = _numpy_sdpa(q, k, v, mask, scale)
     ref_lse = _oracle_lse(q, k, mask, scale)
 
     qg, kg, vg, mg = _dev(q), _dev(k), _dev(v), _dev(mask)
