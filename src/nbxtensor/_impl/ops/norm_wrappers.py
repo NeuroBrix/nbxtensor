@@ -371,6 +371,9 @@ def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None):
     if x.numel() == 0:
         root = _red.real_dtype_of(x) if x.is_floating_point() or x.is_complex() else DType.float32
         return _red.reduction_of_nothing("norm", x, dim, keepdim, root, 0)
+    if x.nbx_dtype in (DType.float16, DType.bfloat16):
+        x32 = x.to(DType.float32)
+        return _ew.sqrt_wrapper(_red.sum_wrapper(_ew.mul(x32, x32), dim=dim, keepdim=keepdim)).to(x.nbx_dtype)
     return _ew.sqrt_wrapper(_red.sum_wrapper(_ew.mul(x, x), dim=dim, keepdim=keepdim))
 
 

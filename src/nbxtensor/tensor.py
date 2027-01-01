@@ -1593,6 +1593,8 @@ class Tensor(_TensorBase):
                          self._dtype, self._device, new_off, device_idx=self._device_idx, base=self._base if self._base is not None else self, is_view=True, pinned=self._pinned)
 
     def flatten(self, start_dim: int = 0, end_dim: int = -1) -> 'Tensor':
+        if self.ndim == 0:
+            return self.reshape(1)
         start_dim = start_dim % self.ndim
         end_dim = end_dim % self.ndim
         if start_dim == end_dim:
@@ -1701,11 +1703,22 @@ class Tensor(_TensorBase):
         s = other._shape if isinstance(other, Tensor) else other.shape
         return self.reshape(*s)
 
-    def movedim(self, src: int, dst: int) -> 'Tensor':
-        src, dst = src % self.ndim, dst % self.ndim
-        dims = list(range(self.ndim))
-        dims.pop(src)
-        dims.insert(dst, src)
+    def movedim(self, src, dst) -> 'Tensor':
+        if isinstance(src, int) and isinstance(dst, int):
+            src, dst = src % self.ndim, dst % self.ndim
+            dims = list(range(self.ndim))
+            dims.pop(src)
+            dims.insert(dst, src)
+            return self.permute(*dims)
+        src_t = tuple(int(d) % self.ndim for d in ((src,) if isinstance(src, int) else src))
+        dst_t = tuple(int(d) % self.ndim for d in ((dst,) if isinstance(dst, int) else dst))
+        if len(src_t) != len(dst_t) or len(set(src_t)) != len(src_t) or len(set(dst_t)) != len(dst_t):
+            raise ValueError(f"movedim: source {src!r} and destination {dst!r} must be unique axes of equal length")
+        order = [None] * self.ndim
+        for s_ax, d_ax in zip(src_t, dst_t):
+            order[d_ax] = s_ax
+        rest = iter(d for d in range(self.ndim) if d not in src_t)
+        dims = [next(rest) if ax is None else ax for ax in order]
         return self.permute(*dims)
 
     def _same_view(self) -> 'Tensor':

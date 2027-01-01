@@ -203,7 +203,7 @@ from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import linalg_wrappers as _la
 from nbxtensor._impl.ops import reduction_wrappers as _red
 from nbxtensor._impl.ops import wrappers as _core
-_TRIU_MBS, _TRIU_NBS = 64, 512            # triu / tril 2D
+_TRIU_MBS, _TRIU_NBS = 32, 128            # triu / tril 2D (4096 elems/tile: avoids Metal bf16 spill)
 _TRIU_BATCH_BS, _TRIU_MN_BS = 32, 1024    # triu / tril batch
 
 
@@ -371,9 +371,11 @@ def _planes(x, out, size: int):
 
 def triu_wrapper(x, diagonal: int = 0) :
     """Upper triangular. Wrapper from FlagGems."""
+    assert x.ndim >= 2
+    if x.numel() == 0:
+        return x.clone()
     x = x.contiguous()
     out = _nt.empty_like(x)
-    assert x.ndim >= 2
     M, N = x.shape[-2:]
 
     if _by_plane(x, M, N):
@@ -399,9 +401,11 @@ def triu_wrapper(x, diagonal: int = 0) :
 
 def tril_wrapper(x, diagonal: int = 0) :
     """Lower triangular. Adapted from FlagGems triu."""
+    assert x.ndim >= 2
+    if x.numel() == 0:
+        return x.clone()
     x = x.contiguous()
     out = _nt.empty_like(x)
-    assert x.ndim >= 2
     M, N = x.shape[-2:]
 
     if _by_plane(x, M, N):
@@ -438,7 +442,9 @@ def roll_wrapper(x, shifts, dims=None):
     Swin-attention models (Swin2SR / SwinIR / HAT) for the cyclic
     window shift.
     """
-    # Normalise shifts/dims to parallel lists (torch allows int or
+    if x.numel() == 0:
+        return x.clone()
+    # Normalise shifts/dims to parallel lists (int or
     # tuple for both; dims=None means roll over the flattened tensor).
     if dims is None:
         flat = x.contiguous().view(-1)
