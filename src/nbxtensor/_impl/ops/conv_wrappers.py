@@ -273,6 +273,36 @@ def _conv_out_dtype(fallback, contract_half: bool = False):
     return _lk.conv_out_dtype(fallback, comp.dtype, comp.graph_dtype, bool(contract_half))
 
 
+def _refuse_other_channels(op, x, weight, bias, groups, transposed=False):
+    """A convolution's channels agree before any launch: the kernels walk the operands by these counts, so a pair that
+    disagrees would be read past its end."""
+    c_in, c_out = (weight.shape[0], weight.shape[1] * groups) if transposed else (weight.shape[1] * groups, weight.shape[0])
+    if groups < 1 or (c_in if transposed else c_out) % groups or x.shape[1] != c_in:
+        raise ValueError(f"{op}: an input of shape {tuple(x.shape)} does not fit a weight of shape "
+                         f"{tuple(weight.shape)} in {groups} groups: it takes {c_in} channels, a multiple of the groups")
+    if bias is not None and bias.numel() != c_out:
+        raise ValueError(f"{op}: a bias of shape {tuple(bias.shape)} for {c_out} output channels")
+
+
+def _refuse_no_output(x, weight, sizes):
+    """An output axis of no entry, or fewer, is refused by name."""
+    if min(sizes) <= 0:
+        from nbxtensor.errors import ExtentImpossible
+        raise ExtentImpossible(f"transposed convolution produces no output: input {tuple(x.shape)}, weight "
+                               f"{tuple(weight.shape)} -> {tuple(sizes)}")
+
+
+def _conv_of_none(x, weight, bias, shape, dtype):
+    """The result of a convolution that launches no kernel, None for one that does: no value to write, or the sum of no
+    term, 0, in each, plus the channel's bias."""
+    if 0 in shape:
+        return _nt.empty(shape, device=x.device, dtype=dtype)
+    if 0 not in x.shape and 0 not in weight.shape:
+        return None
+    out = _nt.zeros(shape, device=x.device, dtype=dtype)
+    return out if bias is None else out.copy_(bias.reshape(1, -1, *(1,) * (len(shape) - 2)))
+
+
 def conv_transpose_wrapper(
     x, weight, bias=None,
     stride=1, padding=0, dilation=1, output_padding=0, groups=1, contract_half: bool = False,
@@ -293,6 +323,7 @@ def conv_transpose_wrapper(
     `contract_half`: the output's store width the caller decided (`_conv_out_dtype`; False, the default, the
     conservative store). The GEMM's columns are an intermediate no graph op names: always the conservative store.
     """
+    _refuse_other_channels("conv_transpose", x, weight, bias, groups, transposed=True)
     is_1d = (weight.ndim == 3)
     if is_1d and groups == 1:
         return _conv_transpose1d_gemm(
@@ -338,6 +369,10 @@ def conv_transpose_wrapper(
     OH = (IH - 1) * sh - 2 * ph + dh * (KH - 1) + oph + 1
     OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
 
+    _refuse_no_output(x, weight, (OH, OW))
+    output = _conv_of_none(x_c, w_c, bias, (N, C_out, OH, OW), out_dtype)
+    if output is not None:
+        return output.squeeze(2) if is_1d else output
     output = _nt.empty((N, C_out, OH, OW), device=x_c.device, dtype=out_dtype)
     set_device(x_c)
     BLOCK = block_within(OH * OW, 256)
@@ -405,6 +440,10 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     _, C_out, K = weight.shape
     L_out = (L_in - 1) * stride - 2 * padding + dilation * (K - 1) + output_padding + 1
     out_dtype = _conv_out_dtype(x_nbx, contract_half)
+    _refuse_no_output(x, weight, (L_out,))
+    output = _conv_of_none(x, weight, bias, (N, C_out, L_out), out_dtype)
+    if output is not None:
+        return output
     dev = x._device_idx if hasattr(x, "_device_idx") else x.device
     output = _nt.empty((N, C_out, L_out), device=dev, dtype=out_dtype)
     x_c = x if getattr(x, "_contig", False) else x.contiguous()
@@ -455,6 +494,10 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     OW = (IW - 1) * sw - 2 * pw + dw * (KW - 1) + opw + 1
     hw_out = OH * OW
     out_dtype = _conv_out_dtype(x_nbx, contract_half)
+    _refuse_no_output(x, weight, (OH, OW))
+    output = _conv_of_none(x, weight, bias, (N, C_out, OH, OW), out_dtype)
+    if output is not None:
+        return output
     dev = x._device_idx if hasattr(x, "_device_idx") else x.device
     output = _nt.empty((N, C_out, OH, OW), device=dev, dtype=out_dtype)
     x_c = x if getattr(x, "_contig", False) else x.contiguous()
@@ -489,6 +532,20 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     return output
 
 
+def _conv3d_of_none(x, weight, bias, stride, padding, dilation, groups, contract_half):
+    """`_conv_of_none` at a 3-D convolution's sizes, its channels and its output's extents checked first."""
+    _refuse_other_channels("conv3d", x, weight, bias, groups)
+    sizes = tuple((n + 2 * p - d * (k - 1) - 1) // s + 1
+                  for n, k, s, p, d in zip(x.shape[2:], weight.shape[2:], stride, padding, dilation))
+    if min(sizes) <= 0:
+        from nbxtensor.errors import ExtentImpossible
+        raise ExtentImpossible(
+            f"convolution produces no output: input {tuple(x.shape)}, weight {tuple(weight.shape)}, stride {stride}, "
+            f"padding {padding}, dilation {dilation} -> T_out={sizes[0]}, H_out={sizes[1]}, W_out={sizes[2]}")
+    return _conv_of_none(x, weight, bias, (x.shape[0], weight.shape[0], *sizes),
+                         _conv_out_dtype(x.nbx_dtype, contract_half))
+
+
 def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups, contract_half=False):
     """conv3d via temporal decomposition: conv3d(x, w) = sum over the temporal
     kernel positions kt of conv2d on the kt-th temporally-shifted frames. The
@@ -505,13 +562,9 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups, contr
     dt, dh, dw = _triple(dilation)
     B, Cin, T, H, W = x.shape
     Cout, Cin_g, kt, kh, kw = weight.shape
-    _t_out = (T + 2 * pt - dt * (kt - 1) - 1) // st + 1
-    if _t_out <= 0:
-        from nbxtensor.errors import ExtentImpossible
-        raise ExtentImpossible(
-            f"convolution produces no frame: input {tuple(x.shape)}, weight "
-            f"{tuple(weight.shape)}, temporal stride {st}, padding {pt}, dilation {dt} -> "
-            f"T_out={_t_out}")
+    nothing = _conv3d_of_none(x, weight, bias, (st, sh, sw), (pt, ph, pw), (dt, dh, dw), groups, contract_half)
+    if nothing is not None:
+        return nothing
 
     # The chunked variant is a PLAN decision (`ops/tiling_sizes.py`; the maintainer's
     # decision 2, 2026-09-29): Prism registers `conv3d_chunked_wrapper` as this op's interceptor
@@ -598,6 +651,9 @@ def conv3d_chunked_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1
     st, sh, sw = _triple(stride)
     pt, ph, pw = _triple(padding)
     dt, dh, dw = _triple(dilation)
+    nothing = _conv3d_of_none(x, weight, bias, (st, sh, sw), (pt, ph, pw), (dt, dh, dw), groups, contract_half)
+    if nothing is not None:
+        return nothing
     ds_in = dtype_size(x.nbx_dtype if hasattr(x, 'nbx_dtype') else x._dtype)
     ds_out = dtype_size(_conv_out_dtype(x.nbx_dtype if hasattr(x, "nbx_dtype") else x._dtype, contract_half))
     _need, frame = _ts.conv3d_need(x.shape, weight.shape, (st, sh, sw), (pt, ph, pw), (dt, dh, dw),
@@ -793,6 +849,7 @@ def conv2d_wrapper(
     else:
         dil_h = dil_w = dilation
 
+    _refuse_other_channels("conv", x, weight, bias, groups)
     N, in_c, in_h, in_w = x.shape
     out_c, _, kh, kw = weight.shape
     out_h = (in_h + 2 * pad_h - dil_h * (kh - 1) - 1) // stride_h + 1
@@ -857,6 +914,9 @@ def conv2d_wrapper(
     # P-SANA-4KPX-RUNTIME Step 1 - kernel-level spatial band-streaming.
     # When the output tensor would exceed the per-launch threshold (default
     # 4 GiB), it runs tile by tile (`tiling_sizes.conv2d_tiles`).
+    nothing = _conv_of_none(x, weight, bias, (N, out_c, out_h, out_w), out_dtype) if out is None else None
+    if nothing is not None:
+        return nothing
     out_dtype_bytes = dtype_size(out_dtype)
     if _NBX_CONV2D_TRACE:
         out_mb = N * out_c * out_h * out_w * out_dtype_bytes / 1024 / 1024
@@ -870,8 +930,9 @@ def conv2d_wrapper(
     # ~1800x gap. Route to the dedicated stencil kernel instead.
     _route = _lk.conv2d_route(N, in_c, out_c, out_h, out_w, dil_h, dil_w, groups, out_dtype,
                               _ts.conv2d_band_bytes())
-    if out is not None and _route == "depthwise":
-        raise RuntimeError("conv2d out=: the depthwise route writes its own result - refused")
+    if out is not None and _route == "depthwise":       # its kernel writes a contiguous result: one copy to the view
+        return out.copy_(conv2d_wrapper(x, weight, bias, stride, padding, dilation, groups=groups,
+                                        contract_half=contract_half))
     if _route == "depthwise":
         if _NBX_CONV2D_TRACE:
             _log.debug(f"[CONV2D] DEPTHWISE path (g={groups})")
@@ -1050,7 +1111,7 @@ def conv1d_wrapper(
     x, weight, bias=None,
     stride=1, padding=0, dilation=1, groups=1, contract_half: bool = False,
 ) :
-    """Conv1D via conv2d with unsqueeze. Reuses the V100-compatible attorch conv2d kernel.
+    """Conv1D via conv2d with unsqueeze. Reuses the conv2d kernel.
     Input [N,C,L] → unsqueeze → [N,C,1,L] → conv2d → [N,Co,1,Lo] → squeeze → [N,Co,Lo].
     `contract_half`: the store width the caller decided (False: conservative), as `conv2d_wrapper`."""
     # Convert 1D → 2D by adding H=1 dimension

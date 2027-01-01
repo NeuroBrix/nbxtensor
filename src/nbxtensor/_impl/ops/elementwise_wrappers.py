@@ -4,6 +4,7 @@ from __future__ import annotations
 import nbxtensor.tensor as _nt
 import os
 from collections import OrderedDict
+import numpy as np
 import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 from nbxtensor.ops.autotune_bucket import bucket_of as _bucket_of
@@ -311,6 +312,28 @@ def _flat_unary(x, kernel, out=None, *constants, **static):
     return output
 
 
+def _dtype_named(x) -> str:
+    """The dtype of an operand by its name; of a Python number, its type's."""
+    return canonical_name(x._dtype) if isinstance(x, Tensor) else type(x).__name__
+
+
+def _refuse_all_but_floats(op: str, x) -> None:
+    """A curve over the reals has no answer in the integers or the booleans: `op` takes a real floating tensor."""
+    if kind(_dtype_named(x)) != "float":
+        raise TypeError(f"{op}: the tensor holds {_dtype_named(x)}; it takes a real floating tensor: cast it first")
+
+
+def _refuse_all_but_bits(op: str, *operands, booleans: bool = True) -> None:
+    """`op` works on the bits of whole numbers, and on booleans where they have an answer: a float, a complex, or a
+    boolean where they have none, tensor or Python number, is refused."""
+    for x in operands:
+        held = kind(_dtype_named(x)) if isinstance(x, Tensor) else (
+            "bool" if isinstance(x, (bool, np.bool_)) else "int" if isinstance(x, (int, np.integer)) else None)
+        if held not in ("int", "uint") and not (booleans and held == "bool"):
+            raise TypeError(f"{op}: an operand holds {_dtype_named(x)}; it takes whole numbers"
+                            f"{' or booleans' if booleans else ''}")
+
+
 def relu(x, out=None) :
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
@@ -323,6 +346,7 @@ def relu(x, out=None) :
 
 
 def silu(x, out=None) :
+    _refuse_all_but_floats("silu", x)
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -334,6 +358,7 @@ def silu(x, out=None) :
 
 
 def gelu(x, approximate: str = 'none', out=None) :
+    _refuse_all_but_floats("gelu", x)
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -353,10 +378,12 @@ def tanh_wrapper(x) :
 
 
 def hardsigmoid(x) :
+    _refuse_all_but_floats("hardsigmoid", x)
     return _flat_unary(x, hardsigmoid_forward_kernel)
 
 
 def hardswish(x, out=None) :
+    _refuse_all_but_floats("hardswish", x)
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -368,6 +395,7 @@ def hardswish(x, out=None) :
 
 
 def leaky_relu(x, negative_slope: float = 0.01, out=None) :
+    _refuse_all_but_floats("leaky_relu", x)
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -418,6 +446,7 @@ def elu(x, alpha: float = 1.0, scale: float = 1.0, input_scale: float = 1.0, out
     for name, given in (("scale", scale), ("input_scale", input_scale)):
         if given != 1:
             raise ValueError(f"ZERO FALLBACK: aten::elu's {name} is {given!r}; its kernel computes it at 1 only")
+    _refuse_all_but_floats("elu", x)
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -429,6 +458,7 @@ def elu(x, alpha: float = 1.0, scale: float = 1.0, input_scale: float = 1.0, out
 
 
 def mish(x, out=None) :
+    _refuse_all_but_floats("mish", x)
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are
     # strictly element-wise with matched offsets -- one load at
@@ -440,6 +470,7 @@ def mish(x, out=None) :
 
 
 def selu_wrapper(x) :
+    _refuse_all_but_floats("selu", x)
     return _flat_unary(x, selu_forward_kernel)
 
 
@@ -1448,6 +1479,7 @@ def le(a, b) :
 
 
 def softplus_wrapper(x, beta: float = 1.0, threshold: float = 20.0) :
+    _refuse_all_but_floats("softplus", x)
     return _flat_unary(x, softplus_forward_kernel, None, beta, threshold)
 
 
@@ -1476,10 +1508,12 @@ def tan_wrapper(x) :
 
 
 def celu_wrapper(x, alpha: float = 1.0) :
+    _refuse_all_but_floats("celu", x)
     return _flat_unary(x, celu_forward_kernel, None, alpha)
 
 
 def log_sigmoid_wrapper(x) :
+    _refuse_all_but_floats("log_sigmoid", x)
     return _flat_unary(x, log_sigmoid_forward_kernel)
 
 
@@ -1572,6 +1606,7 @@ def _spread_second_operand(a, b):
 
 
 def bitwise_and_wrapper(a, b) :
+    _refuse_all_but_bits("bitwise_and", a, b)
     # _prepare_binary = the universal binary contract (dtype align, device
     # align, BROADCAST). The former `a.contiguous(); empty_like(a)`
     # form silently ignored broadcasting: bitwise_and([1,1,S,1], [1,1,1,S])
@@ -1592,6 +1627,7 @@ def bitwise_and_wrapper(a, b) :
 
 
 def bitwise_or_wrapper(a, b) :
+    _refuse_all_but_bits("bitwise_or", a, b)
     # Same universal binary contract as bitwise_and_wrapper (broadcast fix).
     a, b, output, n, walk, scalar = _core._prepare_binary(a, b)
     if scalar:
@@ -1601,6 +1637,7 @@ def bitwise_or_wrapper(a, b) :
 
 
 def bitwise_not_wrapper(x) :
+    _refuse_all_but_bits("bitwise_not", x)
     # torch.bitwise_not on a BOOL tensor is the LOGICAL NOT (0<->1), NOT the
     # bitwise complement: ~True(1)=254, ~False(0)=255 are both non-zero, so the
     # bitwise kernel yields an all-True bool tensor. Route bool through
@@ -1973,11 +2010,13 @@ def _shift(a, b, kernel, scalar_kernel, op):
 
 
 def bitwise_left_shift_wrapper(a, b) :
+    _refuse_all_but_bits("bitwise_left_shift", a, b, booleans=False)
     from nbxtensor._impl.ops.bitwise_left_shift import bitwise_left_shift_scalar_kernel
     return _shift(a, b, bitwise_left_shift_kernel, bitwise_left_shift_scalar_kernel, "left_shift")
 
 
 def bitwise_right_shift_wrapper(a, b) :
+    _refuse_all_but_bits("bitwise_right_shift", a, b, booleans=False)
     from nbxtensor._impl.ops.bitwise_right_shift import bitwise_right_shift_scalar_kernel
     return _shift(a, b, bitwise_right_shift_kernel, bitwise_right_shift_scalar_kernel, "right_shift")
 

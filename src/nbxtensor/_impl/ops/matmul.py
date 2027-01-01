@@ -365,10 +365,10 @@ def addmm_kernel(
     offs_cn = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
     offs_cm = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     c_mask = (offs_cm[:, None] < M) & (offs_cn[None, :] < N)
-    if BIAS_PER_ROW:
-        bias = tl.load(bias_ptr + offs_cm[:, None].to(tl.int64) * N + offs_cn[None, :].to(tl.int64), mask=c_mask)
-    else:
-        bias = tl.load(bias_ptr + offs_cn, mask=offs_cn < N)[None, :]
+    # One shared row is read on the output's own grid, its row step 0. Read as a vector and then spread, its layout
+    # conversion at the store read past the shared memory of the 32 x 64 tiles on 4 warps (half precision stored half).
+    bias_step = N if BIAS_PER_ROW else 0
+    bias = tl.load(bias_ptr + offs_cm[:, None].to(tl.int64) * bias_step + offs_cn[None, :].to(tl.int64), mask=c_mask)
     if PROMOTE_BIAS:
         bias = bias.to(tl.float32)
     accumulator = alpha * accumulator + beta * bias

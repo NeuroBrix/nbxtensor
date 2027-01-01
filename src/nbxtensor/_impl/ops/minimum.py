@@ -6,17 +6,19 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
-from nbxtensor._impl.ops.maximum import _rank, _with_nan
+from nbxtensor._impl.ops.maximum import _of_floats
 
 
 @kernel_identity("minimum.smaller")
 @triton.jit
 def _smaller(x, y):
-    """The smaller of two fp32, NaN if either is, chosen by their bits (ops/maximum.py)."""
-    x_bits = x.to(tl.int32, bitcast=True)
-    y_bits = y.to(tl.int32, bitcast=True)
-    kept = tl.where(_rank(x_bits) <= _rank(y_bits), x_bits, y_bits)
-    return _with_nan(x_bits, y_bits, kept).to(x.dtype, bitcast=True)
+    """The smaller of two elements: of two floats by their bits, NaN if either is (ops/maximum.py); of two integers as
+    they are."""
+    if x.dtype.is_floating():
+        out = _of_floats(x, y, False)
+    else:
+        out = tl.minimum(x, y)
+    return out
 
 
 @tile_independent
@@ -33,8 +35,4 @@ def minimum_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    if x.dtype == tl.float32:
-        out = _smaller(x, y)
-    else:
-        out = tl.minimum(x, y)
-    tl.store(output_ptr + offset, out, mask=mask)
+    tl.store(output_ptr + offset, _smaller(x, y), mask=mask)

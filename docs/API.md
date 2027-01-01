@@ -40,15 +40,15 @@ def addcmul(input, tensor1, tensor2, *, value=1, out=None)
 def angle(input, *, out=None)
     # The argument of each complex entry, 0 or pi for a real one (op `angle`).
 def bitwise_and(input, other, *, out=None)
-    # input & other for integer and bool tensors (op `bitwise_and`).
+    # input & other for integer and bool tensors (op `bitwise_and`). A float or complex operand is a TypeError.
 def bitwise_left_shift(input, other, *, out=None)
-    # input << other for integer tensors (op `bitwise_left_shift`).
+    # input << other for integer tensors (op `bitwise_left_shift`). A float, complex or bool operand is a TypeError.
 def bitwise_not(input, *, out=None)
-    # ~input for integer and bool tensors (op `bitwise_not`).
+    # ~input for integer and bool tensors (op `bitwise_not`). A float or complex operand is a TypeError.
 def bitwise_or(input, other, *, out=None)
-    # input | other for integer and bool tensors (op `bitwise_or`).
+    # input | other for integer and bool tensors (op `bitwise_or`). A float or complex operand is a TypeError.
 def bitwise_right_shift(input, other, *, out=None)
-    # input >> other for integer tensors, arithmetic for signed ones (op `bitwise_right_shift`).
+    # input >> other for integer tensors, arithmetic for signed ones (op `bitwise_right_shift`). A float, complex or bool operand is a TypeError.
 def bucketize(input, boundaries, *, out_int32=False, right=False, out=None)
     # The index of the bucket each entry falls in, `boundaries` sorted ascending (op `bucketize`).
 def fill_where(input, mask, value)
@@ -58,23 +58,23 @@ def sub_from(input, other)
 def ceil(input, *, out=None)
     # The smallest integer value not below each entry (op `ceil`).
 def clamp(input, min=None, max=None, *, out=None)
-    # Each entry held within [min, max]; either bound may be None, not both (op `clamp`).
+    # Each entry held within [min, max]; either bound may be None, not both (op `clamp`). NaN where the entry or a bound is NaN; -0.0 is under +0.0.
 def clip(input, min=None, max=None, *, out=None)
-    # `clamp`'s other name (op `clip`).
+    # `clamp`'s other name (op `clip`). NaN where the entry or a bound is NaN; -0.0 is under +0.0.
 def complex(real, imag, *, out=None)
     # The complex tensor real + i * imag (op `complex`).
 def cos(input, *, out=None)
-    # cos(input), element-wise (op `cos`).
+    # cos(input), element-wise (op `cos`). An integer or bool tensor is read in float32.
 def div(input, other, *, rounding_mode=None, out=None)
     # input / other; `rounding_mode` None (true division), "trunc" or "floor" (op `div`).
 def eq(input, other, *, out=None)
     # input == other, element-wise (op `eq`).
 def erf(input, *, out=None)
-    # The error function, element-wise (op `erf`).
+    # The error function, element-wise (op `erf`). An integer or bool tensor is read in float32.
 def exp(input, *, out=None)
-    # e ** input, element-wise (op `exp`).
+    # e ** input, element-wise (op `exp`). An integer or bool tensor is read in float32.
 def exp2(input, *, out=None)
-    # 2 ** input, element-wise (op `exp2`).
+    # 2 ** input, element-wise (op `exp2`). An integer or bool tensor is read in float32.
 def floor(input, *, out=None)
     # The largest integer value not above each entry (op `floor`).
 def floor_divide(input, other, *, out=None)
@@ -98,11 +98,11 @@ def le(input, other, *, out=None)
 def lerp(input, end, weight, *, out=None)
     # input + weight * (end - input) (op `lerp`).
 def log(input, *, out=None)
-    # The natural logarithm, element-wise (op `log`).
+    # The natural logarithm, element-wise (op `log`). An integer or bool tensor is read in float32.
 def log10(input, *, out=None)
-    # The base-10 logarithm, element-wise (op `log10`).
+    # The base-10 logarithm, element-wise (op `log10`). An integer or bool tensor is read in float32.
 def log2(input, *, out=None)
-    # The base-2 logarithm, element-wise (op `log2`).
+    # The base-2 logarithm, element-wise (op `log2`). An integer or bool tensor is read in float32.
 def logical_and(input, other, *, out=None)
     # Both entries non-zero (op `logical_and`).
 def logical_not(input, *, out=None)
@@ -114,9 +114,9 @@ def logical_xor(input, other, *, out=None)
 def lt(input, other, *, out=None)
     # input < other, element-wise (op `lt`).
 def maximum(input, other, *, out=None)
-    # The larger of the two, element-wise; NaN when either is NaN (op `maximum`).
+    # The larger of the two, element-wise; NaN when either is NaN (op `maximum`). -0.0 is under +0.0: maximum(-0.0, +0.0) is +0.0.
 def minimum(input, other, *, out=None)
-    # The smaller of the two, element-wise; NaN when either is NaN (op `minimum`).
+    # The smaller of the two, element-wise; NaN when either is NaN (op `minimum`). -0.0 is under +0.0: minimum(-0.0, +0.0) is -0.0.
 def mul(input, other, *, out=None)
     # input * other (op `mul`).
 def nan_to_num(input, nan=0.0, posinf=None, neginf=None, *, out=None)
@@ -130,31 +130,31 @@ def pow(input, exponent, *, out=None)
 def real(input)
     # The real parts of a complex tensor; a real tensor as it is (op `real`).
 def reciprocal(input, *, out=None)
-    # 1 / input, element-wise (op `reciprocal`).
+    # 1 / input, element-wise (op `reciprocal`). An integer or bool tensor is read in float32.
 def remainder(input, other, *, out=None)
     # input - floor(input / other) * other: the remainder with the divisor's sign (op `remainder`).
 def round(input, *, decimals: "int" = 0, out=None)
     # Each entry rounded to the nearest integer, halves to even (op `round`); `decimals` other than 0 is refused.
 def rsqrt(input, *, out=None)
-    # 1 / sqrt(input), element-wise (op `rsqrt`).
+    # 1 / sqrt(input), element-wise (op `rsqrt`). An integer or bool tensor is read in float32.
 def sigmoid(input, *, out=None)
-    # 1 / (1 + exp(-input)), element-wise (op `sigmoid`).
+    # 1 / (1 + exp(-input)), element-wise (op `sigmoid`). An integer or bool tensor is read in float32.
 def sin(input, *, out=None)
-    # sin(input), element-wise (op `sin`).
+    # sin(input), element-wise (op `sin`). An integer or bool tensor is read in float32.
 def sqrt(input, *, out=None)
-    # The square root, element-wise (op `sqrt`).
+    # The square root, element-wise (op `sqrt`). An integer or bool tensor is read in float32.
 def sub(input, other, *, alpha=1, out=None)
     # input - alpha * other (op `sub`).
 def tan(input, *, out=None)
-    # tan(input), element-wise (op `tan`).
+    # tan(input), element-wise (op `tan`). An integer or bool tensor is read in float32.
 def tanh(input, *, out=None)
-    # The hyperbolic tangent, element-wise (op `tanh`).
+    # The hyperbolic tangent, element-wise (op `tanh`). An integer or bool tensor is read in float32.
 def trunc(input, *, out=None)
     # Each entry with its fractional part dropped (op `trunc`).
 def view_as_complex(input)
-    # A float tensor whose last dimension is 2 read as a complex tensor (op `view_as_complex`).
+    # A float tensor whose last dimension is 2 read as a complex tensor (op `view_as_complex`). A dtype other than float16, bfloat16, float32 and float64 is a TypeError; a 0-D tensor, or a last dimension other than 2, a RuntimeError.
 def view_as_real(input)
-    # A complex tensor read as a float tensor with a last dimension of 2 (op `view_as_real`).
+    # A complex tensor read as a float tensor with a last dimension of 2 (op `view_as_real`). A tensor that is not complex is a TypeError.
 ```
 
 Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
@@ -329,6 +329,7 @@ nt.atleast_1d(nt.sum(a))
 ```python
 def addmm(input, mat1, mat2, *, beta=1, alpha=1, contract_half: bool=False, out=None)
     # beta * input + alpha * (mat1 @ mat2) (op `addmm`).
+    # With `beta` 0 the bias is not read: a NaN it holds stays out of the result.
 def matmul_add(input, mat1, mat2, *, beta=1, alpha=1, contract_half: bool=False, out=None)
     # Compute `beta * input + alpha * (mat1 @ mat2)` through the backend seam.
 def matmul_batched(input, mat2, *, contract_half: bool=False, out_dtype=None, out=None)
@@ -337,24 +338,32 @@ def from_bytes(buffer, dtype, count: int = -1, offset: int = 0, device=None)
     # Create a 1-D tensor of `dtype` from raw bytes in `buffer`.
 def addmv(input, mat, vec, *, beta=1, alpha=1, contract_half: bool=False, out=None)
     # beta * input + alpha * (mat @ vec) (op `addmv`).
+    # With `beta` 0 the bias is not read: a NaN it holds stays out of the result.
 def addr(input, vec1, vec2, *, beta=1, alpha=1, out=None)
     # beta * input + alpha * the outer product of vec1 and vec2 (op `addr`).
+    # With `beta` 0 the bias is not read: a NaN it holds stays out of the result.
 def baddbmm(input, batch1, batch2, *, beta=1, alpha=1, out=None)
     # beta * input + alpha * (batch1 @ batch2), batch by batch (op `baddbmm`).
+    # With `beta` 0 the bias is not read: a NaN it holds stays out of the result.
 def bmm(input, mat2, *, contract_half: bool=False, out_dtype=None, out=None)
     # The product of two batches of matrices, [b, n, m] @ [b, m, p] (op `bmm`).
 def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A 1-D convolution over [N, C, L] (op `conv1d`).
+    # A batch or a channel count of 0 gives the empty result or the bias alone; channels that disagree with `weight` raise
+    # ValueError, an output axis of no entry raises `errors.ExtentImpossible`.
 def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A 2-D convolution over [N, C, H, W] (op `conv2d`).
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
+    # A batch or a channel count of 0 gives the empty result or the bias alone; channels that disagree with `weight` raise
+    # ValueError, an output axis of no entry raises `errors.ExtentImpossible`.
 def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`).
 def dot(input, tensor, *, out=None)
     # The dot product of two 1-D tensors (op `dot`).
 def matmul(input, other, *, contract_half: bool=False, out=None)
-    # The matrix product with torch's broadcasting of batch axes and its 1-D rules (op `matmul`).
+    # The matrix product with the batch axes broadcast (op `matmul`). Two vectors give their dot product; one vector is a
+    # row on the left, a column on the right, and that axis leaves the result: matmul(ones(5), ones(2, 5, 4)) is [2, 4].
 def mm(input, mat2, *, contract_half: bool=False, out_dtype=None, out=None)
     # The product of two matrices (op `mm`).
 def mv(input, vec, *, contract_half: bool=False, out=None)
@@ -418,9 +427,9 @@ def narrow(input, dim, start, length)
 def permute(input, dims)
     # `input` with its axes in the order `dims`, a view (op `permute`).
 def pixel_shuffle(input, upscale_factor)
-    # [*, C*r*r, H, W] rearranged to [*, C, H*r, W*r], r = `upscale_factor` (op `pixel_shuffle`).
+    # [*, C*r*r, H, W] rearranged to [*, C, H*r, W*r], r = `upscale_factor` (op `pixel_shuffle`). Any number of leading dimensions, none included, and no element at all are taken; fewer than three dimensions, a factor that is not a whole number of at least 1, or channels r*r does not divide are a ValueError.
 def pixel_unshuffle(input, downscale_factor)
-    # [*, C, H*r, W*r] rearranged to [*, C*r*r, H, W], r = `downscale_factor` (op `pixel_unshuffle`).
+    # [*, C, H*r, W*r] rearranged to [*, C*r*r, H, W], r = `downscale_factor` (op `pixel_unshuffle`). Any number of leading dimensions, none included, and no element at all are taken; fewer than three dimensions, a factor that is not a whole number of at least 1, or a height or width r does not divide are a ValueError.
 def repeat_interleave(input, repeats=None, dim=None, *, output_size=None)
     # Each entry of `input` repeated `repeats` times along `dim` (of the flattened input when None); with `input` alone (a 1-D count tensor) the indices 0, 1, ...
 def reshape(input, shape)
@@ -560,8 +569,10 @@ nt.multinomial(a, 1)
 ```python
 def istft(input, n_fft, hop_length=None, win_length=None, window=None, center=True, normalized=False, onesided=None, length=None, return_complex=False)
     # The signal whose spectrogram is `input`, by inverse transform of each frame and windowed overlap-add (op `istft`).
+    # `length` counts from the centred start: past the centred signal it reads on in the last frame, then zeros.
 def stft(input, n_fft, hop_length=None, win_length=None, window=None, center=True, pad_mode="reflect", normalized=False, onesided=None, return_complex=None)
     # The complex spectrogram [.., n_fft // 2 + 1, frames] of a real 1-D or 2-D `input` (op `stft`).
+    # A half-precision signal is windowed, scaled and transformed at float32.
 ```
 
 Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
@@ -606,13 +617,14 @@ def avg_pool2d(input, kernel_size, stride=None, padding=0, ceil_mode=False, coun
 def batch_norm(input, running_mean, running_var, weight=None, bias=None, training=False, momentum=0.1, eps=1e-05)
     # `input` [N, C, *] normalised per channel by the running statistics (by the batch's own, and the running ones updated, when `training`), then scaled and shifted (op `batch_norm`).
 def celu(input, alpha=1.0, inplace=False)
-    # max(0, input) + min(0, alpha * (exp(input / alpha) - 1)) (op `celu`).
+    # max(0, input) + min(0, alpha * (exp(input / alpha) - 1)) (op `celu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A 1-D convolution over [N, C, L] (op `conv1d`).
 def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A 2-D convolution over [N, C, H, W] (op `conv2d`).
 def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A three-dimensional convolution of `input` (N, C, D, H, W) by `weight` (O, C/groups, kD, kH, kW) (op `convolution`, its five-dimensional route).
+    # The window is summed frame by frame: a half-precision result rounds each frame's sum, then the bias, at its own type.
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
 def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
@@ -620,11 +632,11 @@ def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_paddi
 def dropout(input, p=0.5, training=True, inplace=False)
     # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`).
 def elu(input, alpha=1.0, inplace=False)
-    # input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`).
+    # input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, scale_grad_by_freq=False, sparse=False)
     # The rows of `weight` at the indices `input` (op `embedding`); `max_norm` is refused.
 def gelu(input, approximate="none")
-    # The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`).
+    # The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def glu(input, dim=-1)
     # The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`).
 def group_norm(input, num_groups, weight=None, bias=None, eps=1e-05)
@@ -634,7 +646,7 @@ def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corne
 def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05)
     # `input` normalised over its last axes `normalized_shape` (zero mean, unit variance), then scaled by `weight` and shifted by `bias` (op `layer_norm`).
 def leaky_relu(input, negative_slope=0.01, inplace=False)
-    # input where positive, negative_slope * input elsewhere (op `leaky_relu`).
+    # input where positive, negative_slope * input elsewhere (op `leaky_relu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def prelu(input, weight)
     # input where positive, weight * input elsewhere, `weight` one slope or one for each channel (op `prelu`).
 def linear(input, weight, bias=None, *, contract_half: bool=False)
@@ -646,9 +658,9 @@ def max_pool2d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode
 def max_pool3d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
     # The largest entry of each window of [N, C, D, H, W], with the flat index of each when `return_indices` (ops `max_pool3d` / `max_pool3d_with_indices`).
 def mish(input, inplace=False)
-    # input * tanh(softplus(input)) (op `mish`).
+    # input * tanh(softplus(input)) (op `mish`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None)
-    # The squared difference of `input` and `target`, averaged, summed or per entry by `reduction` (op `mse_loss`); `weight` is refused.
+    # The squared difference of `input` and `target`, averaged, summed or per entry by `reduction` (op `mse_loss`); `weight` is refused. The two are real floating tensors (an integer or bool one is a TypeError) whose shapes broadcast (a ValueError otherwise); the answer is in `input`'s dtype. Over no element: an empty tensor of the broadcast shape ("none"), 0.0 ("sum"), NaN ("mean").
 def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, reduce=None, reduction="mean")
     # The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`).
 def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=None)
@@ -664,11 +676,11 @@ def tiled_upsample_conv2d(proxy_or_tensor, weight, bias, stride, padding, dilati
 def pad(input, pad: "Sequence[int]", mode: "str" = "constant", value: "float" = 0.0)
     # `input` padded by `pad` (before, after pairs from the last dimension backwards), `mode` "constant", "reflect" or "replicate" (op `pad`).
 def pixel_shuffle(input, upscale_factor)
-    # [*, C*r*r, H, W] rearranged to [*, C, H*r, W*r], r = `upscale_factor` (op `pixel_shuffle`).
+    # [*, C*r*r, H, W] rearranged to [*, C, H*r, W*r], r = `upscale_factor` (op `pixel_shuffle`). Any number of leading dimensions, none included, and no element at all are taken; fewer than three dimensions, a factor that is not a whole number of at least 1, or channels r*r does not divide are a ValueError.
 def pixel_unshuffle(input, downscale_factor)
-    # [*, C, H*r, W*r] rearranged to [*, C*r*r, H, W], r = `downscale_factor` (op `pixel_unshuffle`).
+    # [*, C, H*r, W*r] rearranged to [*, C*r*r, H, W], r = `downscale_factor` (op `pixel_unshuffle`). Any number of leading dimensions, none included, and no element at all are taken; fewer than three dimensions, a factor that is not a whole number of at least 1, or a height or width r does not divide are a ValueError.
 def relu(input, inplace=False)
-    # max(input, 0), element-wise (op `relu`).
+    # max(input, 0), element-wise (op `relu`). NaN stays NaN; relu(-0.0) is +0.0.
 def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, epsilon=None, out_dtype=None)
     # `input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is the input dtype's machine epsilon, as torch's.
 def safe_softmax(input, dim=None, _stacklevel=3, dtype=None)
@@ -676,17 +688,17 @@ def safe_softmax(input, dim=None, _stacklevel=3, dtype=None)
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, *, k_pre_transposed: bool | None=None, contract_half: bool=False)
     # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); the operands are (batch, heads, length, head size). `enable_gqa=False` refuses key and value heads fewer than the query heads; `enable_gqa=True` lets each key and value head serve a group of query heads (grouped-query attention), whose count must be a whole multiple of theirs (`ValueError` otherwise). `attn_mask` may be an additive floating-point bias or a boolean mask (True attends, False hides, matching torch; integer masks are refused). `k_pre_transposed` states the layout of `key`: True for (..., head size, keys), False for (..., keys, head size); None reads it from the shapes and refuses a square key as long as the query.
 def selu(input, inplace=False)
-    # The scaled exponential linear unit, torch's constants (op `selu`).
+    # The scaled exponential linear unit, scale 1.0507009873554805 and alpha 1.6732632423543772 (op `selu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def sigmoid(input)
-    # 1 / (1 + exp(-input)) (op `sigmoid`).
+    # 1 / (1 + exp(-input)) (op `sigmoid`). An integer or bool tensor is read in float32.
 def silu(input, inplace=False)
-    # input * sigmoid(input) (op `silu`).
+    # input * sigmoid(input) (op `silu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def softmax(input, dim=None, _stacklevel=3, dtype=None)
     # exp(input) / sum(exp(input)) along `dim`, the input cast to `dtype` first when given (op `softmax`); `dim` is required (torch's implicit choice is deprecated).
 def softplus(input, beta=1.0, threshold=20.0)
-    # log(1 + exp(beta * input)) / beta, input itself where beta * input > threshold (op `softplus`).
+    # log(1 + exp(beta * input)) / beta, input itself where beta * input > threshold (op `softplus`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def tanh(input)
-    # The hyperbolic tangent (op `tanh`).
+    # The hyperbolic tangent (op `tanh`). An integer or bool tensor is read in float32.
 def threshold(input, threshold, value, inplace=False)
     # input where input > threshold, `value` elsewhere (op `threshold`).
 def unfold(input, kernel_size, dilation=1, padding=0, stride=1)
@@ -746,7 +758,7 @@ F.mse_loss(a, b)
 F.mse_loss(a, b, reduction='none')
 F.nll_loss(F.log_softmax(a, dim=1), t)
 F.nll_loss(F.log_softmax(a, dim=1), t, reduction='sum')
-def conv3d_chunked(*args, **kwargs)   # Run chunked 3D convolution (no op: chunked conv3d wrapper)
+def conv3d_chunked(*args, **kwargs)   # Run chunked 3D convolution (no op: chunked conv3d wrapper); summed frame by frame, as conv3d
 ```
 
 ### The namespaces: `nbxtensor.memory`, `dtype`, `random`, `io`, `quant`, `interop`
@@ -1495,6 +1507,12 @@ upsample_nearest1d, upsample_nearest2d, upsample_nearest3d, var, view, view_as, 
 zeros, zeros_like
 ```
 
+Three activations of this list have no `nn.functional` door and are reached with `nbxtensor.tuning.resolve_op(name)`:
+
+- `hardsigmoid(x)`: min(max(x / 6 + 1/2, 0), 1). Takes a real floating tensor; an integer or bool one is a TypeError.
+- `hardswish(x)`: x * hardsigmoid(x). Takes a real floating tensor; an integer or bool one is a TypeError.
+- `log_sigmoid(x)`: log(1 / (1 + exp(-x))). Takes a real floating tensor; an integer or bool one is a TypeError.
+
 #### `nbxtensor.shape` and `nbxtensor.Device`
 
 Integers in, integers out (section 3 lists each function):
@@ -1562,6 +1580,8 @@ def norm(x, ord=None, dim=None, keepdim=False, dtype=None) -> Tensor   # op `lin
 def vector_norm(x, ord=2.0, dim=None, keepdim=False) -> Tensor   # op `linalg_vector_norm`
     # `dim`: an int, a sequence of them, or None; an empty sequence is every axis, as None is. An axis out of range is
     # an IndexError, an axis named twice a RuntimeError, as torch's
+    # `ord` inf is the largest magnitude, -inf the smallest, NaN when an entry is NaN; either over no entry at all is a
+    # RuntimeError
 ```
 
 ## 2. `nbxtensor.dtype`: the one table
@@ -3190,6 +3210,7 @@ def from_raw(ptr: int, shape, dtype: DType, device: str = "cuda", owns_data: boo
     # a Tensor over memory that already exists; `base` keeps its owner alive
 def from_numpy_as(arr, dtype, device=None) -> Tensor
     # `arr`'s VALUES at `dtype`; float64 narrowed to float32 on the host unless dtype is float64 (Metal misreads float64)
+    # a 0-D array (or a number) is a tensor of shape (), on the card as on the host; a strided array is made contiguous
 def new_tensor(self, data) -> Tensor   # torch's new_tensor: data's values at this tensor's dtype on its card; the current device unchanged
 def numpy(self) -> np.ndarray
     # the values on the host; bfloat16 comes back as uint16 bits, widened by `nbxtensor.dtype.convert.bf16_bits_to_f32`

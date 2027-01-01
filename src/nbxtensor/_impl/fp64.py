@@ -18,7 +18,7 @@ COMPUTES = frozenset("""
     floor.of_subnormals floor.round_forward floor.round_half_even floor.whole_above floor.whole_below
     floor_divide.of_floats floor_divide.scalar ge.forward ge.scalar gelu.forward glu.forward gt.forward
     gt.scalar le.forward le.scalar log10.forward log_sigmoid.forward lt.forward lt.scalar max_reduce
-    maximum.forward min_reduce minimum.forward mish.forward mul.scalar_dev ne.forward ne.scalar
+    maximum.forward maximum.of_floats min_reduce minimum.forward mish.forward mul.scalar_dev ne.forward ne.scalar
     nonzero.rank1 pow.forward relu.forward remainder.forward remainder.of_floats remainder.scalar
     remainder.signed_zero rsqrt.forward selu.forward softplus.forward std.dim strided_copy.nd tan.forward
     tanh.forward trace trunc_divide.scalar
@@ -54,6 +54,7 @@ REFUSES = frozenset("""
     topk.stage1 topk.stage2 unfold.backward_1d upsample_bilinear2d upsample_nearest2d
     upsample_nearest3d var.pass1 var.pass2 var.welford vector_norm.l0_norm vector_norm.l1_norm
     vector_norm.l2_norm vector_norm.l2_norm_pass1 vector_norm.l2_norm_pass2 vector_norm.linf_norm
+    vector_norm.lneginf_norm
     vector_norm.linf_norm_pass1 vector_norm.linf_norm_pass2 vector_norm.lp_norm weight_norm.first
     weight_norm.last weight_quant_dequant_int4 weight_quant_dequant_int8 weight_quant_fwht_block
     weight_quant_gemv_int4_splitk weight_quant_gemv_int8_splitk weight_quant_matmul_int4
