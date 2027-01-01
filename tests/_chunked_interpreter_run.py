@@ -1,6 +1,6 @@
 """Run by `test_the_chunked_gated_delta_rule_is_its_oracle_on_the_interpreter` in a child process started with
 TRITON_INTERPRET=1 (Triton's interpreter must be chosen before Triton is imported, so never in the test's process):
-the three chunked kernels launched on torch CPU buffers, each pinned to ONE of its configurations (the interpreter has
+the three chunked kernels launched on NumPy CPU buffers, each pinned to ONE of its configurations (the interpreter has
 no timer to tune with, and a pinned configuration is the one the case names), against the float64 oracle.
 
 argv[1] is a JSON list of cases; one JSON line per case goes to stdout: the case and its deviations. A case:
@@ -18,7 +18,6 @@ if os.environ.get("TRITON_INTERPRET") != "1":
     raise SystemExit("_chunked_interpreter_run.py: run me with TRITON_INTERPRET=1 (the test does)")
 
 import numpy as np
-import torch
 
 from _delta_rule_draw import draw
 from nbxtensor._impl.ops import gated_delta_rule_chunked as C
@@ -26,8 +25,71 @@ from nbxtensor.ops.oracles import fp64 as O
 
 KERNELS = ("gated_delta_rule_chunk_prepare_kernel", "gated_delta_rule_chunk_state_kernel",
            "gated_delta_rule_chunk_output_kernel")
-TORCH = {"float32": torch.float32, "float16": torch.float16}
 NUMPY = {"float32": np.float32, "float16": np.float16}
+
+
+class _InterpStorage:
+    def __init__(self, arr):
+        self._arr = arr
+
+    def data_ptr(self):
+        return self._arr.ctypes.data
+
+    def cpu(self):
+        return self
+
+    def copy_(self, other):
+        if other._arr is not self._arr:
+            np.copyto(self._arr, other._arr)
+
+
+class _InterpBuffer:
+    """Contiguous NumPy host buffer exposing the minimal protocol Triton's CPU interpreter expects."""
+
+    def __init__(self, arr, dtype_name=None, offset=0, shape=None, strides=None):
+        self._arr = np.ascontiguousarray(arr)
+        self._dtype_name = dtype_name or str(self._arr.dtype)
+        self._offset = offset
+        self._shape = tuple(self._arr.shape) if shape is None else tuple(shape)
+        self._strides = tuple(s // self._arr.itemsize for s in self._arr.strides) if strides is None else tuple(strides)
+        self._storage = _InterpStorage(self._arr)
+
+    @property
+    def dtype(self):
+        return self._dtype_name
+
+    @property
+    def shape(self):
+        return self._shape
+
+    def size(self, dim=None):
+        return self._shape if dim is None else self._shape[dim]
+
+    def stride(self, dim=None):
+        return self._strides if dim is None else self._strides[dim]
+
+    def storage_offset(self):
+        return self._offset
+
+    def data_ptr(self):
+        return self._arr.ctypes.data + self._offset * self._arr.itemsize
+
+    def untyped_storage(self):
+        return self._storage
+
+    def new_empty(self, *_a, **_k):
+        return _InterpBuffer(self._arr, self._dtype_name)
+
+    def set_(self, storage, offset, size, stride):
+        self._arr = storage._arr
+        self._storage = storage
+        self._offset = offset
+        self._shape = tuple(size)
+        self._strides = tuple(stride)
+        return self
+
+    def numpy(self):
+        return self._arr
 
 
 class Pinned:
@@ -54,13 +116,13 @@ def pin(index):
 def chunked(q, k, v, g, beta, s, dt, attrs):
     B, L, Hk, dk = q.shape
     Hv, dv = v.shape[2:]
-    t = lambda a, d: torch.from_numpy(np.ascontiguousarray(a.astype(d)))
-    out = torch.empty(B, L, Hv, dv, dtype=TORCH[dt])
-    so = torch.empty(B, Hv, dk, dv, dtype=torch.float32)
-    ws = {n: torch.empty(sh, dtype=torch.float32) for n, sh in C.gated_delta_rule_chunked_workspace(B, L, Hv, dk, dv).items()}
+    t = lambda a, d: _InterpBuffer(np.ascontiguousarray(a.astype(d)))
+    out = _InterpBuffer(np.empty((B, L, Hv, dv), dtype=NUMPY[dt]))
+    so = _InterpBuffer(np.empty((B, Hv, dk, dv), dtype=np.float32))
+    ws = {n: _InterpBuffer(np.empty(sh, dtype=np.float32)) for n, sh in C.gated_delta_rule_chunked_workspace(B, L, Hv, dk, dv).items()}
     C.gated_delta_rule_chunked_launch(t(q, NUMPY[dt]), t(k, NUMPY[dt]), t(v, NUMPY[dt]), t(g, np.float32),
                                       t(beta, NUMPY[dt]), None if s is None else t(s, np.float32), out, so, ws, **attrs)
-    return out.float().numpy(), so.numpy()
+    return out.numpy().astype(np.float32), so.numpy()
 
 
 def run(case):

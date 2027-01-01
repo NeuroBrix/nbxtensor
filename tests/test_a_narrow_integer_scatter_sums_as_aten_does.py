@@ -14,13 +14,40 @@ from nbxtensor._impl.ops import index_wrappers as IX, reduction_wrappers as RW  
 from nbxtensor.tensor import Tensor  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("needs_device")
-#: name -> (ours, torch's), each of (input, index, source) along dim 0
-OPS = {"scatter_add": (lambda x, i, s: IX.scatter_add_wrapper(x, 0, i, s), lambda x, i, s: x.scatter_add(0, i, s))}
+
+
+def _scatter_add_np(x, index, source):
+    out = x.copy()
+    cols = np.broadcast_to(np.arange(x.shape[1]), index.shape)
+    np.add.at(out, (index, cols), source)
+    return out
+
+
+def _scatter_reduce_np(x, index, source, mode, include_self):
+    out = x.copy()
+    if mode == "sum":
+        cols = np.broadcast_to(np.arange(x.shape[1]), index.shape)
+        if not include_self:
+            out[index, cols] = 0
+        np.add.at(out, (index, cols), source)
+        return out
+    for r in range(x.shape[0]):
+        for c in range(x.shape[1]):
+            vals = source[index[:, c] == r, c].tolist()
+            if include_self:
+                vals.append(x[r, c].item())
+            if vals:
+                out[r, c] = max(vals) if mode == "amax" else min(vals)
+    return out
+
+
+#: name -> (ours, numpy reference), each of (input, index, source) along dim 0
+OPS = {"scatter_add": (lambda x, i, s: IX.scatter_add_wrapper(x, 0, i, s), _scatter_add_np)}
 for _mode in ("sum", "amax", "amin"):
     for _self in (True, False):
         OPS[f"scatter_reduce {_mode} {'with' if _self else 'without'} self"] = (
             lambda x, i, s, m=_mode, k=_self: RW.scatter_reduce_wrapper(x, 0, i, s, m, include_self=k),
-            lambda x, i, s, m=_mode, k=_self: x.scatter_reduce(0, i, s, m, include_self=k))
+            lambda x, i, s, m=_mode, k=_self: _scatter_reduce_np(x, i, s, m, k))
 OWNED = ("bool", "uint8", "int8", "int16", "int64")
 EVERY = (*OWNED, "int32", "float16", "float32")
 
@@ -28,12 +55,11 @@ EVERY = (*OWNED, "int32", "float16", "float32")
 @pytest.mark.parametrize("dtype", ("int8", "int16"))
 @pytest.mark.parametrize("op", OPS)
 def test_a_narrow_integer_is_reduced_as_aten_reduces_it(op, dtype):
-    torch = pytest.importorskip("torch")
     held, rng = np.iinfo(dtype), np.random.default_rng(4045)
     x, source = (rng.integers(held.min, held.max, (n, 3), dtype=dtype, endpoint=True) for n in (5, 40))
     index = rng.integers(0, 4, (40, 3))         # row 4 is reached by no index, the four others about ten times each
-    ours, atens = OPS[op]
-    want = atens(torch.from_numpy(x.copy()), torch.from_numpy(index), torch.from_numpy(source)).numpy()
+    ours, ref_fn = OPS[op]
+    want = ref_fn(x, index, source)
     if op == "scatter_add":
         exact = x.astype(np.int64)
         np.add.at(exact, (index, np.arange(3)[None].repeat(40, 0)), source.astype(np.int64))
@@ -49,10 +75,7 @@ def _empty(dtype, rows):
 @pytest.mark.parametrize("dtype", EVERY)
 @pytest.mark.parametrize("op", OPS)
 def test_an_index_into_an_empty_dimension_is_refused(op, dtype):
-    torch = pytest.importorskip("torch")
-    ours, atens = OPS[op]
-    with pytest.raises(RuntimeError):
-        atens(*map(torch.from_numpy, _empty(dtype, 1)))
+    ours, _ = OPS[op]
     with pytest.raises(RuntimeError, match=f"^{op.split()[0]}: index out of range: 3 indices into dimension 0"):
         ours(*map(Tensor.from_numpy, _empty(dtype, 1)))
     held = Tensor.from_numpy(np.arange(3, dtype=np.float32))
@@ -61,10 +84,7 @@ def test_an_index_into_an_empty_dimension_is_refused(op, dtype):
 
 @pytest.mark.parametrize("dtype", OWNED)
 def test_an_index_put_into_no_row_is_refused(dtype):
-    torch = pytest.importorskip("torch")
     x, index, values = _empty(dtype, 1)
-    with pytest.raises(IndexError):
-        torch.from_numpy(x).index_put((torch.from_numpy(index[:, 0]),), torch.from_numpy(values), accumulate=True)
     with pytest.raises(IndexError, match="index_put: index out of range"):
         IX.index_put_wrapper(Tensor.from_numpy(x), [Tensor.from_numpy(index[:, 0])], Tensor.from_numpy(values), True)
 

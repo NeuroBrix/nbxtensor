@@ -2,8 +2,8 @@
 
 The kernels take the extents of a product from some of its operands and walk the others with them. A bias, a vector or
 a batch shorter than that was read past its end: a wrong value and no error. Each public product now takes the shapes
-ATen takes, gives ATen's values for them, and refuses the others by name before anything is copied, allocated or
-launched, an empty product included."""
+ATen takes, gives exact linear-algebra values for them, and refuses the others by name before anything is copied,
+allocated or launched, an empty product included."""
 import itertools
 import json
 import pathlib
@@ -62,13 +62,110 @@ def _taken(product, *shapes, **options):
     raise AssertionError(f"{shapes}: neither started nor refused")
 
 
-def _aten_takes(product, *shapes):
-    torch = pytest.importorskip("torch")
-    try:
-        getattr(torch, product)(*(torch.zeros(s) for s in shapes))
-    except (RuntimeError, IndexError):      # an IndexError: ATen wording its refusal of a 0-dimension bias
+def _can_broadcast(src, dst):
+    if len(src) > len(dst):
         return False
-    return True
+    try:
+        return np.broadcast_shapes(src, dst) == dst
+    except ValueError:
+        return False
+
+
+def _aten_takes(product, *shapes):
+    """Exact ATen shape contract for each linear-algebra product, evaluated without external frameworks."""
+    if product == "mm":
+        a, b = shapes
+        return len(a) == 2 and len(b) == 2 and a[1] == b[0]
+    if product == "bmm":
+        a, b = shapes
+        return len(a) == 3 and len(b) == 3 and a[0] == b[0] and a[2] == b[1]
+    if product == "mv":
+        a, b = shapes
+        return len(a) == 2 and len(b) == 1 and a[1] == b[0]
+    if product == "dot":
+        a, b = shapes
+        return len(a) == 1 and len(b) == 1 and a[0] == b[0]
+    if product == "addmv":
+        bias, mat, vec = shapes
+        return len(mat) == 2 and len(vec) == 1 and mat[1] == vec[0] and _can_broadcast(bias, (mat[0],))
+    if product == "baddbmm":
+        bias, a, b = shapes
+        if not (len(a) == 3 and len(b) == 3 and a[0] == b[0] and a[2] == b[1]):
+            return False
+        return _can_broadcast(bias, (a[0], a[1], b[2]))
+    if product == "addr":
+        bias, v1, v2 = shapes
+        if not (len(v1) == 1 and len(v2) == 1):
+            return False
+        return _can_broadcast(bias, (v1[0], v2[0]))
+    if product == "matmul":
+        a, b = shapes
+        if len(a) < 1 or len(b) < 1:
+            return False
+        if len(a) == 1 and len(b) == 1:
+            return a[0] == b[0]
+        if len(a) == 1:
+            return a[0] == b[-2]
+        if len(b) == 1:
+            return a[-1] == b[0]
+        if a[-1] != b[-2]:
+            return False
+        try:
+            np.broadcast_shapes(a[:-2], b[:-2])
+            return True
+        except ValueError:
+            return False
+    raise ValueError(f"unknown product: {product}")
+
+
+class _NumPyArray:
+    """Thin float64 wrapper whose `.numpy()` returns float32 for `_product_shape_cases`."""
+
+    def __init__(self, arr):
+        self._arr = np.asarray(arr, dtype=np.float64)
+
+    @property
+    def T(self):
+        return _NumPyArray(self._arr.T)
+
+    def __matmul__(self, other):
+        rhs = other._arr if isinstance(other, _NumPyArray) else np.asarray(other, dtype=np.float64)
+        return _NumPyArray(self._arr @ rhs)
+
+    def numpy(self):
+        return self._arr.astype(np.float32)
+
+
+class _NumPyRef:
+    """Pure NumPy float64 oracle implementing the product methods `_product_shape_cases` calls."""
+
+    @staticmethod
+    def from_numpy(x):
+        return _NumPyArray(x)
+
+    @staticmethod
+    def baddbmm(bias, a, b, *, beta=1.0, alpha=1.0):
+        return _NumPyArray(beta * bias._arr + alpha * (a._arr @ b._arr))
+
+    @staticmethod
+    def addmv(bias, mat, vec, *, beta=1.0, alpha=1.0):
+        return _NumPyArray(beta * bias._arr + alpha * (mat._arr @ vec._arr))
+
+    @staticmethod
+    def addr(bias, x, y, *, beta=1.0, alpha=1.0):
+        return _NumPyArray(beta * bias._arr + alpha * np.outer(x._arr, y._arr))
+
+    @staticmethod
+    def mv(mat, vec):
+        return _NumPyArray(mat._arr @ vec._arr)
+
+    @staticmethod
+    def dot(x, y):
+        return _NumPyArray(np.dot(x._arr, y._arr))
+
+    @staticmethod
+    def matmul(a, b):
+        return _NumPyArray(np.matmul(a._arr, b._arr))
 
 
 def _of_ranks(dims, *ranks):
@@ -210,7 +307,6 @@ def _packed(a, weight):
 
 @pytest.fixture(scope="module")
 def interpreted():
-    pytest.importorskip("torch", reason="Triton's interpreter reads torch CPU buffers")
     child = subprocess.run([sys.executable, str(HERE / "_matrix_product_interpreter_run.py"), "shapes"],
                            capture_output=True, text=True, timeout=900,
                            env=child_env(HERE, TRITON_INTERPRET="1"))
@@ -219,8 +315,7 @@ def interpreted():
 
 
 def _is_aten_s(name, got):
-    torch = pytest.importorskip("torch")
-    wanted = shape_case(name)[1](torch).numpy()
+    wanted = shape_case(name)[1](_NumPyRef).numpy()
     assert got.shape == wanted.shape
     np.testing.assert_allclose(got, wanted, rtol=0, atol=2e-5)
 

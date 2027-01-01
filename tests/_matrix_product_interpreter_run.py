@@ -2,7 +2,7 @@
 `test_a_product_reads_no_operand_past_its_end`: `shapes` as the argument) in a child process started with
 TRITON_INTERPRET=1 (Triton's interpreter is chosen when Triton is imported, never in the test's process): the
 library's own products on host tensors, on a machine with a card or with none, their kernel launched on the same
-memory as torch CPU buffers at one configuration. The interpreter evaluates each `tl.assume` of the kernel and refuses
+memory as NumPy CPU buffers at one configuration. The interpreter evaluates each `tl.assume` of the kernel and refuses
 a false one.
 
 One JSON line per case of `_matrix_product_cases.CASES`: the inner steps of each launch and those of the same product of
@@ -22,15 +22,78 @@ from nbxtensor.tensor import Tensor
 seen = []
 
 
+class _InterpStorage:
+    def __init__(self, arr):
+        self._arr = arr
+
+    def data_ptr(self):
+        return self._arr.ctypes.data
+
+    def cpu(self):
+        return self
+
+    def copy_(self, other):
+        if other._arr is not self._arr:
+            np.copyto(self._arr, other._arr)
+
+
+class _InterpBuffer:
+    """Host memory buffer exposing the minimal protocol Triton's CPU interpreter expects."""
+
+    def __init__(self, arr, dtype_name=None, offset=0, shape=None, strides=None):
+        self._arr = arr
+        self._dtype_name = dtype_name or str(arr.dtype)
+        self._offset = offset
+        self._shape = tuple(arr.shape) if shape is None else tuple(shape)
+        self._strides = tuple(s // arr.itemsize for s in arr.strides) if strides is None else tuple(strides)
+        self._storage = _InterpStorage(arr)
+
+    @property
+    def dtype(self):
+        return self._dtype_name
+
+    @property
+    def shape(self):
+        return self._shape
+
+    def size(self, dim=None):
+        return self._shape if dim is None else self._shape[dim]
+
+    def stride(self, dim=None):
+        return self._strides if dim is None else self._strides[dim]
+
+    def storage_offset(self):
+        return self._offset
+
+    def data_ptr(self):
+        return self._arr.ctypes.data + self._offset * self._arr.itemsize
+
+    def untyped_storage(self):
+        return self._storage
+
+    def new_empty(self, *_a, **_k):
+        return _InterpBuffer(self._arr, self._dtype_name)
+
+    def set_(self, storage, offset, size, stride):
+        self._arr = storage._arr
+        self._storage = storage
+        self._offset = offset
+        self._shape = tuple(size)
+        self._strides = tuple(stride)
+        return self
+
+    def numpy(self):
+        return self._arr
+
+
 def _placed(x):
     return Tensor.from_numpy(x, device="cpu")
 
 
 def _buffer(x):
-    """The memory a host tensor shows, from its first element to its last, as a torch buffer."""
-    import torch
+    """The memory a host tensor shows, from its first element to its last, as a NumPy interpreter buffer."""
     n = 1 + sum((d - 1) * s for d, s in zip(x.shape, x.stride()))
-    return torch.from_numpy(np.ctypeslib.as_array(ctypes.cast(x.data_ptr(), ctypes.POINTER(ctypes.c_float)), (n,)))
+    return _InterpBuffer(np.ctypeslib.as_array(ctypes.cast(x.data_ptr(), ctypes.POINTER(ctypes.c_float)), (n,)))
 
 
 class Pinned:

@@ -1,6 +1,6 @@
 """Run by `test_the_moe_alignment_is_a_stable_counting_sort_on_the_interpreter` in a child process started with
 TRITON_INTERPRET=1 (Triton's interpreter is chosen before Triton is imported, so never in the test's process): the
-alignment's launches (`moe_align.launch`) and the frozen kernels it replaced (`_moe_align_before`) on torch CPU
+alignment's launches (`moe_align.launch`) and the frozen kernels it replaced (`_moe_align_before`) on NumPy CPU
 buffers, each tuned kernel pinned to ONE of its configurations that its own pruning keeps (the case's `cfg` picks
 which, so the cases walk the configurations).
 
@@ -22,7 +22,6 @@ if os.environ.get("TRITON_INTERPRET") != "1":
     raise SystemExit("_moe_align_interpreter_run.py: run me with TRITON_INTERPRET=1 (the test does)")
 
 import numpy as np
-import torch
 
 import _moe_align_before as B
 from nbxtensor.backend import device_files
@@ -37,6 +36,70 @@ _configs.active_vendor_profile = lambda: dict(PROFILE)   # and the profile in fo
 
 TUNED = {name: getattr(MA, name) for name in
          ("moe_align_count_kernel", "moe_align_scan_kernel", "moe_align_stage2_kernel", "moe_align_scatter_kernel")}
+
+
+class _InterpStorage:
+    def __init__(self, arr):
+        self._arr = arr
+
+    def data_ptr(self):
+        return self._arr.ctypes.data
+
+    def cpu(self):
+        return self
+
+    def copy_(self, other):
+        if other._arr is not self._arr:
+            np.copyto(self._arr, other._arr)
+
+
+class _InterpBuffer:
+    """Contiguous NumPy host buffer exposing the minimal protocol Triton's CPU interpreter expects."""
+
+    def __init__(self, arr, dtype_name=None, offset=0, shape=None, strides=None):
+        self._arr = np.ascontiguousarray(arr)
+        self._dtype_name = dtype_name or str(self._arr.dtype)
+        self._offset = offset
+        self._shape = tuple(self._arr.shape) if shape is None else tuple(shape)
+        self._strides = tuple(s // self._arr.itemsize for s in self._arr.strides) if strides is None else tuple(strides)
+        self._storage = _InterpStorage(self._arr)
+
+    @property
+    def dtype(self):
+        return self._dtype_name
+
+    @property
+    def shape(self):
+        return self._shape
+
+    def size(self, dim=None):
+        return self._shape if dim is None else self._shape[dim]
+
+    def stride(self, dim=None):
+        return self._strides if dim is None else self._strides[dim]
+
+    def storage_offset(self):
+        return self._offset
+
+    def data_ptr(self):
+        return self._arr.ctypes.data + self._offset * self._arr.itemsize
+
+    def untyped_storage(self):
+        return self._storage
+
+    def new_empty(self, *_a, **_k):
+        return _InterpBuffer(self._arr, self._dtype_name)
+
+    def set_(self, storage, offset, size, stride):
+        self._arr = storage._arr
+        self._storage = storage
+        self._offset = offset
+        self._shape = tuple(size)
+        self._strides = tuple(stride)
+        return self
+
+    def numpy(self):
+        return self._arr
 
 
 class Pinned:
@@ -67,19 +130,24 @@ def run(case):
     n = ids_np.size
     BE = max(1 << (E - 1).bit_length(), 16)
     max_total, max_blocks = B.sizes(n, bs, E)
-    ids = torch.from_numpy(ids_np)
-    i64 = dict(dtype=torch.int64)
+    ids = _InterpBuffer(ids_np)
+
+    def full_i64(shape, val):
+        return _InterpBuffer(np.full(shape, val, dtype=np.int64))
+
+    def empty_i64(shape):
+        return _InterpBuffer(np.empty(shape, dtype=np.int64))
 
     def outs():
-        return (torch.full((max_total,), -7, **i64), torch.full((max_blocks,), -7, **i64), torch.full((1,), -7, **i64))
+        return (full_i64((max_total,), -7), full_i64((max_blocks,), -7), full_i64((1,), -7))
 
     new = outs()
     CH = case["CH"] or MA.CHUNK
     P = -(-n // CH)
-    ws = [torch.full((P * BE,), -7, **i64) for _ in range(2)] + [torch.full((E,), -7, **i64) for _ in range(2)]
+    ws = [full_i64((P * BE,), -7) for _ in range(2)] + [full_i64((E,), -7) for _ in range(2)]
     MA.launch(ids, *ws, *new, n, max_total, bs, BE, E, nb, CH=CH)
     old = outs()
-    B.launch_before(ids, torch.empty(E, **i64), torch.empty(E, **i64), old[2], old[0], old[1], n, max_total, bs, BE,
+    B.launch_before(ids, empty_i64((E,)), empty_i64((E,)), old[2], old[0], old[1], n, max_total, bs, BE,
                     E, nb, s1=(128, 64, 4), s3=(128, 128, 4))
     ref = B.reference(ids_np, bs, E)
     new = [t.numpy() for t in new]

@@ -5,8 +5,6 @@ still running."""
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-
 from nbxtensor.dtype import DType
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.tensor import Tensor
@@ -51,7 +49,7 @@ WAYS = pytest.mark.parametrize("write", [_by_copy, _by_setitem], ids=["copy_", "
 @pytest.mark.parametrize("dst_view", ["rows", "columns"])
 @pytest.mark.parametrize("src_view", ["dense", "transposed", "inner"])
 def test_a_slice_lands_where_torch_puts_it(write, pinned, dtype, dst_view, src_view):
-    """Contiguous or not on either side, same dtype or not: the buffer holds torch's bytes, its other rows untouched."""
+    """Contiguous or not on either side, same dtype or not: the buffer holds the exact cast bytes, other rows untouched."""
     make = {"dense": lambda a: a, "transposed": lambda a: a.T, "inner": lambda a: np.pad(a, ((0, 0), (1, 2)))}[src_view]
     back = {"dense": lambda t: t, "transposed": lambda t: t.transpose(0, 1),
             "inner": lambda t: t.narrow(1, 1, 6)}[src_view]
@@ -59,9 +57,10 @@ def test_a_slice_lands_where_torch_puts_it(write, pinned, dtype, dst_view, src_v
     shape, at = ((9, 6), (slice(3, 7),)) if dst_view == "rows" else ((4, 9), (slice(None), slice(2, 8)))
     buffer = _host(shape, getattr(DType, dtype), pinned)
     write(buffer[at], src)
-    expected = torch.zeros(shape, dtype=getattr(torch, dtype.rstrip("_")))
-    expected[at] = torch.from_numpy(SOURCE)
-    np.testing.assert_array_equal(buffer.numpy(), expected.numpy())
+    np_dt = np.dtype(dtype.rstrip("_"))
+    expected = np.zeros(shape, dtype=np_dt)
+    expected[at] = SOURCE.astype(np_dt)
+    np.testing.assert_array_equal(buffer.numpy(), expected)
 
 
 @WAYS
@@ -148,12 +147,15 @@ SHAPES = [((4, 6), (6,)), ((4, 6), (4, 1)), ((4, 6), ()), ((4, 6), (1, 1)), ((0,
 
 @pytest.mark.parametrize("dst_shape,src_shape", SHAPES, ids=lambda s: "x".join(map(str, s)) or "scalar")
 def test_a_shape_is_broadcast_or_refused_as_torch_does(dst_shape, src_shape):
-    """Empty tensors included: a shape torch refuses is refused, and the buffer is left as it was."""
+    """Empty tensors included: a shape that cannot broadcast into dst_shape is refused, leaving the buffer unchanged."""
     a = (np.arange(int(np.prod(src_shape)), dtype=np.float32) + 1).reshape(src_shape)
-    expected, buffer, refused = torch.zeros(dst_shape), _host(dst_shape), False
+    expected, buffer, refused = np.zeros(dst_shape, dtype=np.float32), _host(dst_shape), False
     try:
-        expected.copy_(torch.from_numpy(a.copy()))
-    except RuntimeError:
+        if len(src_shape) > len(dst_shape) or np.broadcast_shapes(dst_shape, src_shape) != dst_shape:
+            refused = True
+        else:
+            expected = np.broadcast_to(a, dst_shape).copy()
+    except ValueError:
         refused = True
     source = _card(a)
     if refused:
@@ -161,7 +163,7 @@ def test_a_shape_is_broadcast_or_refused_as_torch_does(dst_shape, src_shape):
             buffer.copy_(source)
     else:
         buffer.copy_(source)
-    np.testing.assert_array_equal(buffer.numpy(), expected.numpy())
+    np.testing.assert_array_equal(buffer.numpy(), expected)
 
 
 def test_a_bfloat16_and_a_complex_slice_cross_whole():

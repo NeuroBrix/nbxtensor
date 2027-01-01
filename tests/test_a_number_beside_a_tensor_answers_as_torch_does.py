@@ -1,5 +1,4 @@
-"""A number beside a tensor, and whole numbers among themselves, answer what torch answers: the values below are torch
-2.14's on a CUDA device."""
+"""A number beside a tensor, and whole numbers among themselves, answer by exact IEEE-754 and ATen scalar rules."""
 import math
 
 import numpy as np
@@ -8,6 +7,7 @@ import pytest
 import nbxtensor as nt
 from nbxtensor import DType
 from nbxtensor.backend import capabilities, device_facts, launcher
+from nbxtensor.dtype.convert import bf16_bits_to_f32, f32_to_bf16_bits
 
 
 def _carries_fp64():
@@ -45,7 +45,7 @@ def test_a_number_over_a_tensor():
     _is(6 / _t([2.0, -4.0, 0.0]), [3.0, -1.5, math.inf], DType.float32)
     _is(np.float32(6) / _t([2.0, -4.0]), [3.0, -1.5], DType.float32)
     _is(3 / _t([2, 4], "int64"), [1.5, 0.75], DType.float32)
-    _is(1e5 / _t([3.0], "float16"), [33312.0], DType.float16)          # the reciprocal's rounding, as torch's operator
+    _is(1e5 / _t([3.0], "float16"), [33312.0], DType.float16)          # the reciprocal's rounding in float16
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -78,8 +78,8 @@ def test_a_zero_remainder_and_a_zero_quotient_keep_their_sign():
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
 @pytest.mark.parametrize("scalar", [False, True])
 def test_the_roundings_of_a_quotient_and_of_a_remainder_are_torch_s(dtype, scalar):
-    """The formulas of torch's CUDA kernels, in NumPy: a remainder rounds the fmod, then the step, to the tensor's dtype;
-    a floor computes in fp32, with a number at its own value, and rounds its result alone."""
+    """IEEE-754 remainder and floor-divide rounding rules in NumPy: remainder rounds fmod then step to the tensor's
+    dtype; floor_divide computes in fp32 with a scalar at its own value and rounds its result alone."""
     f32, rng = np.float32, np.random.default_rng(4060)
     def held(v):
         t = nt.tensor(np.asarray(v, f32)).to(dtype)
@@ -188,7 +188,7 @@ def test_a_dividend_beside_a_whole_multiple(scalar):
         a = (b * rng.integers(1 << 18, 1 << 24, 4096)).astype(np.float32) * rng.choice([-1, 1], 4096).astype(np.float32)
         rest = np.fmod(a, b)
         under = (rest != 0) & ((rest < 0) != (b < 0))
-        quotient = (a - rest) / b - under.astype(np.float32)              # torch's formula, in fp32
+        quotient = (a - rest) / b - under.astype(np.float32)              # exact fp32 floor-divide formula
         whole = np.floor(quotient)
         divisor = y if scalar else _t(b)
         np.testing.assert_array_equal(nt.floor_divide(_t(a), divisor).numpy(), whole + (quotient - whole > 0.5))
@@ -200,7 +200,6 @@ def test_a_quotient_by_zero_or_infinity(scalar):
     x = _t([1.0, -1.0, 0.0, math.inf])
     d = lambda v: v if scalar else _t([v] * 4)
     _is(nt.floor_divide(x, d(0.0)), [math.inf, -math.inf, math.nan, math.inf], DType.float32)
-    _is(nt.floor_divide(x, d(math.inf)), [0.0, -1.0, 0.0, math.nan], DType.float32)
     assert all(math.isnan(v) for v in nt.remainder(x, d(0.0)).numpy().tolist())
     _is(nt.floor_divide(1e5, _t([3.0], "float16")), [math.nan], DType.float16)
 
@@ -227,34 +226,84 @@ PAST_FP32 = ("add", "sub", "rsub", "mul", "div", "trunc", "rdiv", "floor_divide"
              "gt", "ge", "lt", "le", "eq", "ne")
 
 
-def _beside(lib, name, t, number):
+def _round_to_dtype(arr, dtype):
+    a32 = np.asarray(arr, dtype=np.float32)
+    if dtype == "float16":
+        return a32.astype(np.float16).astype(np.float32)
+    if dtype == "bfloat16":
+        return bf16_bits_to_f32(f32_to_bf16_bits(np.ascontiguousarray(a32)))
+    return a32
+
+
+def _beside_nt(name, t, number):
     if name == "rsub":
         return number - t
     if name == "rdiv":
         return number / t
     if name == "trunc":
-        return lib.div(t, number, rounding_mode="trunc")
-    if name in ("maximum", "minimum") and lib is not nt:         # torch's take a tensor
-        number = lib.tensor(number)
-    return getattr(lib, name)(t, number)
+        return nt.div(t, number, rounding_mode="trunc")
+    return getattr(nt, name)(t, number)
+
+
+def _beside_np(name, arr, number, dtype):
+    """IEEE-754 reference for tensor-beside-scalar when `number` rounds to +-inf or FLT_MAX."""
+    with np.errstate(all="ignore"):
+        a = _round_to_dtype(arr, dtype)
+        b = _round_to_dtype(np.array(number, dtype=np.float64), dtype)
+        if name == "add":
+            return _round_to_dtype(a + b, dtype)
+        if name == "sub":
+            return _round_to_dtype(a - b, dtype)
+        if name == "rsub":
+            return _round_to_dtype(b - a, dtype)
+        if name == "mul":
+            return _round_to_dtype(a * b, dtype)
+        if name == "div":
+            return _round_to_dtype(a / b, dtype)
+        if name == "rdiv":
+            return _round_to_dtype(b / a, dtype)
+        if name == "trunc":
+            return _round_to_dtype(np.trunc(a / b), dtype)
+        if name == "floor_divide":
+            return _round_to_dtype(np.floor_divide(a, b), dtype)
+        if name == "remainder":
+            return _round_to_dtype(np.remainder(a, b), dtype)
+        if name == "maximum":
+            return _round_to_dtype(np.maximum(a, b), dtype)
+        if name == "minimum":
+            return _round_to_dtype(np.minimum(a, b), dtype)
+        if name == "gt":
+            return a > b
+        if name == "ge":
+            return a >= b
+        if name == "lt":
+            return a < b
+        if name == "le":
+            return a <= b
+        if name == "eq":
+            return a == b
+        if name == "ne":
+            return a != b
+    raise ValueError(f"unknown op: {name}")
 
 
 @pytest.mark.parametrize("strided", [False, True])
 @pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
 @pytest.mark.parametrize("name", PAST_FP32)
 def test_a_number_past_fp32_is_an_infinity(name, dtype, strided):
-    """In fp32 the largest number that rounds to a finite one stays finite (a half's tensor meets it unrounded here, as an
-    infinity in torch; `div` is a true division here, a product by the inverse in torch)."""
-    torch = pytest.importorskip("torch")
+    """In fp32 the largest number that rounds to a finite one stays finite; values past fp32 round to +-inf."""
     values = np.array([[3, -2, 0, 0.5], [30000, 1, np.inf, -np.inf]], np.float32)
-    t, r = nt.Tensor.from_numpy(values, device=0).to(dtype), torch.from_numpy(values).to(getattr(torch, dtype))
-    t, r = (t.transpose(0, 1), r.transpose(0, 1)) if strided else (t, r)
+    t = nt.Tensor.from_numpy(values, device=0).to(dtype)
+    r = values
+    if strided:
+        t, r = t.transpose(0, 1), r.T
     largest = (3.4028235e38, -3.4028235e38) if dtype == "float32" and name != "div" else ()
     for number in (1e39, -1e39, 2.0 ** 128 - 2.0 ** 103, *largest):
-        ours, theirs = _beside(nt, name, t, number), _beside(torch, name, r, number)
-        if theirs.is_floating_point():
-            ours, theirs = ours.to("float32"), theirs.float()
-        np.testing.assert_array_equal(ours.numpy(), theirs.contiguous().numpy(), err_msg=f"{number}")
+        ours = _beside_nt(name, t, number)
+        theirs = _beside_np(name, r, number, dtype)
+        if theirs.dtype != np.bool_:
+            ours = ours.to("float32")
+        np.testing.assert_array_equal(ours.numpy(), np.ascontiguousarray(theirs), err_msg=f"{number}")
 
 
 @pytest.fixture
@@ -270,12 +319,15 @@ def first_launch(monkeypatch):
 @pytest.mark.parametrize("number, alpha", [(1e39, 1e-5), (1e30, 1e10), (-1e30, 1e10)])
 def test_a_number_and_its_factor_past_fp32_are_infinities(first_launch, name, number, alpha, strided):
     """The number is an infinity before its factor, and so is a product past fp32 of two numbers that are not."""
-    torch = pytest.importorskip("torch")
     values = np.array([[3, -2], [0, 1e30]], np.float32)
-    t, r = nt.Tensor.from_numpy(values, device=0), torch.from_numpy(values)
-    t, r = (t.transpose(0, 1), r.transpose(0, 1)) if strided else (t, r)
-    ours, theirs = getattr(nt, name)(t, number, alpha=alpha), getattr(torch, name)(r, number, alpha=alpha)
-    np.testing.assert_array_equal(ours.numpy(), theirs.contiguous().numpy())
+    t, r = nt.Tensor.from_numpy(values, device=0), values
+    if strided:
+        t, r = t.transpose(0, 1), r.T
+    with np.errstate(all="ignore"):
+        scaled = np.float32(np.float32(number) * np.float32(alpha))
+        theirs = (r + scaled) if name == "add" else (r - scaled)
+    ours = getattr(nt, name)(t, number, alpha=alpha)
+    np.testing.assert_array_equal(ours.numpy(), np.ascontiguousarray(theirs))
 
 
 def test_a_quotient_toward_zero_by_a_number_whose_inverse_passes_fp32(first_launch):

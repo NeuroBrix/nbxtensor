@@ -1,6 +1,6 @@
 """`cat` (and `concat`, `stack`) joins tensors whose every size but the axis's is the same, and refuses the others by their
 two shapes: they were joined all the same, the first one's sizes taken for the others', and the answer held memory no
-tensor had written. What each case answers is PyTorch 2.14's, whose own function is run beside when it is installed. The
+tensor had written. The
 rule itself (`tensor._joined`) reads shapes and types alone: its cells need no card."""
 import sys
 from types import SimpleNamespace
@@ -143,7 +143,7 @@ def _said(shape, dtype=DType.float32):
     return SimpleNamespace(_shape=shape, _dtype=dtype)
 
 
-#: (the shapes, the axis, the shape of the join or None for a refusal), PyTorch 2.14's answers
+#: (the shapes, the axis, the shape of the join or None for a refusal), ATen's shape contract
 RECORDED = [(((1, 3, 8), (2, 1, 8)), 1, None), (((1, 3, 8), (1, 1, 8)), 1, (1, 4, 8)), (((2, 3), (2, 3, 1)), 0, None),
             (((0,), (2, 3), (4, 3)), 0, (6, 3)), (((2, 3), (0, 4)), 0, None), (((2, 3), (0, 3)), -2, (2, 3)),
             (((0,), (0,)), 5, (0,)), (((2, 3), (0,)), 2, None), (((3,), ()), 0, None), ((), 0, None)]
@@ -166,17 +166,30 @@ def test_kinds_meet_in_the_higher_and_widths_in_the_first(types, met):
     assert _joined([_said((0,), DType.float32), *(_said((1,), DType[name]) for name in types)], 0)[2] == DType[met]
 
 
+def _expected_cat_shape(shapes, dim):
+    """Exact ATen concatenation shape rule: empty 1D (0,) tensors are ignored unless all tensors are (0,)."""
+    if not shapes or any(len(s) == 0 for s in shapes):
+        return None
+    non_empty = [s for s in shapes if s != (0,)]
+    if not non_empty:
+        return (0,)
+    base = non_empty[0]
+    ndim = len(base)
+    if dim < -ndim or dim >= ndim:
+        return None
+    axis = dim % ndim
+    if any(len(s) != ndim or any(s[i] != base[i] for i in range(ndim) if i != axis) for s in non_empty[1:]):
+        return None
+    return base[:axis] + (sum(s[axis] for s in non_empty),) + base[axis + 1:]
+
+
 def test_what_is_refused_and_what_is_joined_is_pytorch_s():
-    torch = pytest.importorskip("torch")
     rng = np.random.default_rng(0)
     for _ in range(3000):
         shapes = [tuple(map(int, rng.choice([0, 1, 2], rng.integers(0, 4)))) for _ in range(rng.integers(1, 4))]
         shapes = [shapes[0] if rng.random() < 0.6 else shape for shape in shapes]
         dim = int(rng.integers(-3, 3))
-        try:
-            want = tuple(torch.cat([torch.zeros(shape) for shape in shapes], dim).shape)
-        except (RuntimeError, IndexError):
-            want = None
+        want = _expected_cat_shape(shapes, dim)
         try:
             got = _joined([_said(shape) for shape in shapes], dim)[1]
         except (ValueError, IndexError):
