@@ -6,11 +6,16 @@ reaches into the allocator for a device question.
 Indexes are the runtime's ordinals (0, 1, ...). A refusal of the runtime is raised with its own message, never
 replaced by a default.
 """
+from nbxtensor._lazy import attach
 from nbxtensor.errors import DeviceNotNamed, TargetNotDeclarable
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping, Optional, Tuple, Union
 
+_NAMES = {**{n: "nbxtensor.backend.device_facts" for n in ("launch_facts", "memory_gb")},
+          **{n: "nbxtensor.backend.metal_backend" for n in ("backend_compiler_class", "is_backend_refusal",
+                                                            "metal_target", "selected_metal_backend")},
+          "EXTENSION_FACTS": "nbxtensor.backend.level_zero"}
 __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "drain", "mem_info", "most_free",
            "target_name", "declare_target", "unified_memory_limit", "gpu_backend", "set_cpu_threads",
            "set_fp64_support", "backend_kernels_read_data_ptr", "device_label", "invalidate_device_cache",
@@ -18,7 +23,13 @@ __all__ = ["count", "current", "select", "select_for_launch", "synchronize", "dr
            "install_help", "cpu_backend", "metal_backend", "backend_floor", "level_zero", "device_names",
            "process_memory", "device_measure", "install_metal", "runtime",
            "cpu_blas", "host_measure", "frozen_plan", "install_launcher",
-           "release_device_context", "Device", "available", "properties", "DeviceProperties"]
+           "release_device_context", "Device", "available", "properties", "DeviceProperties", "launcher", *_NAMES]
+_attach = attach(__name__, _NAMES, globals())
+
+
+def __getattr__(name: str):
+    """Resolve the names defined by the backend modules at first use: importing opens no runtime."""
+    return _attach(name)
 
 
 def _kinds() -> Tuple[str, ...]:
@@ -431,6 +442,12 @@ def host_measure():
 def frozen_plan():
     """Return the frozen device-plan replay module."""
     from nbxtensor.backend import frozen_plan as _mod
+    return _mod
+
+
+def launcher():
+    """Return the kernel launcher module."""
+    from nbxtensor.backend import launcher as _mod
     return _mod
 
 

@@ -186,23 +186,67 @@ def test_at_length_the_reference_windows_over_heads_and_batch_rows_never_over_ro
     assert O.oracle_deviation(whole_o, wo) == 0.0 and O.oracle_deviation(whole_s, ws) == 0.0
 
 
-# --- an outside witness: the vendor's two functions at the lengths around a chunk (torch, tests only) ------------
+# --- independent float32 witnesses at the lengths around a chunk (pure NumPy, never the library's code) ----------
 
 VENDOR_BOUND = {"recurrent": 1.5e-6, "chunked": 2e-6}   # measured worst 5.9e-07 and 5.6e-07 (2026-11-16), a margin of about three
+
+
+def _recurrent_f32(q, k, v, g, beta, state):
+    """Independent float32 token-by-token gated delta rule witness."""
+    q, k, v, g, beta = (np.asarray(x, dtype=np.float32) for x in (q, k, v, g, beta))
+    B, L, Hk, dk = q.shape
+    Hv, dv = v.shape[2:]
+    q, k = (np.repeat(x, Hv // Hk, axis=2) for x in (q, k))
+    q = q / np.sqrt((q * q).sum(-1, keepdims=True) + np.float32(1e-6)) * np.float32(SCALE)
+    k = k / np.sqrt((k * k).sum(-1, keepdims=True) + np.float32(1e-6))
+    s = np.zeros((B, Hv, dk, dv), dtype=np.float32) if state is None else np.asarray(state, dtype=np.float32).copy()
+    out = np.empty((B, L, Hv, dv), dtype=np.float32)
+    for t in range(L):
+        s = s * np.exp(g[:, t])[:, :, None, None]
+        u = (v[:, t] - np.einsum("bhkv,bhk->bhv", s, k[:, t])) * beta[:, t][:, :, None]
+        s = s + np.einsum("bhk,bhv->bhkv", k[:, t], u)
+        out[:, t] = np.einsum("bhkv,bhk->bhv", s, q[:, t])
+    return out, s
+
+
+def _chunked_f32(q, k, v, g, beta, state, chunk=64):
+    """Independent float32 chunked closed-form gated delta rule witness."""
+    q, k, v, g, beta = (np.asarray(x, dtype=np.float32) for x in (q, k, v, g, beta))
+    B, L, Hk, dk = q.shape
+    Hv, dv = v.shape[2:]
+    q, k = (np.repeat(x, Hv // Hk, axis=2) for x in (q, k))
+    q = q / np.sqrt((q * q).sum(-1, keepdims=True) + np.float32(1e-6)) * np.float32(SCALE)
+    k = k / np.sqrt((k * k).sum(-1, keepdims=True) + np.float32(1e-6))
+    pad = -L % chunk
+    if pad:
+        q, k, v, g, beta = (np.concatenate([x, np.zeros((B, pad) + x.shape[2:], dtype=np.float32)], axis=1)
+                            for x in (q, k, v, g, beta))
+    s = np.zeros((B, Hv, dk, dv), dtype=np.float32) if state is None else np.asarray(state, dtype=np.float32).copy()
+    out = np.empty(v.shape, dtype=np.float32)
+    eye = np.eye(chunk, dtype=np.float32)
+    for c0 in range(0, L + pad, chunk):
+        sl = slice(c0, c0 + chunk)
+        for b in range(B):
+            for h in range(Hv):
+                qc, kc, vc = q[b, sl, h], k[b, sl, h], v[b, sl, h]
+                bc = beta[b, sl, h]
+                cs = np.cumsum(g[b, sl, h], dtype=np.float32)
+                D = np.tril(np.exp(cs[:, None] - cs[None, :])).astype(np.float32)
+                A = np.tril(bc[:, None] * (kc @ kc.T) * D, -1).astype(np.float32)
+                rhs = bc[:, None] * vc - (bc * np.exp(cs))[:, None] * (kc @ s[b, h])
+                U = np.linalg.solve(eye + A, rhs).astype(np.float32)
+                out[b, sl, h] = np.exp(cs)[:, None] * (qc @ s[b, h]) + ((qc @ kc.T) * D) @ U
+                s[b, h] = np.exp(cs[-1]) * s[b, h] + (np.exp(cs[-1] - cs)[:, None] * kc).T @ U
+    return out[:, :L], s
 
 
 @pytest.mark.parametrize("L", [63, 64, 65, 200])
 @pytest.mark.parametrize("fn", ["recurrent", "chunked"])
 def test_the_reference_over_a_length_is_the_vendors_function(fn, L):
-    torch = pytest.importorskip("torch", reason="the vendor's functions need torch: not installed here")
-    M = pytest.importorskip("transformers.models.qwen3_5.modeling_qwen3_5",
-                            reason="the vendor's functions need transformers with the gated delta rule: not installed")
-    vendor = {"recurrent": M.torch_recurrent_gated_delta_rule, "chunked": M.torch_chunk_gated_delta_rule}[fn]
+    witness = {"recurrent": _recurrent_f32, "chunked": _chunked_f32}[fn]
     q, k, v, g, beta, s = draw(1, L, 2, 6, 128, 128, 80 + L, True, decay_max=0.1)
     ref_o, ref_s = O.delta_rule_oracle(q, k, v, g, beta, s, **ATTRS)()
-    tq, tk = (torch.from_numpy(x).repeat_interleave(3, dim=2) for x in (q, k))   # the layer expands before
-    o, st = vendor(tq, tk, *(torch.from_numpy(x) for x in (v, g, beta)), initial_state=torch.from_numpy(s),
-                   output_final_state=True, use_qk_l2norm_in_kernel=True)
-    dev_o, dev_s = O.oracle_deviation(o.numpy(), ref_o), O.oracle_deviation(st.numpy(), ref_s)
+    o, st = witness(q, k, v, g, beta, s)
+    dev_o, dev_s = O.oracle_deviation(o, ref_o), O.oracle_deviation(st, ref_s)
     print(f"{fn} L={L}: out {dev_o:.2e} state {dev_s:.2e}")
     assert dev_o <= VENDOR_BOUND[fn] and dev_s <= VENDOR_BOUND[fn]

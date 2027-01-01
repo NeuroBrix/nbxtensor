@@ -150,7 +150,6 @@ def test_every_launch_of_a_convolution_is_handed_its_bias(monkeypatch, route):
     seen = []
     monkeypatch.setattr(conv_wrappers, "_launch_with_bias", lambda k, g, ops, meta, bias: seen.append(bias))
     monkeypatch.setattr(conv_wrappers, "set_device", lambda *_a: None)
-    monkeypatch.setattr(conv_wrappers, "_conv_bias_inplace", lambda *_a: pytest.fail("a second rounding"))
     monkeypatch.setattr(LK, "matrix_unit_conv_operands", lambda *_a: None)
     monkeypatch.setattr(Tensor, "copy_", lambda self, other: self)
     if route == "cut":
@@ -243,6 +242,27 @@ def test_the_other_widths_keep_their_values(monkeypatch, one_setting, case, dtyp
     out = conv_wrappers.conv2d_wrapper(x, w, b, **asked)
     assert out.nbx_dtype == DType[dtype]
     assert np.abs(out.float().numpy() - _reference(held, asked)).max() <= atol
+
+
+@gpu
+@pytest.mark.parametrize("ndim, groups, stride, kernel", [(1, 1, 2, 4), (1, 4, 2, 4), (2, 1, 2, 4), (2, 4, 1, 3)])
+def test_an_fp16_transposed_convolution_with_a_bias_is_rounded_once(ndim, groups, stride, kernel):
+    """Its product is held in fp32 and its overlap-add takes the bias before the one store."""
+    rng = np.random.default_rng(31)
+    spatial = (64, 12)[2 - ndim:]
+    shapes = (2, 32) + spatial, (32, 16 // groups) + (kernel,) * ndim, (16,)
+    x, w, b = ((rng.standard_normal(s) * k).astype(np.float16) for s, k in zip(shapes, (1.0, 0.2, 1.0)))
+    op = (nbxtensor.conv_transpose1d, nbxtensor.conv_transpose2d)[ndim - 1]
+    out = op(*(Tensor.from_numpy(a, device=0) for a in (x, w, b)), stride=stride, padding=1, groups=groups)
+    want = np.zeros((2, 16) + tuple((n - 1) * stride + kernel for n in spatial))
+    xs, ws = x.astype(np.float64), w.astype(np.float64)
+    for g in range(groups):
+        cin, cout = slice(32 // groups * g, 32 // groups * (g + 1)), slice(16 // groups * g, 16 // groups * (g + 1))
+        for taps in np.ndindex((kernel,) * ndim):
+            at = tuple(slice(t, t + (n - 1) * stride + 1, stride) for t, n in zip(taps, spatial))
+            want[(slice(None), cout) + at] += np.einsum("nc...,co->no...", xs[:, cin], ws[(cin, slice(None)) + taps])
+    want = want[(slice(None),) * 2 + (slice(1, -1),) * ndim] + b.astype(np.float64).reshape((1, 16) + (1,) * ndim)
+    assert out.nbx_dtype == DType.float16 and _mean_ulps(out.numpy(), want) <= MEAN_ULPS
 
 
 @gpu

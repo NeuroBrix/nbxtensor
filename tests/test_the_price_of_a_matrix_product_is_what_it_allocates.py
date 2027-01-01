@@ -171,3 +171,20 @@ def test_on_a_device_the_allocator_hands_out_the_announced_bytes(op, M, name, co
     sizes = counted_allocations()
     product(*operands)
     assert list(sizes) == want
+
+
+@pytest.mark.usefixtures("needs_device")
+@pytest.mark.parametrize("held", [np.float16, np.float32])
+@pytest.mark.parametrize("epilogue", [0, 1, 6])
+@pytest.mark.parametrize("op, bias", [("mm", None), ("addmm", (6,)), ("addmm", ()), ("addmm", (1, 1))])
+@pytest.mark.parametrize("M", ROWS)
+def test_on_a_device_a_product_of_no_term_makes_what_its_cost_announces(M, op, bias, epilogue, held,
+                                                                       counted_allocations):
+    shapes = (*(() if bias is None else (bias,)), (M, 0), (0, 6))
+    operands = [Tensor.from_numpy(np.ones(shape, held)).to_device(0) for shape in shapes]
+    getattr(W, op)(*operands, _epilogue=epilogue)
+    buffers = getattr(W, f"{op}_cost")(*_specs(operands), epilogue=epilogue).buffers
+    sizes = counted_allocations()
+    out = getattr(W, op)(*operands, _epilogue=epilogue)
+    assert [n for n in sizes if n] == [x.nbytes for x in buffers if x.nbytes]
+    assert [x.nbytes for x in buffers if x.returned] == [out.nbytes()]

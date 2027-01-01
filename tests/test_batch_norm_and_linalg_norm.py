@@ -78,25 +78,18 @@ def test_linalg_norm_dispatch_and_public_api(monkeypatch):
     class _FakeOut:
         def __init__(self, val):
             self.val = val
-            self.cast_to = None
 
-        def to(self, dtype):
-            self.cast_to = dtype
-            return self
-
-    def _fake_vn(x, ord=2.0, dim=None, keepdim=False):
+    def _fake_vn(x, ord=2.0, dim=None, keepdim=False, dtype=None):
         calls.append((x, ord, dim, keepdim))
-        return _FakeOut((ord, dim, keepdim))
+        return _FakeOut((ord, dim, keepdim, dtype))
 
     monkeypatch.setattr(norm_wrappers, "vector_norm_wrapper", _fake_vn)
 
     res1 = norm_wrappers.linalg_norm_wrapper("t", None, [1], True)
-    assert res1.val == (2.0, [1], True)
-    assert res1.cast_to is None
+    assert res1.val == (2.0, [1], True, None)
 
     res2 = norm_wrappers.linalg_norm_wrapper("t", "fro", (1, 2), False, dtype="float32")
-    assert res2.val == (2.0, (1, 2), False)
-    assert res2.cast_to == "float32"
+    assert res2.val == (2.0, (1, 2), False, "float32")
 
     res3 = nbx_linalg.norm("t", 1.0, dim=-1, keepdim=True)
-    assert res3.val == (1.0, -1, True)
+    assert res3.val == (1.0, -1, True, None)

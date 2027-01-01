@@ -200,7 +200,7 @@ from nbxtensor._impl.ops.repeat_op import repeat_1d_kernel
 from nbxtensor._impl.ops.upsample_nearest3d import upsample_nearest3d_kernel
 from nbxtensor._impl.ops.weight_norm import weight_norm_kernel_first, weight_norm_kernel_last
 from nbxtensor._impl.ops.repeat_interleave import repeat_interleave_tensor_kernel
-from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta, ew_grid as _ew_grid
+from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta
 from nbxtensor.ops import tiling_sizes as _ts
 import math
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
@@ -282,7 +282,7 @@ def conv_transpose_wrapper(
     Handles 1D and 2D with groups == 1 via GEMM (`_conv_transpose1d_gemm` /
     `_conv_transpose2d_gemm`) + `col2im1d_kernel` / `col2im2d_kernel`, and
     grouped (`groups > 1`) 1D/2D via `conv_transpose2d_kernel` (scatter). Weight
-    layout matches PyTorch ConvTranspose: (C_in, C_out/groups, *K). fp32
+    layout: (C_in, C_out/groups, *K). fp32
     accumulation, R33-pure: Tensor + Triton only.
 
     A regular strided conv DOWNSAMPLES (out = in // stride); a transposed conv
@@ -343,13 +343,11 @@ def conv_transpose_wrapper(
     BLOCK = block_within(OH * OW, 256)
     grid = (N * C_out, triton.cdiv(OH * OW, BLOCK))
     conv_transpose2d_kernel[grid](
-        x_c, w_c, output,
+        x_c, w_c, output, None if bias is None else bias.contiguous(),
         N, C_in, IH, IW, C_out, KH, KW, OH, OW,
         sh, sw, ph, pw, dh, dw, C_in_per_g, C_out_per_g,
-        BLOCK_SIZE=BLOCK,
+        BLOCK_SIZE=BLOCK, HAS_BIAS=bias is not None,
     )
-    if bias is not None:
-        output = _conv_bias_inplace(output, bias)
     if is_1d:
         output = output.squeeze(2)
     return output
@@ -361,10 +359,10 @@ _CT2D_IMPORTS = None
 def _ct2d_imports():
     global _CT2D_IMPORTS
     if _CT2D_IMPORTS is None:
-        from nbxtensor.functional.linear import matmul
+        from nbxtensor._impl.ops.linalg_wrappers import mm
         from nbxtensor._impl.ops.conv_transpose2d import col2im1d_kernel, col2im2d_kernel
         from nbxtensor._impl.ops.elementwise_launch import ew_launch_within
-        _CT2D_IMPORTS = (matmul, col2im1d_kernel, col2im2d_kernel, ew_launch_within)
+        _CT2D_IMPORTS = (mm, col2im1d_kernel, col2im2d_kernel, ew_launch_within)
     return _CT2D_IMPORTS
 
 
@@ -392,9 +390,9 @@ def _col2im_congruence(stride: int, dilation: int, ksize: int) -> tuple[int, int
 
 
 def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, dilation=1, contract_half=False):
-    """A 1-D transposed convolution (groups=1) as a single batched GEMM (`matmul`) + `col2im1d_kernel` (N=1)
+    """A 1-D transposed convolution (groups=1) as a single batched GEMM (`mm`) + `col2im1d_kernel` (N=1)
     or batched `col2im2d_kernel` (N>1) via `_nbx_launcher.launch` (20-307x faster than the scatter kernel on vocoder upsamplers)."""
-    _matmul, col2im1d_kernel, col2im2d_kernel, ew_launch_within = _ct2d_imports()
+    _mm, col2im1d_kernel, col2im2d_kernel, ew_launch_within = _ct2d_imports()
     x_nbx = x.nbx_dtype
     w_nbx = weight.nbx_dtype
     if x_nbx != w_nbx:
@@ -416,7 +414,8 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
     else:
         x_2d = x_c.reshape(N, C_in, L_in).transpose(1, 2).contiguous().reshape(N * L_in, C_in)
     w_2d = w_c.reshape(C_in, C_out * K)
-    y = _matmul(x_2d, w_2d)
+    y = _mm(x_2d, w_2d, _store_fp32=True)          # the overlap-add rounds once: its products are stored single
+    bias_c = None if bias is None else bias.contiguous()
     g, s_prime, inv_d, taps = _col2im_congruence(stride, dilation, K)
     meta = _ew_meta(N * C_out * L_out)
     if getattr(y, "_device_idx", None) != _rt._cached_device_idx():
@@ -425,25 +424,23 @@ def _conv_transpose1d_gemm(x, weight, bias, stride, padding, output_padding=0, d
         grid, meta = ew_launch_within(C_out, L_out, meta)
         _nbx_launcher.launch(
             col2im1d_kernel, grid,
-            y, output, C_out, K, L_in, L_out, stride, padding, dilation, g, s_prime, inv_d,
-            TAPS=taps, **meta,
+            y, output, bias_c, C_out, K, L_in, L_out, stride, padding, dilation, g, s_prime, inv_d,
+            TAPS=taps, HAS_BIAS=bias is not None, **meta,
         )
     else:
         grid, meta = ew_launch_within(N * C_out, L_out, meta)
         _nbx_launcher.launch(
             col2im2d_kernel, grid,
-            y, output, C_out, 1, K, 1, L_in, L_out, L_out,
+            y, output, bias_c, C_out, 1, K, 1, L_in, L_out, L_out,
             1, stride, 0, padding, 1, dilation, 1, 1, 0, g, s_prime, inv_d,
-            TAPS_H=1, TAPS_W=taps, **meta,
+            TAPS_H=1, TAPS_W=taps, HAS_BIAS=bias is not None, **meta,
         )
-    if bias is not None:
-        output = _conv_bias_inplace(output.unsqueeze(2), bias).squeeze(2)
     return output
 
 
 def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, dw=1, contract_half=False):
-    """A 2-D transposed convolution (groups=1) as a batched GEMM (`matmul`) + `col2im2d_kernel` (or `col2im1d_kernel` for 1xW)."""
-    _matmul, col2im1d_kernel, col2im2d_kernel, ew_launch_within = _ct2d_imports()
+    """A 2-D transposed convolution (groups=1) as a batched GEMM (`mm`) + `col2im2d_kernel` (or `col2im1d_kernel` for 1xW)."""
+    _mm, col2im1d_kernel, col2im2d_kernel, ew_launch_within = _ct2d_imports()
     x_nbx = x.nbx_dtype
     w_nbx = weight.nbx_dtype
     if x_nbx != w_nbx:
@@ -467,7 +464,8 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
     else:
         x_2d = x_c.reshape(N, C_in, IH * IW).transpose(1, 2).contiguous().reshape(N * IH * IW, C_in)
     w_2d = w_c.reshape(C_in, C_out * KH * KW)
-    y = _matmul(x_2d, w_2d)
+    y = _mm(x_2d, w_2d, _store_fp32=True)          # the overlap-add rounds once: its products are stored single
+    bias_c = None if bias is None else bias.contiguous()
     gw, sw_prime, inv_dw, taps_w = _col2im_congruence(sw, dw, KW)
     meta = _ew_meta(N * C_out * hw_out)
     if getattr(y, "_device_idx", None) != _rt._cached_device_idx():
@@ -476,20 +474,18 @@ def _conv_transpose2d_gemm(x, weight, bias, sh, sw, ph, pw, oph=0, opw=0, dh=1, 
         grid, meta = ew_launch_within(C_out, OW, meta)
         _nbx_launcher.launch(
             col2im1d_kernel, grid,
-            y, output, C_out, KW, IW, OW, sw, pw, dw, gw, sw_prime, inv_dw,
-            TAPS=taps_w, **meta,
+            y, output, bias_c, C_out, KW, IW, OW, sw, pw, dw, gw, sw_prime, inv_dw,
+            TAPS=taps_w, HAS_BIAS=bias is not None, **meta,
         )
     else:
         gh, sh_prime, inv_dh, taps_h = _col2im_congruence(sh, dh, KH)
         grid, meta = ew_launch_within(N * C_out, hw_out, meta)
         _nbx_launcher.launch(
             col2im2d_kernel, grid,
-            y, output, C_out, KH, KW, IH, IW, OW, hw_out,
+            y, output, bias_c, C_out, KH, KW, IH, IW, OW, hw_out,
             sh, sw, ph, pw, dh, dw, gh, sh_prime, inv_dh, gw, sw_prime, inv_dw,
-            TAPS_H=taps_h, TAPS_W=taps_w, **meta,
+            TAPS_H=taps_h, TAPS_W=taps_w, HAS_BIAS=bias is not None, **meta,
         )
-    if bias is not None:
-        output = _conv_bias_inplace(output, bias)
     return output
 
 
@@ -498,9 +494,9 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups, contr
     kernel positions kt of conv2d on the kt-th temporally-shifted frames. The
     spatial (H, W) convolution is delegated to conv2d_wrapper (this same triton
     kernel) per temporal slice; the temporal axis is handled by slicing +
-    accumulation. Validated bit-close to torch F.conv3d (max|diff| ~3e-5) across
+    accumulation. Validated against the 3D sum (max|diff| ~3e-5) across
     kt=3 / patch-embed kt=1 / strided / temporal-only configs. R33-pure
-    (Tensor slice/permute/reshape/add + conv2d_wrapper, no torch).
+    (Tensor slice/permute/reshape/add + conv2d_wrapper).
     """
     def _triple(v):
         return (v[0], v[1], v[2]) if isinstance(v, (list, tuple)) else (v, v, v)
@@ -624,7 +620,7 @@ def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
     band-streaming). Live set: temporal pad copy + final 5D output +
     ~3 chunk-sized transients, vs ~4-5 full folds for the one-shot path.
     R33-pure (Tensor slice/permute/reshape/add + conv2d_wrapper +
-    strided-scatter __setitem__, no torch).
+    strided-scatter __setitem__).
 
     `frame_bytes` = max folded bytes per output frame (input-side fold vs
     conv2d output), computed by the caller's gate.
@@ -712,32 +708,6 @@ def _launch_with_bias(kernel, grid, operands, meta, bias):
         if cfg is None:
             raise
         launch(swept())          # the plain launch throws a kept tile this grid refuses away, or refuses it by name
-
-
-def _conv_bias_inplace(output, bias):
-    """Per-channel bias of a TRANSPOSED convolution, IN PLACE on the wrapper's own fresh output: a second rounding
-    of an fp16 or bf16 map (the 2-D convolutions add theirs in the kernel, `_launch_with_bias`).
-
-    Every conv-family wrapper ended with `add(output, bias.view(1,-1,1,1))`
-    - an out-of-place broadcast allocating a SECOND full-size map per
-    biased convolution. Measured cost: 2450 MB of the 8008 MB tile peak on
-    real-esrgan-x8 @1024 (malloc trace, 2026-09-21). The in-place contract
-    holds by construction at all three call sites: `output` is the
-    wrapper's own fresh contiguous NCHW allocation with no other consumer.
-    The bias is cast to the output's dtype (the standard add's wider-dtype
-    rule would upcast the full map instead - the very copy this removes).
-    Fixed launch config: no autotune key, nothing for any census.
-    """
-    from nbxtensor._impl.ops.conv2d import conv2d_bias_inplace_kernel
-    bias_c = bias if bias._dtype == output._dtype else bias.to(output._dtype)
-    n = output.numel()
-    hw = int(output.shape[-2]) * int(output.shape[-1])
-    c = int(output.shape[1])
-    set_device(output)
-    _m = _ew_meta(n)
-    conv2d_bias_inplace_kernel[_ew_grid(n, _m)](
-        output, bias_c.contiguous(), n, hw, c, BLOCK=_m['BLOCK_SIZE'], num_warps=_m['num_warps'])
-    return output
 
 
 def _conv_offsets_wide(*tensors) -> bool:
@@ -1339,7 +1309,7 @@ def max_pool3d_with_indices_wrapper(
     """Max pooling 3D forward - aten::max_pool3d_with_indices.
 
     Returns (values, indices); indices are int64 flattened (T, H, W)
-    offsets per (N, C) plane (PyTorch convention). Dedicated
+    offsets per (N, C) plane. Dedicated
     @triton.jit kernel (kernels/ops/max_pool3d.py), temporal extension
     of the 2D pool kernel. Video conditioning masks (e.g. Allegro-TI2V
     state_video_mask downsampled to the latent grid) trace to this op.
@@ -1485,7 +1455,7 @@ def unfold_backward_wrapper(grad_in, input_sizes, dim, size, step) :
 def im2col_wrapper(x, kernel_size, dilation, padding, stride):
     """aten::im2col / nn.Unfold - sliding local blocks of an NCHW tensor.
 
-    x [N, C, IH, IW] -> [N, C*KH*KW, L], L = OH*OW, in PyTorch's channel-major
+    x [N, C, IH, IW] -> [N, C*KH*KW, L], L = OH*OW, in channel-major
     column order (c*KH*KW + kh*KW + kw). R33-pure: one @triton.jit kernel that
     reads the padding halo via boundary-masked tl.load (no F.pad). Drives HAT's
     OCAB overlapping-window cross-attention (P-TRITON-IM2COL-KERNEL).

@@ -806,7 +806,7 @@ def _row_norm(k):
     """The row norms through their wrappers (`native_layer_norm`, `rms_norm`) at the wrappers' own epsilon."""
     from nbxtensor._impl.ops import norm_wrappers as NW
     has_w, ln = bool(k.key[2]), k.short == "layernorm.forward"
-    has_b = ln and has_w and bool(k.key[3])
+    has_b = ln and bool(k.key[3])
     x_dt = k.d(0, "fp32")
     rows, feat = k.room.row_shape(int(k.key[0]), int(k.key[1]), x_dt, k.out_dt, k.short,
                                   ladder=LAYER_NORM_ROWS if ln else RMS_NORM_ROWS)
@@ -919,7 +919,7 @@ def _moe_route(k):
 #:   gated delta net, whose vendor modeling (transformers `modeling_qwen3_5.py`) passes use_qk_l2norm_in_kernel=True at
 #:   both its calls (the chunked prefill from no state, the recurrent decode from the state); the engine's fusion pass
 #:   reads it from the graph's L2 norms. No census row launches qk_l2norm False: that variant is not drawn.
-#: - The scale 1/sqrt(dk), the PyTorch branch's default.
+#: - The scale 1/sqrt(dk), the default.
 _GDR_CERTIFIED_AT = dict(qk_l2norm=True, eps=1e-6)
 
 

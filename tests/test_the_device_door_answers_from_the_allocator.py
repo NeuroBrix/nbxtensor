@@ -72,5 +72,7 @@ def test_the_door_exports_exactly_its_names():
         "process_memory", "device_measure", "install_metal", "runtime",
         "cpu_blas", "host_measure", "frozen_plan", "install_launcher",
         "release_device_context", "Device", "available", "properties", "DeviceProperties",
+        "launcher", "launch_facts", "memory_gb", "EXTENSION_FACTS",
+        "backend_compiler_class", "is_backend_refusal", "metal_target", "selected_metal_backend",
     ])
-    assert all(callable(getattr(device, n)) for n in device.__all__)
+    assert all(callable(getattr(device, n)) for n in device.__all__ if n != "EXTENSION_FACTS")

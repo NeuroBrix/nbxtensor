@@ -26,6 +26,7 @@ __all__ = [
     "bench_flush_to_allocate",
     "bind_hardware",
     "bind_hardware_file",
+    "bucket_of",
     "capture_autotune",
     "certified",
     "certifying",
@@ -51,12 +52,14 @@ __all__ = [
     "read_seconds",
     "registered_kernels",
     "reset_run_caches",
+    "residual_chain_bands",
     "result_strides",
     "resolve_op",
     "sdpa_math_budget",
     "sdpa_route",
     "seed_autotune",
     "tiling_sizes",
+    "tolerance_for",
     "unit_flash_takes",
 ]
 
@@ -530,8 +533,9 @@ def sdpa_math_budget(device_idx: Optional[int] = None) -> SdpaMathBudget:
 
 
 def __getattr__(name: str):
-    """Lazily expose tile, proxy, chain, and axis-slice helper classes/modules."""
-    if name in ("TileBlend", "BroadcastClonePyroxy", "FusionUpsampleProxy", "ChainSentinel", "axis_slices"):
+    """Lazily expose the tile, proxy, chain and axis-slice helpers and the key and split-size functions of `ops`."""
+    if name in ("TileBlend", "BroadcastClonePyroxy", "FusionUpsampleProxy", "ChainSentinel", "axis_slices",
+                "bucket_of", "tolerance_for", "residual_chain_bands"):
         import importlib
         mapping = {
             "TileBlend": ("nbxtensor._impl.ops.tiles", "TileBlend"),
@@ -539,6 +543,9 @@ def __getattr__(name: str):
             "FusionUpsampleProxy": ("nbxtensor._impl.ops.fused_upsample_conv", "FusionUpsampleProxy"),
             "ChainSentinel": ("nbxtensor._impl.ops.residual_chain", "ChainSentinel"),
             "axis_slices": ("nbxtensor._impl.ops.axis_slices", None),
+            "bucket_of": ("nbxtensor.ops.autotune_bucket", "bucket_of"),
+            "tolerance_for": ("nbxtensor.ops.autotune_certified", "tolerance_for"),
+            "residual_chain_bands": ("nbxtensor.ops.tiling_sizes", "residual_chain_bands"),
         }
         mod_name, attr = mapping[name]
         mod = importlib.import_module(mod_name)

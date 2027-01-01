@@ -37,7 +37,7 @@ def _t(shape, dt=np.float32):
 
 
 @pytest.mark.parametrize("rows,feat", [(7, 40), (2048, 576), (1, 4096), (300, 1280)])
-@pytest.mark.parametrize("weight,bias", [(True, True), (True, False), (False, False)])
+@pytest.mark.parametrize("weight,bias", [(True, True), (True, False), (False, True), (False, False)])
 def test_the_layer_norm_launch_is_its_key(monkeypatch, rows, feat, weight, bias):
     from nbxtensor._impl.ops.layernorm import layer_norm_forward_kernel as K
     seen = _capture(monkeypatch, K)

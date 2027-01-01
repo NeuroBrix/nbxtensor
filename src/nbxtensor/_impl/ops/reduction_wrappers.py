@@ -361,7 +361,7 @@ def mean_wrapper(x, dim=None, keepdim=False, dtype=None) :
     dtype = _core._reduction_dtype("mean", dtype)
     if dtype is not None and x._dtype != dtype:
         x = x.to(dtype)
-    _core._refuse_a_boolean("mean", x)
+    _core._refuse_whole_numbers("mean", x)
     if x.numel() == 0:
         return reduction_of_nothing("mean", x, dim, keepdim, x.nbx_dtype, float("nan"))
     if isinstance(dim, (list, tuple)) and len(dim) > 1:
@@ -414,7 +414,7 @@ def _accumulated_dtype(x, asked=None):
 def sum_wrapper(x, dim=None, keepdim=False, dtype=None) :
     """Sum reduction.
 
-    Output dtype follows PyTorch ``torch.sum`` promotion: floating inputs keep
+    Output dtype: floating inputs keep
     their dtype; bool/integer inputs promote to int64. Casting the
     result back to a narrow input dtype silently overflows - e.g.
     summing a bool mask of 354 True elements and casting to uint8 wraps to
@@ -625,10 +625,10 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
     `dtype` mirrors aten::cumsum's dtype kwarg (vendor cu_seqlens passes
     int32): per ATen semantics the INPUT is cast to `dtype` BEFORE
     accumulation. Accepted as string or DType; unknown strings raise
-    (ZERO FALLBACK). Without it, whole numbers and booleans give int64, as torch's."""
+    (ZERO FALLBACK). Without it, whole numbers and booleans give int64."""
     _out_dtype = dtype
     if isinstance(_out_dtype, str):
-        _name = _out_dtype.replace("torch.", "")
+        _name = _out_dtype.rpartition(".")[2]   # the last name of a dotted dtype
         _out_dtype = getattr(DType, _name, None)
         if _out_dtype is None:
             raise RuntimeError(
@@ -640,7 +640,7 @@ def cumsum_wrapper(x, dim: int = 0, dtype=None) :
         x = x.to(_out_dtype)
     dim = dim % x.ndim
     if x.numel() == 0:
-        return _nt.empty_like(x)          # torch's answer: nothing to sum, the same empty shape (no row to scan)
+        return _nt.empty_like(x)          # nothing to sum, the same empty shape (no row to scan)
 
     # Reshape to [batch, scan_dim] where scan_dim is the cumsum axis
     scan_size = x.shape[dim]
@@ -825,9 +825,9 @@ def _spread_over(dim, correction):
 def std_wrapper(x, dim=None, correction=1, keepdim=False) :
     """Standard deviation. Global (map-reduce), single-dim, or multi-dim (the
     reduced dims are flattened to one axis so the correction divides by the
-    total reduced count - matching torch.std over a list of dims)."""
+    total reduced count)."""
     import math
-    _core._refuse_a_boolean("std", x)
+    _core._refuse_whole_numbers("std", x)
     dim, correction = _spread_over(dim, correction)
     if x.numel() == 0:
         return reduction_of_nothing("std", x, dim, keepdim, real_dtype_of(x), float("nan"))
@@ -884,7 +884,7 @@ def var_wrapper(x, dim=None, correction=1, keepdim=False) :
     """Variance. Global (Welford), single-dim, or multi-dim (reduced dims
     flattened to one axis → correction over the total reduced count)."""
     import math
-    _core._refuse_a_boolean("var", x)
+    _core._refuse_whole_numbers("var", x)
     dim, correction = _spread_over(dim, correction)
     if x.numel() == 0:
         return reduction_of_nothing("var", x, dim, keepdim, real_dtype_of(x), float("nan"))

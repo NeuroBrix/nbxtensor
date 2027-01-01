@@ -627,7 +627,7 @@ def glu(input, dim=-1)
 def group_norm(input, num_groups, weight=None, bias=None, eps=1e-05)
     # `input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted per channel (op `group_norm`).
 def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corners=None, recompute_scale_factor=None, antialias=False)
-    # `input` resampled to `size` or by `scale_factor` in `mode` (op `interpolate`); `recompute_scale_factor` and `antialias` are refused.
+    # `input` resampled to `size` or by `scale_factor`, whole or fractional, in `mode`: "nearest" and "nearest-exact" ([N, C, L], [N, C, H, W], [N, C, D, H, W]), "linear" ([N, C, L]), "bilinear" ([N, C, H, W]) (op `interpolate`); `recompute_scale_factor` and `antialias` are refused.
 def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05)
     # `input` normalised over its last axes `normalized_shape` (zero mean, unit variance), then scaled by `weight` and shifted by `bias` (op `layer_norm`).
 def leaky_relu(input, negative_slope=0.01, inplace=False)
@@ -670,8 +670,8 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
     # `input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is the input dtype's machine epsilon, as torch's.
 def safe_softmax(input, dim=None, _stacklevel=3, dtype=None)
     # `softmax` along `dim`, but 0 where every entry along `dim` is -inf (a fully masked row), which softmax answers with NaN; the input is cast to `dtype` first when given (op `_safe_softmax`); `dim` is required.
-def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, k_pre_transposed: bool | None=None, *, contract_half: bool=False)
-    # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `attn_mask` may be an additive floating-point bias or a boolean mask (True attends, False hides, matching torch; integer masks are refused). `k_pre_transposed` states the layout of `key`: True for (..., head size, keys), False for (..., keys, head size); None reads it from the shapes and refuses a square key as long as the query.
+def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, *, k_pre_transposed: bool | None=None, contract_half: bool=False)
+    # softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op `scaled_dot_product_attention`); the operands are (batch, heads, length, head size). `enable_gqa=False` refuses key and value heads fewer than the query heads; `enable_gqa=True` lets each key and value head serve a group of query heads (grouped-query attention), whose count must be a whole multiple of theirs (`ValueError` otherwise). `attn_mask` may be an additive floating-point bias or a boolean mask (True attends, False hides, matching torch; integer masks are refused). `k_pre_transposed` states the layout of `key`: True for (..., head size, keys), False for (..., keys, head size); None reads it from the shapes and refuses a square key as long as the query.
 def selu(input, inplace=False)
     # The scaled exponential linear unit, torch's constants (op `selu`).
 def sigmoid(input)
@@ -736,6 +736,8 @@ F.pad(a, (1, 2), value=0.5)
 F.conv2d(a, w)
 F.pixel_shuffle(a, 2)
 F.scaled_dot_product_attention(q, k, v)
+# one key head for every query head
+F.scaled_dot_product_attention(q, k[:, :1], v[:, :1], enable_gqa=True)
 F.scaled_dot_product_attention(q, k, v, is_causal=True, scale=0.3)
 F.mse_loss(a, b)
 F.mse_loss(a, b, reduction='none')
@@ -1341,6 +1343,64 @@ constant_load_dtype, contraction_accumulator_bytes, policy
 safetensors
 # nbxtensor
 kernel_names, shape, device
+```
+
+#### `nbxtensor.io`, `memory`, `dtype`, `device`, `tuning`: names of their submodules, re-exported
+
+Each is the same object as the one its defining module holds (the module path keeps working), resolved at first use.
+
+```python
+# nbxtensor.io
+class ShardRef(NamedTuple)      # path, name: one tensor stored in a safetensors file
+class ShardConcat(NamedTuple)   # sources, axis: a declaration, the sources joined along an axis they already have
+class ShardStack(NamedTuple)    # sources, axis: a declaration, the sources stacked along a new axis
+def concat_shards(sources: Sequence[ShardSource], axis: int, out_dtype: Optional[DType] = None) -> Tensor
+def stack_shards(sources: Sequence[ShardSource], axis: int, out_dtype: Optional[DType] = None) -> Tensor
+    # one host tensor read from its stored pieces, bit-equal to nbxtensor.cat / nbxtensor.stack of the same tensors;
+    # the peak is the result and at most one source. Call them when a weight is stored in pieces (one file per expert,
+    # one tensor per head). Another `out_dtype`, a missing tensor or sources that disagree: `ShardsRefused`, before a
+    # byte is read
+# nbxtensor.memory
+class HostPagePool(capacity: int)
+    # which of `capacity` host pages are free: `take()`, `give(page)`, `free_pages`; refused by name when none is
+class PrefixIndex(tokens_per_page: int)
+    # the whole pages of `tokens_per_page` positions a KV cache holds, on the device or on the host, found by the
+    # token ids of a request's beginning
+def host_tier_pages(budget_bytes: int, num_layers: int, k_page_bytes: int, v_page_bytes: int) -> int
+    # how many host pages a budget holds, a page being one page index of every layer's keys and values; 0 below one
+def sequence_pages(tables, batch: int) -> List[int]
+    # the device pages of a cache's one sequence, in position order; another batch than 1 refused by name
+# nbxtensor.dtype
+def default_classes() -> Dict[str, FrozenSet[str]]
+    # the operation classes of precision by policy as shipped (`policy.yml`): {class: the names of its operations}
+# nbxtensor.device
+def launcher()                  # Return the kernel launcher module.
+def launch_facts(backend: 'str | None' = None) -> dict
+    # how the library launches on `backend` (None: the one in force): {"async_release": {"value", "source"},
+    # "host_reads_device_address": {"value", "source"}}; a backend it states nothing for: DeviceFactUnreadable
+def memory_gb(memory_mb) -> 'int | None'
+    # memory in MB rounded to GB, the class a measured setting is filed under; None when unknown or not positive
+def backend_compiler_class()    # the Triton backend class of the Metal backend in force; refused by name when none
+def is_backend_refusal(exc: BaseException) -> bool
+    # whether `exc` is a Metal backend saying it cannot compile a configuration; False when none is installed
+def metal_target()              # the Triton target of this Mac, no launch driver activated
+def selected_metal_backend() -> str   # which Metal backend runs here; none installed or an unknown one refused by name
+EXTENSION_FACTS: dict           # {fact of an Intel GPU: the OpenCL extension that states it}
+# nbxtensor.tuning
+def bucket_of(dim: str, value: int, profile: Optional[Dict[str, Any]] = None) -> int
+    # the size class `value` of the dimension `dim` is keyed under, on the profile's ladder (None: the one in force)
+def tolerance_for(vendor: str, profile: str, dtype: str) -> Optional[float]
+    # the relative error a device file accepts of a kernel's output of `dtype`; None when it states none
+def residual_chain_bands(H: int, tile_factor: int, halo: int)
+    # [(h_start, h_end, h_in_start, h_in_end)]: the output rows of each band of a chain cut in `tile_factor` along its
+    # height, and the input rows it reads, `halo` more on each side, cut at the edges
+```
+
+```python
+from nbxtensor import io, tuning
+weight = io.stack_shards([io.ShardRef("experts.safetensors", f"expert.{i}.weight") for i in range(8)], axis=0)
+for start, end, read_from, read_to in tuning.residual_chain_bands(H=128, tile_factor=4, halo=2):
+    print(start, end, read_from, read_to)
 ```
 
 #### `nbxtensor.errors`
@@ -2249,9 +2309,9 @@ def mv_launches(N: int, K: int, mat: DType, vec: DType, native_bf16: bool, force
     # `mv_wrapper` on a [N, K] matrix and a [K] vector
 def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
     # `addmv_wrapper` on a [N, K] matrix, a [K] vector and a [N] bias
-def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
+def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, store_fp32: bool=False)
     # `mm` (and `mm_epilogue`)
-def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False, bias_row: bool=True)
+def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
     # `addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first)
 def batched_product_classes(M: int, N: int, K: int, a: DType, b: DType, out: DType, bias: DType) -> Tuple[int, int, int]
     # The classes of a batched GEMM's rows, columns and depth, the three sizes its key opens on
@@ -2411,10 +2471,10 @@ def ieee_dot(a: DType, b: DType, out: DType, promote_a: bool, promote_b: bool, n
 def fp32_dot_takes_tf32() -> bool
     # The profiled device's default `tl.dot` on fp32 operands takes a reduced-precision path (TF32 on Ampere and
     # newer, xf32 on AMD CDNA3): its `fp32_dot.tf32_default`
-def empty_product(M: int, N: int) -> bool
-    # A product with no output row or no output column does no work: its wrapper returns the empty output before any
-    # launch, so no key is formed for it (review 1249: an empty bmm formed an M-bucket-0 key the wrapper then swept at
-    # run time)
+def empty_product(M: int, N: int, K: int = 1) -> bool
+    # A product [M, K] by [K, N] with no output value (M or N is 0) or no term to sum (K is 0) launches no product
+    # kernel, so no key is formed for it: the wrapper returns the empty output, or writes the zeros or the weighted bias
+    # itself. `K` left out asks about the output alone
 def gemv_takes(a: DType, b: DType, M: int) -> bool
     # `mm` runs this GEMM as GEMV rows (one weight read for all `M`, `gemv_rows_kernel`; `mv_wrapper` at one row): M
     # <= 4 always (decode, a short verify pass), M up to the device's `gemv_rows_max()` when the matrix unit does not

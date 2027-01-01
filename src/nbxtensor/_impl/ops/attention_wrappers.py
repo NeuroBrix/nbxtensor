@@ -487,7 +487,7 @@ def flash_route_heads(tq: int, tk: int, hd: int, q: str, k: str, v: str) -> int:
 
 
 def _validate_attn_mask_dtype(dt: DType) -> None:
-    """Refuse any attention mask dtype that is neither bool nor floating-point, matching torch."""
+    """Refuse any attention mask dtype that is neither bool nor floating-point."""
     if dt != DType.bool_ and dt not in (DType.float16, DType.bfloat16, DType.float32, DType.float64):
         raise ValueError(
             f"scaled_dot_product_attention: attn_mask must be bool or floating-point, got {dt}"
@@ -522,7 +522,7 @@ def _prepare_attn_mask(attn_mask, bias_dtype: DType):
 
     - None -> None.
     - Floating-point tensor -> returned unchanged (zero copy, bit-identical).
-    - Boolean tensor (True = attend, False = hide, matching torch) -> additive 0.0 / -inf bias in `bias_dtype`;
+    - Boolean tensor (True = attend, False = hide) -> additive 0.0 / -inf bias in `bias_dtype`;
       every stride-0 broadcast axis stays stride-0 so a video key-padding mask is never materialized full-size.
     - Any other dtype (integers, complex) -> refused by its dtype (ValueError).
     """
@@ -727,13 +727,11 @@ def _math_attention(q, k, v, attn_mask=None, is_causal=False, scale=None, return
     # returns same dtype as input (the scores' width above).
     lse = _scores_lse(scores) if return_lse else None   # [BH, M] = [B, H, T_q] in q's head order, before they die
     p = softmax(scores, dim=-1)
-    # Fully-masked-row guard - parity with PyTorch's fused SDPA backends
-    # (memory-efficient / flash), which NeuroBrix compiled mode uses as the
-    # numerical oracle. A query row whose every key is masked (additive bias
+    # Fully-masked-row guard: a query row with no key to attend to answers 0,
+    # the sum over its empty set of keys. A row whose every key is masked (additive bias
     # = -inf on ALL keys - e.g. the Open-Sora HunyuanVAE mid-block attention
     # passes an all-(-inf) bias) makes softmax(all -inf) = NaN in this
-    # plain-softmax math path, whereas the efficient backend emits 0 for such
-    # a row. Scrub NaN -> 0 so triton math attention matches compiled and the
+    # plain-softmax math path: exp(-inf) / 0. Scrub NaN -> 0 so the rule holds and the
     # NaN does not blacken the whole VAE. The scores have fp32's range on
     # every hardware (fp32, or bf16 from bf16 operands) and the softmax of any
     # finite row is finite, so from finite operands a NaN can
@@ -1200,16 +1198,14 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             measured fp16-safe); False, the default, the conservative store. The math routes give it to their p.v
             product (the raw scores stay conservative); the flash and vector routes accumulate in fp32 and store
             q's dtype, which the argument does not change.
+        enable_gqa: the caller's word that the key heads may be fewer than the query heads; the shapes already say it here.
 
     Reference: Dao-AILab _flash_attn_forward signature and grid computation.
     """
     import math
     from nbxtensor._impl.ops.flash_attention import flash_attention_forward_kernel
 
-    if enable_gqa:
-        raise ValueError("ZERO FALLBACK: aten::scaled_dot_product_attention's enable_gqa is True; the attention takes as "
-                         "many key and value heads as query heads: repeat them first")
-    # Validate attn_mask dtype before dropping it under is_causal=True (matching torch).
+    # Validate attn_mask dtype before dropping it under is_causal=True: a wrong mask is refused in both cases.
     if attn_mask is not None and not attn_mask.is_floating_point():
         _validate_attn_mask_dtype(attn_mask.nbx_dtype)
 
@@ -1228,7 +1224,7 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
 
     # Fix pre-transposed K from graph math decomposition path.
     #
-    # PyTorch's SDPA math path does bmm(Q, K.transpose(-2,-1)). When the
+    # The scores are bmm(Q, K.transpose(-2,-1)). When the
     # builder captures this, the graph stores K already transposed to
     # (batch, heads, headdim, seq). Our Flash Attention kernel expects K
     # in standard (batch, heads, seq, headdim) format - same as Q and V.
@@ -1289,9 +1285,10 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
     # (nheads == nheads_k), gqa_groups=1 and off_h_kv == off_h (zero cost).
     # Avoids the per-call expand+reshape+contiguous that copied K and V in
     # full every decode step (~7 MB/step on TinyLlama, >>100 MB at 2k ctx).
-    gqa_groups = nheads // nheads_k
-    assert nheads_k * gqa_groups == nheads, (
-        f"nheads ({nheads}) must be a multiple of nheads_k ({nheads_k})")
+    if nheads_k != v.shape[1] or (nheads % nheads_k if nheads_k else nheads):
+        raise ValueError(f"scaled_dot_product_attention: {nheads} query heads over {nheads_k} key heads and {v.shape[1]} "
+                         "value heads; the key and the value have the same heads, and the query a whole multiple of them")
+    gqa_groups = nheads // max(1, nheads_k)
 
     # Q is materialised unconditionally (tiny at decode; graph-contiguous
     # at prefill, so free). K and V are NOT: the bucketed KV cache hands
@@ -1615,8 +1612,8 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
             # 64 -> 6.1 s, 32 -> 0.42 s. The 128-row Q tile spills registers to
             # local memory (DRAM); 64 cuts that ~1.5x and stays NUMERICALLY
             # CORRECT (CogVideoX-2b/5b triton produce a coherent fox). 32 is
-            # ~14x faster but WRONG - it diverges (max|diff| 0.035 vs torch
-            # SDPA, vs 0.0002 at 64/128) and the error compounds across the
+            # ~14x faster but WRONG - it diverges (max|diff| 0.035 to the exact
+            # attention, vs 0.0002 at 64/128) and the error compounds across the
             # diffusion loop into pure noise. So 64 is the floor of
             # correctness on Volta.
             BLOCK_M = 64
@@ -1890,12 +1887,10 @@ def scaled_dot_product_attention_wrapper(q, k, v, attn_mask=None,
                 WIDE_WEIGHTS=wide_weights,
                 **_flash_launch_meta,
             )
-    # Fully-masked-row guard at the SDPA-op level - parity with PyTorch's fused
-    # SDPA backends (which NeuroBrix compiled mode uses as the numerical oracle).
+    # Fully-masked-row guard at the SDPA-op level: such a row answers 0, the sum over its empty set of keys.
     # A query row whose every key is masked (an additive attn_mask of -inf on ALL
     # keys - e.g. the Open-Sora-v2 VAE mid-block self-attention) has no finite
-    # score, so the online-softmax flash kernel emits NaN/-inf for that row while
-    # the efficient backend emits 0. Scrub it -> 0 HERE at the wrapper, NOT inside
+    # score, so the online-softmax flash kernel emits NaN/-inf for that row. Scrub it -> 0 HERE at the wrapper, NOT inside
     # the kernel: editing the @triton.jit body perturbs Triton register
     # allocation and changes the bit-exact result of EVERY attention (measured:
     # TinyLlama greedy output drifted with an in-kernel guard, byte-identical with
