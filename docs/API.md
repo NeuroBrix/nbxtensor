@@ -329,6 +329,7 @@ nt.atleast_1d(nt.sum(a))
 ```python
 def addmm(input, mat1, mat2, *, beta=1, alpha=1, contract_half: bool=False, out=None)
     # beta * input + alpha * (mat1 @ mat2) (op `addmm`).
+    # With `beta` 0 the bias is not read: a NaN it holds stays out of the result.
 def matmul_add(input, mat1, mat2, *, beta=1, alpha=1, contract_half: bool=False, out=None)
     # Compute `beta * input + alpha * (mat1 @ mat2)` through the backend seam.
 def matmul_batched(input, mat2, *, contract_half: bool=False, out_dtype=None, out=None)
@@ -337,24 +338,32 @@ def from_bytes(buffer, dtype, count: int = -1, offset: int = 0, device=None)
     # Create a 1-D tensor of `dtype` from raw bytes in `buffer`.
 def addmv(input, mat, vec, *, beta=1, alpha=1, contract_half: bool=False, out=None)
     # beta * input + alpha * (mat @ vec) (op `addmv`).
+    # With `beta` 0 the bias is not read: a NaN it holds stays out of the result.
 def addr(input, vec1, vec2, *, beta=1, alpha=1, out=None)
     # beta * input + alpha * the outer product of vec1 and vec2 (op `addr`).
+    # With `beta` 0 the bias is not read: a NaN it holds stays out of the result.
 def baddbmm(input, batch1, batch2, *, beta=1, alpha=1, out=None)
     # beta * input + alpha * (batch1 @ batch2), batch by batch (op `baddbmm`).
+    # With `beta` 0 the bias is not read: a NaN it holds stays out of the result.
 def bmm(input, mat2, *, contract_half: bool=False, out_dtype=None, out=None)
     # The product of two batches of matrices, [b, n, m] @ [b, m, p] (op `bmm`).
 def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A 1-D convolution over [N, C, L] (op `conv1d`).
+    # A batch or a channel count of 0 gives the empty result or the bias alone; channels that disagree with `weight` raise
+    # ValueError, an output axis of no entry raises `errors.ExtentImpossible`.
 def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A 2-D convolution over [N, C, H, W] (op `conv2d`).
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
+    # A batch or a channel count of 0 gives the empty result or the bias alone; channels that disagree with `weight` raise
+    # ValueError, an output axis of no entry raises `errors.ExtentImpossible`.
 def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`).
 def dot(input, tensor, *, out=None)
     # The dot product of two 1-D tensors (op `dot`).
 def matmul(input, other, *, contract_half: bool=False, out=None)
-    # The matrix product with torch's broadcasting of batch axes and its 1-D rules (op `matmul`).
+    # The matrix product with the batch axes broadcast (op `matmul`). Two vectors give their dot product; one vector is a
+    # row on the left, a column on the right, and that axis leaves the result: matmul(ones(5), ones(2, 5, 4)) is [2, 4].
 def mm(input, mat2, *, contract_half: bool=False, out_dtype=None, out=None)
     # The product of two matrices (op `mm`).
 def mv(input, vec, *, contract_half: bool=False, out=None)
@@ -557,8 +566,10 @@ nt.multinomial(a, 1)
 ```python
 def istft(input, n_fft, hop_length=None, win_length=None, window=None, center=True, normalized=False, onesided=None, length=None, return_complex=False)
     # The signal whose spectrogram is `input`, by inverse transform of each frame and windowed overlap-add (op `istft`).
+    # `length` counts from the centred start: past the centred signal it reads on in the last frame, then zeros.
 def stft(input, n_fft, hop_length=None, win_length=None, window=None, center=True, pad_mode="reflect", normalized=False, onesided=None, return_complex=None)
     # The complex spectrogram [.., n_fft // 2 + 1, frames] of a real 1-D or 2-D `input` (op `stft`).
+    # A half-precision signal is windowed, scaled and transformed at float32.
 ```
 
 Examples (each line is a case the door test runs against torch 2.14; `a`, `b`, `w`, `i` are tensors of the case's shapes):
@@ -610,6 +621,7 @@ def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, 
     # A 2-D convolution over [N, C, H, W] (op `conv2d`).
 def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A three-dimensional convolution of `input` (N, C, D, H, W) by `weight` (O, C/groups, kD, kH, kW) (op `convolution`, its five-dimensional route).
+    # The window is summed frame by frame: a half-precision result rounds each frame's sum, then the bias, at its own type.
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
 def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
@@ -743,7 +755,7 @@ F.mse_loss(a, b)
 F.mse_loss(a, b, reduction='none')
 F.nll_loss(F.log_softmax(a, dim=1), t)
 F.nll_loss(F.log_softmax(a, dim=1), t, reduction='sum')
-def conv3d_chunked(*args, **kwargs)   # Run chunked 3D convolution (no op: chunked conv3d wrapper)
+def conv3d_chunked(*args, **kwargs)   # Run chunked 3D convolution (no op: chunked conv3d wrapper); summed frame by frame, as conv3d
 ```
 
 ### The namespaces: `nbxtensor.memory`, `dtype`, `random`, `io`, `quant`, `interop`
