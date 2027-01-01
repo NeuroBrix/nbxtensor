@@ -552,6 +552,10 @@ def vector_norm_wrapper(x, ord: float = 2.0, dim=None, keepdim=False, dtype=None
     elif ord == float('inf'):
         set_device(x_2d)
         linf_norm_kernel[grid](x_2d, out, M, N, BLOCK_M=_bm, BLOCK_N=_bn, num_warps=4)
+    elif ord == float('-inf'):
+        from nbxtensor._impl.ops.vector_norm import lneginf_norm_kernel
+        set_device(x_2d)
+        lneginf_norm_kernel[grid](x_2d, out, M, N, BLOCK_M=_bm, BLOCK_N=_bn, num_warps=4)
     elif ord == 0 or ord == 0.0:
         set_device(x_2d)
         l0_norm_kernel[grid](x_2d, out, M, N, BLOCK_M=_bm, BLOCK_N=_bn, num_warps=4)

@@ -18,5 +18,5 @@ def hardswish_forward_kernel(
 
     x = tl.load(input_ptr + offset, mask=mask)
     # hardswish = x * relu6(x + 3) / 6
-    out = x * tl.minimum(tl.maximum(0, x + 3.0), 6.0) / 6.0
+    out = x * tl.minimum(tl.maximum(0.0, x + 3.0), 6.0) / 6.0
     tl.store(output_ptr + offset, out, mask=mask)

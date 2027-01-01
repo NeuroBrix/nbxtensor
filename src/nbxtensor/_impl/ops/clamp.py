@@ -30,13 +30,7 @@ def clamp_forward_kernel(
 
     x = tl.load(input_ptr + offset, mask=mask)
     if has_min:
-        if x.dtype == tl.float32:
-            x = _larger(x, min_val)
-        else:
-            x = tl.maximum(min_val, x)
+        x = _larger(x, min_val)
     if has_max:
-        if x.dtype == tl.float32:
-            x = _smaller(x, max_val)
-        else:
-            x = tl.minimum(max_val, x)
+        x = _smaller(x, max_val)
     tl.store(output_ptr + offset, x, mask=mask)

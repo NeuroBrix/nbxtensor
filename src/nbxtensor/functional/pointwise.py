@@ -29,7 +29,7 @@ def angle(input, *, out=None):
 
 
 def bitwise_not(input, *, out=None):
-    """~input for integer and bool tensors (op `bitwise_not`)."""
+    """~input for integer and bool tensors (op `bitwise_not`). A float or complex operand is a TypeError."""
     _refuse("bitwise_not", out=out)
     return _op("bitwise_not")(input)
 
@@ -41,25 +41,25 @@ def ceil(input, *, out=None):
 
 
 def cos(input, *, out=None):
-    """cos(input), element-wise (op `cos`)."""
+    """cos(input), element-wise (op `cos`). An integer or bool tensor is read in float32."""
     _refuse("cos", out=out)
     return _op("cos")(input)
 
 
 def erf(input, *, out=None):
-    """The error function, element-wise (op `erf`)."""
+    """The error function, element-wise (op `erf`). An integer or bool tensor is read in float32."""
     _refuse("erf", out=out)
     return _op("erf")(input)
 
 
 def exp(input, *, out=None):
-    """e ** input, element-wise (op `exp`)."""
+    """e ** input, element-wise (op `exp`). An integer or bool tensor is read in float32."""
     _refuse("exp", out=out)
     return _op("exp")(input)
 
 
 def exp2(input, *, out=None):
-    """2 ** input, element-wise (op `exp2`)."""
+    """2 ** input, element-wise (op `exp2`). An integer or bool tensor is read in float32."""
     _refuse("exp2", out=out)
     return _op("exp2")(input)
 
@@ -91,19 +91,19 @@ def isnan(input):
 
 
 def log(input, *, out=None):
-    """The natural logarithm, element-wise (op `log`)."""
+    """The natural logarithm, element-wise (op `log`). An integer or bool tensor is read in float32."""
     _refuse("log", out=out)
     return _op("log")(input)
 
 
 def log10(input, *, out=None):
-    """The base-10 logarithm, element-wise (op `log10`)."""
+    """The base-10 logarithm, element-wise (op `log10`). An integer or bool tensor is read in float32."""
     _refuse("log10", out=out)
     return _op("log10")(input)
 
 
 def log2(input, *, out=None):
-    """The base-2 logarithm, element-wise (op `log2`)."""
+    """The base-2 logarithm, element-wise (op `log2`). An integer or bool tensor is read in float32."""
     _refuse("log2", out=out)
     return _op("log2")(input)
 
@@ -126,7 +126,7 @@ def real(input):
 
 
 def reciprocal(input, *, out=None):
-    """1 / input, element-wise (op `reciprocal`)."""
+    """1 / input, element-wise (op `reciprocal`). An integer or bool tensor is read in float32."""
     _refuse("reciprocal", out=out)
     return _op("reciprocal")(input)
 
@@ -138,37 +138,37 @@ def round(input, *, decimals: int = 0, out=None):
 
 
 def rsqrt(input, *, out=None):
-    """1 / sqrt(input), element-wise (op `rsqrt`)."""
+    """1 / sqrt(input), element-wise (op `rsqrt`). An integer or bool tensor is read in float32."""
     _refuse("rsqrt", out=out)
     return _op("rsqrt")(input)
 
 
 def sigmoid(input, *, out=None):
-    """1 / (1 + exp(-input)), element-wise (op `sigmoid`)."""
+    """1 / (1 + exp(-input)), element-wise (op `sigmoid`). An integer or bool tensor is read in float32."""
     _refuse("sigmoid", out=out)
     return _op("sigmoid")(input)
 
 
 def sin(input, *, out=None):
-    """sin(input), element-wise (op `sin`)."""
+    """sin(input), element-wise (op `sin`). An integer or bool tensor is read in float32."""
     _refuse("sin", out=out)
     return _op("sin")(input)
 
 
 def sqrt(input, *, out=None):
-    """The square root, element-wise (op `sqrt`)."""
+    """The square root, element-wise (op `sqrt`). An integer or bool tensor is read in float32."""
     _refuse("sqrt", out=out)
     return _op("sqrt")(input)
 
 
 def tan(input, *, out=None):
-    """tan(input), element-wise (op `tan`)."""
+    """tan(input), element-wise (op `tan`). An integer or bool tensor is read in float32."""
     _refuse("tan", out=out)
     return _op("tan")(input)
 
 
 def tanh(input, *, out=None):
-    """The hyperbolic tangent, element-wise (op `tanh`)."""
+    """The hyperbolic tangent, element-wise (op `tanh`). An integer or bool tensor is read in float32."""
     _refuse("tanh", out=out)
     return _op("tanh")(input)
 
@@ -180,12 +180,15 @@ def trunc(input, *, out=None):
 
 
 def view_as_complex(input):
-    """A float tensor whose last dimension is 2 read as a complex tensor (op `view_as_complex`)."""
+    """A float tensor whose last dimension is 2 read as a complex tensor (op `view_as_complex`). A dtype other than
+    float16, bfloat16, float32 and float64 is a TypeError; a 0-D tensor, or a last dimension other than 2, a
+    RuntimeError."""
     return _op("view_as_complex")(input)
 
 
 def view_as_real(input):
-    """A complex tensor read as a float tensor with a last dimension of 2 (op `view_as_real`)."""
+    """A complex tensor read as a float tensor with a last dimension of 2 (op `view_as_real`). A tensor that is not
+    complex is a TypeError."""
     return _op("view_as_real")(input)
 
 
@@ -234,13 +237,15 @@ def pow(input, exponent, *, out=None):
 
 
 def maximum(input, other, *, out=None):
-    """The larger of the two, element-wise; NaN when either is NaN (op `maximum`)."""
+    """The larger of the two, element-wise; NaN when either is NaN (op `maximum`). -0.0 is under +0.0: maximum(-0.0,
+    +0.0) is +0.0."""
     _refuse("maximum", out=out)
     return _op("maximum")(input, other)
 
 
 def minimum(input, other, *, out=None):
-    """The smaller of the two, element-wise; NaN when either is NaN (op `minimum`)."""
+    """The smaller of the two, element-wise; NaN when either is NaN (op `minimum`). -0.0 is under +0.0: minimum(-0.0,
+    +0.0) is -0.0."""
     _refuse("minimum", out=out)
     return _op("minimum")(input, other)
 
@@ -300,25 +305,26 @@ def logical_xor(input, other, *, out=None):
 
 
 def bitwise_and(input, other, *, out=None):
-    """input & other for integer and bool tensors (op `bitwise_and`)."""
+    """input & other for integer and bool tensors (op `bitwise_and`). A float or complex operand is a TypeError."""
     _refuse("bitwise_and", out=out)
     return _op("bitwise_and")(input, other)
 
 
 def bitwise_or(input, other, *, out=None):
-    """input | other for integer and bool tensors (op `bitwise_or`)."""
+    """input | other for integer and bool tensors (op `bitwise_or`). A float or complex operand is a TypeError."""
     _refuse("bitwise_or", out=out)
     return _op("bitwise_or")(input, other)
 
 
 def bitwise_left_shift(input, other, *, out=None):
-    """input << other for integer tensors (op `bitwise_left_shift`)."""
+    """input << other for integer tensors (op `bitwise_left_shift`). A float, complex or bool operand is a TypeError."""
     _refuse("bitwise_left_shift", out=out)
     return _op("bitwise_left_shift")(input, other)
 
 
 def bitwise_right_shift(input, other, *, out=None):
-    """input >> other for integer tensors, arithmetic for signed ones (op `bitwise_right_shift`)."""
+    """input >> other for integer tensors, arithmetic for signed ones (op `bitwise_right_shift`). A float, complex or
+    bool operand is a TypeError."""
     _refuse("bitwise_right_shift", out=out)
     return _op("bitwise_right_shift")(input, other)
 
@@ -350,7 +356,8 @@ def lerp(input, end, weight, *, out=None):
 
 
 def clamp(input, min=None, max=None, *, out=None):
-    """Each entry held within [min, max]; either bound may be None, not both (op `clamp`)."""
+    """Each entry held within [min, max]; either bound may be None, not both (op `clamp`). NaN where the entry or a
+    bound is NaN; -0.0 is under +0.0."""
     _refuse("clamp", out=out)
     if min is None and max is None:
         raise ValueError("nbxtensor.clamp: at least one of min and max must be given (torch's rule)")
@@ -358,7 +365,7 @@ def clamp(input, min=None, max=None, *, out=None):
 
 
 def clip(input, min=None, max=None, *, out=None):
-    """`clamp`'s other name (op `clip`)."""
+    """`clamp`'s other name (op `clip`). NaN where the entry or a bound is NaN; -0.0 is under +0.0."""
     _refuse("clip", out=out)
     if min is None and max is None:
         raise ValueError("nbxtensor.clip: at least one of min and max must be given (torch's rule)")
