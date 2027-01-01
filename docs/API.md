@@ -1246,8 +1246,8 @@ def store(acc, dtype)                   # the sum stored once in the output's dt
 
 ```python
 def gpu_backend() -> "str"                     # Return the active GPU backend kind name.
-def set_cpu_threads(threads: "int") -> "None"  # Set the worker thread count for the CPU backend pool.
-def host_values(tensor, *args, **kwargs)       # Read a tensor's values onto the host as a NumPy array for diagnostics.
+def set_cpu_threads(threads: Optional[int]) -> None  # The CPU backend pool's worker threads (1 or more); None restores the library's measurement
+def host_values(tensor) -> np.ndarray         # Every value of a tensor as one flat float32 host array (complex: interleaved real and imaginary parts)
 ```
 
 #### `nbxtensor.tuning`, `nn.functional`, `random`, `dtype`, `memory` engine doors
@@ -3200,7 +3200,7 @@ class DeviceProperties:   # device: Device; target: str (target_name); facts {fa
 def cpu_blas()   # Return the CPU BLAS backend helper module
 def host_measure()   # Return the host memory/bandwidth measurement module
 def frozen_plan()   # Return the frozen device-plan replay module
-def install_launcher(*args, **kwargs)   # Install the active backend kernel launcher hooks
+def install_launcher(force: Optional[bool] = None) -> bool   # Route kernel launches through the library's launcher: True once in place, False without Triton
 ```
 
 **Querying a device without opening a driver.** Two doors serve an application that derives what a run would launch

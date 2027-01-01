@@ -110,10 +110,11 @@ def allocation_bytes(obj) -> int:
     raise KeyError(f"no recorded allocation for {type(obj).__name__} at {ptr:#x}")
 
 
-def host_values(tensor, *args, **kwargs):
-    """Read a tensor's values onto the host as a NumPy array for diagnostics."""
+def host_values(tensor) -> "np.ndarray":
+    """Every value of `tensor` as one flat float32 host array, for diagnostics (`nbxtensor.inspection.host_values`); a
+    complex tensor as its interleaved real and imaginary parts."""
     from nbxtensor.inspection import host_values as _host_values
-    return _host_values(tensor, *args, **kwargs)
+    return _host_values(tensor)
 
 
 def __getattr__(name: str):

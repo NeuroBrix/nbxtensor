@@ -9,6 +9,8 @@ import json
 import math
 import os
 import pickle
+import platform
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -1187,7 +1189,552 @@ _RANDOM = tuple(DoorInfo.contract("nbxtensor.random", name, check) for name, che
 )
 
 
-TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + (
+# ---- nbxtensor.device -----------------------------------------------------------------------------------------------
+def _child(source, **environ):
+    """What `source` prints last, as JSON, from an interpreter of its own: for a door that changes the whole process."""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p), **environ}
+    done = subprocess.run([sys.executable, "-c", source], env=env, capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, done.stderr[-3000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def _device_count(device):
+    seen = devices.count()
+    assert type(seen) is int and seen > device
+    for index in range(seen):
+        devices.select(index)
+        assert devices.current() == index
+    devices.select(device)
+    with pytest.raises(RuntimeError, match=str(seen)):
+        devices.select(seen)
+    assert devices.current() == device
+
+
+def _device_current(device):
+    for index in [*range(devices.count()), device]:
+        devices.select(index)
+        assert devices.current() == index
+
+
+def _selects(door):
+    """`select` and `select_for_launch`: every spelling of one device, and what is no device of the backend."""
+    def check(device):
+        kind = devices.gpu_backend()
+        other = {"cuda": "metal", "metal": "cuda"}.get(kind, "cuda")
+        for spelled in (device, nt.Device(kind, device), f"{kind}:{device}"):
+            assert door(spelled) is None and devices.current() == device
+        for refused in ("cpu", nt.Device("cpu", 0), nt.Device(other, 0), f"{other}:0", "gpu", True, -1, 1.0):
+            with pytest.raises(errors.DeviceNotNamed):
+                door(refused)
+        assert devices.current() == device
+        found = _on(device, np.full((3, 5), 2.0, np.float32)) * 3.0
+        assert np.array_equal(found.numpy(), np.full((3, 5), 6.0, np.float32))
+    return check
+
+
+def _waits(door):
+    """`synchronize` and `drain`: what a stream was given before the call is done after it."""
+    def check(device):
+        devices.select(device)
+        for extents in ((1,), (1 << 10, 1 << 10), (48, 1 << 20)):
+            values = _uniform(extents, seed=extents[0])
+            source = _on(device, values)
+            landed = nt.Tensor.empty_host(extents, nt.DType.float32, pinned=True)
+            stream = memory.Stream(device)
+            try:
+                memory.copy_async(source, landed, stream=stream)
+                door(device)
+                assert np.array_equal(landed.numpy(), values)
+            finally:
+                stream.close()
+        assert devices.current() == device
+    return check
+
+
+def _mem_info(device):
+    free, total = devices.mem_info(device)
+    assert type(free) is int and type(total) is int and 0 < free <= total
+    devices.select(device)
+    assert devices.mem_info()[1] == devices.mem_info(nt.Device.default().index)[1] == total
+    with pytest.raises(errors.DeviceQueryFailed):
+        devices.mem_info(devices.count())
+    assert devices.current() == device
+
+
+def _most_free(device):
+    devices.select(device)
+    found = devices.most_free()
+    frees = [devices.mem_info(index)[0] for index in range(devices.count())]
+    assert found in range(len(frees)) and frees[found] >= max(frees) - 512 * _MIB
+    assert devices.current() == device
+
+
+def _target_name(device):
+    devices.select(device)
+    kind, _, arch = devices.target_name().partition("-")
+    assert kind == devices.gpu_backend() and arch and arch == arch.lower() and " " not in arch
+    assert devices.target_name() == devices.properties(device).target
+
+
+def _declare_target(_device):
+    for maker, capability in (("apple", "4"), ("intel", "12.0"), ("nvidia", "7.0.1"), ("nvidia", "seven"), ("amd", "")):
+        with pytest.raises(errors.TargetNotDeclarable, match=maker):
+            devices.declare_target(maker, capability)
+    found = _child("import json\nfrom nbxtensor import device\nsaid = []\n"
+                   "for maker, capability in (('nvidia', '7.0'), ('NVIDIA', '8'), ('nvidia', '12.1')):\n"
+                   "    device.declare_target(maker, capability)\n"
+                   "    said.append(device.target_name())\n"
+                   "print(json.dumps(said))")
+    assert found == ["cuda-70", "cuda-80", "cuda-121"]
+
+
+def _unified_limit(device):
+    if devices.gpu_backend() != "metal":
+        for key in ("working_set_bytes", "max_buffer_bytes"):
+            with pytest.raises(errors.BackendUnavailable):
+                devices.unified_memory_limit(key)
+        return
+    working, largest = (devices.unified_memory_limit(key) for key in ("working_set_bytes", "max_buffer_bytes"))
+    assert working == devices.mem_info(device)[1] and 0 < largest
+
+
+def _gpu_backend(device):
+    kind = devices.gpu_backend()
+    assert kind in ("cuda", "hip", "metal", "xpu")
+    assert devices.available(kind) and str(nt.Device.default()) == f"{kind}:{devices.current()}"
+
+
+def _set_cpu_threads(_device):
+    for refused in (0, -2, 2.7, "3"):
+        with pytest.raises(ValueError, match="one thread or more"):
+            devices.set_cpu_threads(refused)
+    blas = devices.cpu_blas()
+    kind = blas.blas()[0]
+    try:
+        for threads in (1, 3, 2):
+            assert devices.set_cpu_threads(threads) is None
+            if kind == "openblas":
+                assert blas.blas_threads_of_this_thread() == threads
+    finally:
+        devices.set_cpu_threads(None)
+    assert kind != "openblas" or blas.blas_threads_of_this_thread() >= 1
+
+
+def _set_fp64_support(_device):
+    for refused in (1, None, "yes"):
+        with pytest.raises(TypeError, match="takes a bool"):
+            devices.set_fp64_support(refused)
+    values = _uniform((7, 9), seed=3)
+    found = _child("import json, numpy as np, nbxtensor as nt\nfrom nbxtensor import device\n"
+                   "carried = device.device_facts().kernels_carry_fp64()\n"
+                   "x = nt.Tensor.from_numpy(np.random.default_rng(3).uniform(-1, 1, (7, 9)).astype(np.float32), device=0)\n"
+                   "device.set_fp64_support(False)\n"
+                   "try:\n    x.to(nt.DType.float64)\n    refused = ''\n"
+                   "except RuntimeError as e:\n    refused = str(e)\n"
+                   "device.set_fp64_support(carried)\n"
+                   "print(json.dumps([carried, refused, x.to(nt.DType.float64).numpy().tolist() if carried else None]))")
+    assert found[0] is (devices.gpu_backend() != "metal") and "have no float64" in found[1]
+    if found[0]:
+        assert np.array_equal(np.array(found[2]), values.astype(np.float64))
+
+
+def _kernels_read_address(_device):
+    assert devices.backend_kernels_read_data_ptr() is {"cuda": True, "hip": True, "xpu": False, "metal": False}[
+        devices.gpu_backend()]
+
+
+def _device_label(device):
+    kind = devices.gpu_backend()
+    devices.select(device)
+    for named in (device, nt.Device(kind, device), _on(device, np.ones(3, np.float32)), None):
+        assert devices.device_label(named) == f"{kind}:{device}"
+    assert devices.device_label(7) == f"{kind}:7"
+    assert devices.device_label(nt.Tensor.from_numpy(np.ones(3, np.float32))) == "cpu"
+    assert devices.device_label(nt.Device("cpu", 0)) == "cpu:0"
+    for refused in (-1, True, "metal"):
+        with pytest.raises(errors.DeviceNotNamed):
+            devices.device_label(refused)
+
+
+def _invalidate_cache(device):
+    devices.select(device)
+    assert devices.invalidate_device_cache() is None and devices.current() == device
+    found = _on(device, np.arange(6, dtype=np.float32)) + 1.0
+    assert found.numpy().tolist() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+
+
+def _apple_silicon(_device):
+    expected = platform.system() == "Darwin" and platform.machine() == "arm64"
+    assert devices.is_apple_silicon() is expected
+
+
+def _cpu_backend_installed(_device):
+    assert devices.cpu_backend_installed() is bool(devices.cpu_backend().triton_cpu_installed())
+
+
+def _prewarm_compiler(_device):
+    found = _child("import json, threading, numpy as np, nbxtensor as nt\nfrom nbxtensor import device\n"
+                   "before = set(threading.enumerate())\n"
+                   "answer = device.prewarm_compiler()\n"
+                   "started = [t for t in threading.enumerate() if t not in before]\n"
+                   "x = nt.Tensor.from_numpy(np.arange(5, dtype=np.float32), device=0) * 2.0\n"
+                   "[t.join() for t in started]\n"
+                   "print(json.dumps([answer, [t.daemon for t in started], x.numpy().tolist()]))")
+    assert found == [None, [True], [0.0, 2.0, 4.0, 6.0, 8.0]]
+
+
+def _device_facts(device):
+    facts = devices.device_facts()
+    assert [facts.memory_gb(mb) for mb in (16384, 16160, "24576", 0, -5, None, "much")] == [16, 16, 24, None, None, None,
+                                                                                           None]
+    read = facts.read(device)
+    held = devices.properties(device)
+    assert {name: entry["value"] for name, entry in read["facts"].items()} == dict(held.facts) != {}
+    before = facts.declared_device_memory()
+    facts.declare_device_memory(91, 40 << 30)
+    try:
+        assert facts.device_memory_gb(91) == 40 and facts.declared_device_memory() == {**before, 91: 40 << 30}
+    finally:
+        facts.declare_device_memory(91, None)
+    assert facts.declared_device_memory() == before
+
+
+def _device_files(_device):
+    files = devices.device_files()
+    described = [(vendor, name) for vendor, name, _path in files.names()]
+    assert len(described) == len(set(described)) and ("apple", "apple_m4_pro") in described
+    for vendor, name in described:
+        assert files.read(vendor, name) != {}
+    assert files.read("apple", "no_such_chip") == {}
+    assert files.merge({"a": {"x": 1}}, {"a": {"y": 2}, "b": 3}) == {"a": {"x": 1, "y": 2}, "b": 3}
+    with pytest.raises(ValueError, match="a.x"):
+        files.merge({"a": {"x": 1}}, {"a": {"x": 2}})
+    name, description = files.for_pci_id("intel", 0x7D51)
+    assert name == "arl_h" and 0x7D51 in description["pci_device_ids"]
+    assert files.for_pci_id("intel", 0x1) is None
+
+
+def _install_help(_device):
+    door = devices.install_help()
+    with tempfile.TemporaryDirectory() as root:
+        for address, (kind, vendor, model) in {"0000:01:00.0": ("0x030000", "0x10de", "0x1db6"),
+                                               "0000:02:00.0": ("0x038000", "0x8086", "0x7d51"),
+                                               "0000:03:00.0": ("0x010802", "0x144d", "0xa808")}.items():
+            place = Path(root) / address
+            place.mkdir()
+            for name, text in (("class", kind), ("vendor", vendor), ("device", model)):
+                (place / name).write_text(text + "\n")
+        assert door.pci_display_devices(root) == [(0x10DE, 0x1DB6, "0000:01:00.0"), (0x8086, 0x7D51, "0000:02:00.0")]
+    if devices.gpu_backend() == "cuda":
+        assert door.one_device_env(1, {"CUDA_VISIBLE_DEVICES": "4,5"}) == {"CUDA_VISIBLE_DEVICES": "5"}
+        assert door.one_device_env(2, {})["CUDA_VISIBLE_DEVICES"] == "2"
+        with pytest.raises(RuntimeError, match="not among the 2"):
+            door.one_device_env(2, {"CUDA_VISIBLE_DEVICES": "4,5"})
+    else:
+        with pytest.raises(RuntimeError, match="hides devices"):
+            door.one_device_env(0, {})
+
+
+def _cpu_backend(_device):
+    door = devices.cpu_backend()
+    assert door.triton_cpu_installed() in (True, False) and "triton-cpu" in door.get_install_instructions()
+
+
+def _metal_backend(_device):
+    door = devices.metal_backend()
+    assert door.is_apple_silicon() is devices.is_apple_silicon()
+    assert door.triton_metal_available() is (devices.gpu_backend() == "metal")
+    assert door.is_backend_refusal(ValueError("no backend said this")) is False
+
+
+def _backend_floor(_device):
+    door = devices.backend_floor()
+    assert door.parse_version("3.8.0+gitabc") == ((3, 8, 0), False)
+    assert door.parse_version("3.5.0rc1") == ((3, 5, 0), True)
+    floor = door.declared_floor_str()
+    assert door.ensure(floor) is None and floor in door.install_hint()
+    with pytest.raises(door.TritonBelowFloor, match="2.1.0"):
+        door.ensure("2.1.0")
+
+
+def _level_zero(_device):
+    door = devices.level_zero()
+    assert door.result_name(0x70000001) == "ZE_RESULT_ERROR_DEVICE_LOST"
+    assert door.result_name(0x123) == "ze_result_t 0x123"
+    assert door.level_zero_device_available() in (True, False)
+
+
+def _device_names(device):
+    door = devices.device_names()
+    assert door.arch_string("Apple M4 Pro") == "apple-m4-pro"
+    assert [door.accelerator_index(name) for name in ("cuda:1", "mps", "cpu")] == [1, 0, None]
+    values = _uniform((5, 3), seed=8)
+    placed = door.to_named_device(nt.Tensor.from_numpy(values), f"{devices.gpu_backend()}:{device}")
+    assert devices.device_label(placed) == f"{devices.gpu_backend()}:{device}"
+    assert np.array_equal(placed.numpy(), values)
+
+
+def _process_memory(device):
+    door = devices.process_memory()
+    if devices.gpu_backend() == "metal":
+        assert door.driver_release() is None and door.device_memory_info(device) is None
+        assert door.process_device_bytes(device) is None
+        return
+    assert door.driver_release().split(".")[0].isdigit()
+    total, free, used = door.device_memory_info(device)
+    assert 0 <= free <= total and 0 < used <= total and total >= devices.mem_info(device)[1]
+    held = _on(device, np.ones((64, 1 << 18), np.float32))
+    assert door.process_device_bytes(device) >= held.nbytes()
+
+
+def _device_measure(_device):
+    door = devices.device_measure()
+    found = door.matmul_tflops("float16", sizes=(128, 256), warmup=1, rep=3)
+    assert set(found["per_size"]) == {128, 256} and found["best"] == max(found["per_size"].values()) > 0
+    assert door.gemv_gbps("float16", 256, 512, 3) >= 0
+    rates = door.copies(4 * _MIB, 2)
+    assert set(rates) == {"memory_gbps", "h2d_gbps", "d2h_gbps", "h2d_pageable_gbps"} and min(rates.values()) > 0
+
+
+def _install_metal(_device):
+    door = devices.install_metal()
+    wheels = [("https://example.org/a-1.0-py3-none-any.whl", "0" * 64), ("https://example.org/b-2.0-py3-none-any.whl",
+                                                                       "f" * 64)]
+    assert door.requirements_text(wheels).splitlines() == [f"{url} --hash=sha256:{digest}" for url, digest in wheels]
+    command = door.pip_command("wheels.txt")
+    assert command[:4] == [sys.executable, "-m", "pip", "install"] and command[-2:] == ["-r", "wheels.txt"]
+    assert {"--no-deps", "--require-hashes", "--no-index"} <= set(command)
+
+
+def _runtime(device):
+    door = devices.runtime()
+    placed = _on(device, np.ones(4, np.float32))
+    assert door.gpu_backend() == devices.gpu_backend()
+    assert door.device_label(placed) == devices.device_label(placed)
+    assert door.set_device(placed) is None and devices.current() == device
+    assert door.backend_table() and door.gpu_runtime() is not None
+
+
+def _cpu_blas(_device):
+    door = devices.cpu_blas()
+    kind, library = door.blas()
+    assert library is not None and (kind == "openblas" or platform.system() == "Darwin")
+    for refused in (0, 1.5):
+        with pytest.raises(ValueError, match="one thread or more"):
+            door.set_blas_threads(refused)
+    try:
+        door.set_blas_threads(1)
+        assert door.blas_threads_of_this_thread() in ((1,) if kind in ("openblas", "accelerate") else (None,))
+    finally:
+        devices.set_cpu_threads(None)
+
+
+def _host_measure(_device):
+    door = devices.host_measure()
+    assert door.host_matmul_gflops(256) > 0 and door.host_memory_gbps(4 * _MIB) > 0
+
+
+def _frozen_plan(device):
+    door = devices.frozen_plan()
+    values = _uniform((6, 4, 5), seed=12)
+    turned = _on(device, values).permute(2, 0, 1)
+    expected = values.transpose(2, 0, 1)
+    copied = door.heap_copy(turned)
+    assert copied.is_contiguous() and not copied.is_same_memory(turned) and np.array_equal(copied.numpy(), expected)
+    digest = door.values_sha256(turned)
+    assert digest == door.values_sha256(copied) == door.values_sha256(_on(device, expected))
+    assert digest != door.values_sha256(_on(device, expected + 1)) != door.values_sha256(_on(device, values))
+    recorded = _on(device, np.zeros((5, 6, 4), np.float32))
+    door.copy_into(recorded, turned)
+    assert np.array_equal(recorded.numpy(), expected)
+    halves = np.arange(40, dtype=np.float16)
+    assert np.array_equal(np.asarray(door.head_values(_on(device, halves), 16)).ravel(), halves[:8])
+
+
+def _install_launcher(_device):
+    source = ("import json, numpy as np, nbxtensor as nt\nfrom nbxtensor import device\n"
+              "said = [device.install_launcher(), device.install_launcher(True), device.install_launcher()]\n"
+              "x = nt.Tensor.from_numpy(np.arange(4, dtype=np.float32), device=0) * 2.0\n"
+              "print(json.dumps([said, x.numpy().tolist()]))")
+    assert _child(source, NBX_LAUNCHER="nbx") == [[True, True, True], [0.0, 2.0, 4.0, 6.0]]
+    assert _child(source, NBX_LAUNCHER="triton") == [[False, True, True], [0.0, 2.0, 4.0, 6.0]]
+
+
+def _release_context(_device):
+    found = _child("import json, numpy as np, nbxtensor as nt\nfrom nbxtensor import device\n"
+                   "def doubled():\n"
+                   "    return (nt.Tensor.from_numpy(np.arange(4, dtype=np.float32), device=0) * 2.0).numpy().tolist()\n"
+                   "first = doubled()\nanswer = device.release_device_context(0)\n"
+                   "print(json.dumps([first, answer.status, answer.released, answer.backend, answer.device, doubled()]))")
+    kind = devices.gpu_backend()
+    status = "nothing_held" if kind == "metal" else "released"
+    assert found == [[0.0, 2.0, 4.0, 6.0], status, status == "released", kind, 0, [0.0, 2.0, 4.0, 6.0]]
+
+
+def _available(_device):
+    kind = devices.gpu_backend()
+    assert devices.available() is True and devices.available(kind) is True and devices.available("cpu") is True
+    for other in {"cuda", "hip", "metal", "xpu"} - {kind}:
+        assert devices.available(other) is False
+    with pytest.raises(errors.DeviceNotNamed):
+        devices.available("tpu")
+
+
+def _properties(device):
+    held = devices.properties(device)
+    assert type(held) is devices.DeviceProperties and held.device == nt.Device(devices.gpu_backend(), device)
+    assert held.target == devices.target_name() and held.facts
+    devices.select(device)
+    assert devices.properties().device == held.device and devices.properties().facts == held.facts
+    assert all(type(value) in (int, bool) for value in held.facts.values())
+    assert all(type(why) is str and why for why in held.refused.values())
+
+
+def _device_properties(device):
+    held = devices.DeviceProperties(device=nt.Device("cuda", 1), target="cuda-70", facts={"unified_memory": False},
+                                    documented={}, refused={"a": "not answered"})
+    assert held.unified_memory_limit() is None and held.refused == {"a": "not answered"}
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        held.target = "cuda-80"
+    read = devices.properties(device)
+    for mapping in (read.facts, read.documented, read.refused):
+        with pytest.raises(TypeError):
+            mapping["new"] = 1
+    unified = devices.gpu_backend() == "metal"
+    for key in ("working_set_bytes", "max_buffer_bytes"):
+        assert read.unified_memory_limit(key) == (devices.unified_memory_limit(key) if unified else None)
+
+
+_DEVICE = tuple(DoorInfo.contract("nbxtensor.device", name, check, requires_device=True) for name, check in (
+    ("count", _device_count), ("current", _device_current), ("select", _selects(devices.select)),
+    ("select_for_launch", _selects(devices.select_for_launch)),
+    ("synchronize", _waits(lambda device: devices.synchronize())), ("drain", _waits(devices.drain)),
+    ("mem_info", _mem_info), ("most_free", _most_free), ("target_name", _target_name),
+    ("declare_target", _declare_target), ("unified_memory_limit", _unified_limit), ("gpu_backend", _gpu_backend),
+    ("set_cpu_threads", _set_cpu_threads), ("set_fp64_support", _set_fp64_support),
+    ("backend_kernels_read_data_ptr", _kernels_read_address), ("device_label", _device_label),
+    ("invalidate_device_cache", _invalidate_cache), ("is_apple_silicon", _apple_silicon),
+    ("cpu_backend_installed", _cpu_backend_installed), ("prewarm_compiler", _prewarm_compiler),
+    ("device_facts", _device_facts), ("device_files", _device_files), ("install_help", _install_help),
+    ("cpu_backend", _cpu_backend), ("metal_backend", _metal_backend), ("backend_floor", _backend_floor),
+    ("level_zero", _level_zero), ("device_names", _device_names), ("process_memory", _process_memory),
+    ("device_measure", _device_measure), ("install_metal", _install_metal), ("runtime", _runtime),
+    ("cpu_blas", _cpu_blas), ("host_measure", _host_measure), ("frozen_plan", _frozen_plan),
+    ("install_launcher", _install_launcher), ("release_device_context", _release_context),
+    ("available", _available), ("properties", _properties), ("DeviceProperties", _device_properties)))
+
+
+# ---- nbxtensor.inspect ----------------------------------------------------------------------------------------------
+def _shadow_devices(_device):
+    for refused in (0, -1):
+        with pytest.raises(ValueError):
+            inspect.enable_shadow_devices(refused)
+    with pytest.raises(inspect.DevicesVisible, match="visible"):
+        inspect.enable_shadow_devices(1)
+    if devices.gpu_backend() != "cuda":
+        return                                            # no variable hides an Apple GPU from a process
+    found = _child("import json, numpy as np, nbxtensor as nt\nfrom nbxtensor import device, inspect\n"
+                   "inspect.enable_shadow_devices(3)\ninspect.enable_shadow_devices(3)\n"
+                   "x = nt.Tensor.from_numpy(np.ones((4, 8), np.float32), device=0)\n"
+                   "y = x @ x.transpose(0, 1)\ndevice.select(2)\n"
+                   "print(json.dumps([device.count(), device.current(), list(y.shape)]))", CUDA_VISIBLE_DEVICES="")
+    assert found == [3, 2, [4, 4]]
+
+
+def _devices_visible(_device):
+    assert inspect.DevicesVisible.__bases__ == (RuntimeError,)
+    with pytest.raises(inspect.DevicesVisible, match=rf"^{devices.count()} device"):
+        inspect.enable_shadow_devices(2)
+
+
+def _allocation_bytes(device):
+    with inspect.shadowed_card(device=device, vmm_chunk_bytes=2 * _MIB):
+        held = nt.empty((3, 1 << 18), dtype=nt.DType.float32, device=device)
+        assert inspect.allocation_bytes(held) >= held.nbytes() == 3 * _MIB
+    pin = memory.pin_host_buffer(np.ones(5000, np.uint8))
+    try:
+        assert inspect.allocation_bytes(pin) == pin.nbytes >= 5000
+    finally:
+        memory.unpin_host_buffer(pin)
+    for refused in (0x1000, True, "a tensor", None):
+        with pytest.raises(TypeError, match="Tensor or HostPin"):
+            inspect.allocation_bytes(refused)
+
+
+def _host_values(device):
+    for name in ("float16", "bfloat16", "float32"):
+        values = np.arange(-6, 6, dtype=np.float32).reshape(3, 4)
+        found = inspect.host_values(_on(device, values).to(name).transpose(0, 1))
+        assert found.dtype == np.float32 and np.array_equal(found, values.T.ravel())
+    pairs = np.array([1 + 2j, -3 + 0.5j], np.complex64)
+    assert inspect.host_values(_on(device, pairs)).tolist() == [1.0, 2.0, -3.0, 0.5]
+
+
+def _miss_copy(_device):
+    found = inspect.measure_miss_copy(1 << 20, 2, (1, 4), (4,), 8)
+    assert set(found) == {"block", "warps", "gbps", "grid"} and set(found["grid"]) == {"1x4", "4x4"}
+    assert min(found["grid"].values()) > 0 and found["gbps"] == max(found["grid"].values())
+    assert found["gbps"] == found["grid"][f"{found['block']}x{found['warps']}"]
+
+
+def _vmm_granularity(device):
+    found = inspect.vmm_granularity(device)
+    if devices.gpu_backend() == "cuda":
+        assert type(found) is int and found >= 64 << 10 and found & (found - 1) == 0
+    else:
+        assert found is None
+
+
+def _first_replay(device):
+    replay, whole = inspect.first_vmm_replay(device)
+    assert 0 < replay < whole
+
+
+def _vmm_chunk(device):
+    granularity = inspect.vmm_granularity(device) or 2 * _MIB
+    chunk, times = inspect.measure_vmm_chunk(device, granularity, (), 1, off_first=1.5)
+    assert chunk is None and times == {0: [1.5]}
+    chunk, times = inspect.measure_vmm_chunk(device, granularity, (), 1)
+    assert chunk is None and list(times) == [0] and len(times[0]) == 1 and times[0][0] > 0
+
+
+def _shadowed_card(device):
+    before = memory.bytes_in_use(device), memory.pool_cached_bytes(device)
+    with inspect.shadowed_card(live_bytes={device: 3 << 30}, cached_bytes={device: 1 << 30}) as shown:
+        assert shown == 0 and (memory.bytes_in_use(device), memory.pool_cached_bytes(device)) == (3 << 30, 1 << 30)
+    assert (memory.bytes_in_use(device), memory.pool_cached_bytes(device)) == before
+    with pytest.raises(KeyError, match="left early"):
+        with inspect.shadowed_card(device=device, vmm_chunk_bytes=2 * _MIB) as shown:
+            assert shown == device
+            start = memory.bytes_in_use(device)
+            held = nt.empty((64, 1 << 18), dtype=nt.DType.float32, device=device)
+            assert memory.bytes_in_use(device) >= start + held.nbytes()
+            raise KeyError("left early")
+    assert (memory.bytes_in_use(device), memory.pool_cached_bytes(device)) == before
+
+
+def _without_pool(device):
+    before = memory.pool_enabled()
+    with inspect.without_pool():
+        assert memory.pool_enabled() is False
+        cached = memory.pool_cached_bytes(device)
+        held = nt.empty((16, 1 << 18), dtype=nt.DType.float32, device=device)
+        del held
+        assert memory.pool_cached_bytes(device) == cached
+    with pytest.raises(KeyError, match="left early"):
+        with inspect.without_pool():
+            raise KeyError("left early")
+    assert memory.pool_enabled() is before
+
+
+_INSPECT = tuple(DoorInfo.contract("nbxtensor.inspect", name, check, requires_device=True) for name, check in (
+    ("DevicesVisible", _devices_visible), ("allocation_bytes", _allocation_bytes),
+    ("enable_shadow_devices", _shadow_devices), ("first_vmm_replay", _first_replay), ("host_values", _host_values),
+    ("measure_miss_copy", _miss_copy), ("measure_vmm_chunk", _vmm_chunk), ("shadowed_card", _shadowed_card),
+    ("vmm_granularity", _vmm_granularity), ("without_pool", _without_pool)))
+
+
+TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + (
     DoorInfo.contract("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
     DoorInfo.contract("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
 )
