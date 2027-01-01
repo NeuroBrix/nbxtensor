@@ -7,13 +7,26 @@ import pytest
 
 import nbxtensor as nt
 from nbxtensor import DType
-from nbxtensor.backend import capabilities, launcher
+from nbxtensor.backend import capabilities, device_facts, launcher
+
+
+def _carries_fp64():
+    """What this machine's backend answers; a machine with no card computes its doubles on the host."""
+    try:
+        return device_facts.kernels_carry_fp64()
+    except Exception:  # noqa: BLE001
+        return True
+
+
+#: a cell of doubles is for a backend whose kernels compute them (Metal's do not)
+doubles = pytest.mark.skipif(not _carries_fp64(), reason="this backend's kernels carry no float64")
+DTYPES = ["float16", "float32", pytest.param("float64", marks=doubles)]
 
 
 @pytest.fixture(autouse=True)
 def _declared():
     held = capabilities._BACKEND_HAS_FP64
-    capabilities.set_backend_has_fp64(True)
+    capabilities.set_backend_has_fp64(_carries_fp64())
     yield
     capabilities._BACKEND_HAS_FP64 = held
 
@@ -35,7 +48,7 @@ def test_a_number_over_a_tensor():
     _is(1e5 / _t([3.0], "float16"), [33312.0], DType.float16)          # the reciprocal's rounding, as torch's operator
 
 
-@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("dtype", DTYPES)
 def test_a_number_and_a_tensor_of_no_dimension_keep_their_sides(dtype):
     x = _t(4.0, dtype)
     want = DType[dtype] if hasattr(DType, "__getitem__") else getattr(DType, dtype)
@@ -133,7 +146,7 @@ def test_a_negative_whole_power():
         nt.pow(_t([True], "bool"), _t([True], "bool"))
 
 
-@pytest.mark.parametrize("dtype", ["float16", "float32", "float64"])
+@pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("scalar", [False, True])
 def test_a_tiny_negative_over_one_is_minus_one(dtype, scalar):
     one = 1.0 if scalar else _t([1.0], dtype)
@@ -269,6 +282,7 @@ def test_a_quotient_toward_zero_by_a_number_whose_inverse_passes_fp32(first_laun
     _is(nt.div(_t([3.0, -2.0]), 1e-39, rounding_mode="trunc"), [math.inf, -math.inf], DType.float32)
 
 
+@doubles
 def test_a_number_past_fp32_beside_doubles_stays_itself():
     _is(nt.mul(_t([2.0], "float64"), 1e39), [2e39], DType.float64)
     _is(nt.div(_t([2e39], "float64"), 1e39), [2.0], DType.float64)

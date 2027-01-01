@@ -210,9 +210,9 @@ def release_operation_caches(device=None) -> int:
     the driver got back.
 
     Waits for the card's kernels, forgets the attention masks (a causal mask of 32768 tokens in float16 is 2 GiB), the
-    widened rotary tables and the experts' address tables, then `return_to_driver`. The next call that needs one builds
-    it again, with the same bytes. The launches replayed for single operations point into the masks: they are dropped
-    on every card and recorded again at their next call, no kernel compiled again.
+    widened rotary tables, the experts' address tables and the bench's flush scratch, then `return_to_driver`. The next
+    call that needs one builds it again, with the same bytes. The launches replayed for single operations point into the
+    masks: they are dropped on every card and recorded again at their next call, no kernel compiled again.
 
     Kept: the context, the caller's tensors, every `FrozenPlan` and the masks or tables it reads (`retire` gives them
     back), the shape and stride arrays, the fault word, the random state, the pinned host memory. A "cpu" device is

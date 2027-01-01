@@ -5,15 +5,19 @@ COMPUTES, where the narrower float is another dtype's branch and fp64 has its ow
 fp32 whatever it loads (matrix products, attention, norms, convolutions, quantised formats). A launch of a refused
 kernel over an fp64 element raises: its result would be an fp32 one under an fp64 name. The launcher asks at every
 binding (`backend/launcher.nbx_binder`); a kernel in neither set that narrows fails the library's own test.
+
+A backend may hold no float64 at all (Metal): its compiler spells fp64 as fp32 and says nothing, so that a launch reads
+two halves of each element as two numbers. There every launch over fp64 elements is refused (`refuse_without_fp64`).
 """
 from __future__ import annotations
 
 COMPUTES = frozenset("""
     add.scalar_dev argmin atan2 atan2.atan atan2.unit celu.forward copy cummax.scan_part_max
     cummin.scan_part_min cumsum.scan_part_sum cumsum.scan_part_sum_abc div.scalar_dev elu.forward
-    floor.round_forward floor.round_half_even floor_divide.of_floats floor_divide.scalar gelu.forward glu.forward
+    floor.of_subnormals floor.round_forward floor.round_half_even floor.whole_above floor.whole_below
+    floor_divide.of_floats floor_divide.scalar gelu.forward glu.forward
     log10.forward log_sigmoid.forward max_reduce min_reduce mish.forward mul.scalar_dev pow.forward remainder.forward remainder.of_floats
-    remainder.scalar rsqrt.forward selu.forward softplus.forward std.dim strided_copy.nd tan.forward tanh.forward trace
+    remainder.scalar remainder.signed_zero rsqrt.forward selu.forward softplus.forward std.dim strided_copy.nd tan.forward tanh.forward trace
     trunc_divide.scalar
 """.split())
 
@@ -55,7 +59,7 @@ REFUSES = frozenset("""
 
 
 class Fp64Refused(RuntimeError):
-    """A kernel that computes in fp32 was launched over float64 elements."""
+    """A kernel that computes in fp32, or any kernel of a backend without float64, was launched over float64 elements."""
 
 
 def refuse_narrowing(kernel) -> None:
@@ -69,3 +73,23 @@ def refuse_narrowing(kernel) -> None:
         raise Fp64Refused(
             f"ZERO FALLBACK: kernel {name!r} computes in fp32 and was given float64 elements: the result would be an "
             f"fp32 one stored as float64. Cast the operands to float32 if that is what is meant.")
+
+
+def refuse_without_fp64(kernel, specialization) -> None:
+    """Raise `Fp64Refused` when a launch bound to `specialization` reads or writes float64 elements on a backend whose
+    kernels hold none: what was declared of it (`set_backend_has_fp64`), else its own fact (`kernels_carry_fp64`)."""
+    if not any(entry[0] == "*fp64" for entry in specialization):
+        return
+    from nbxtensor.backend import capabilities, device_facts, runtime
+    carried = capabilities._BACKEND_HAS_FP64
+    if device_facts.kernels_carry_fp64() if carried is None else carried:
+        return
+    from nbxtensor._impl.kernel_identity import KernelNameMissing, name_of
+    try:
+        name = name_of(kernel)
+    except KernelNameMissing:
+        name = kernel.__name__
+    raise Fp64Refused(
+        f"ZERO FALLBACK: kernel {name!r} was given float64 elements and the kernels of backend "
+        f"{runtime.gpu_backend()!r} hold none: they would be read as float32 in silence. Cast the operands to float32 "
+        f"on the host if that is what is meant.")

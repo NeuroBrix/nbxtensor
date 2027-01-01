@@ -29,8 +29,8 @@ from nbxtensor.tuning import reset_run_caches
 
 __all__ = [
     "KERNEL", "MEMCPY", "MEMSET", "SETDEV", "SYNC", "BOUND", "H2D", "STATE", "plan_of", "drop_plan",
-    "arm_launch_recorder", "install_seams", "FrozenPlan", "heap_copy", "copy_into", "measure", "room_for", "slabs",
-    "record", "retire", "head_values", "values_sha256", "carved_from",
+    "arm_launch_recorder", "recording_suspended", "install_seams", "FrozenPlan", "heap_copy",
+    "copy_into", "measure", "room_for", "slabs", "record", "retire", "head_values", "values_sha256", "carved_from",
     "kept_by_live_plans",
 ]
 
@@ -263,6 +263,23 @@ def arm_launch_recorder(on: bool) -> None:
     """Record every launch the launcher makes as a KERNEL action of the open recording (`on`), or stop."""
     from nbxtensor.backend import launcher as _lnch
     _lnch.set_launch_recorder(_nbx_record if on else None)
+
+
+@contextmanager
+def recording_suspended():
+    """Nothing done inside is the open recording's: its launches, copies and synchronisations are not recorded, its
+    allocations are not carved from the plan's slab. For the sweep of a key met while recording
+    (`_impl.ops._configs._sweep`); without a recording open, nothing changes."""
+    was, census = STATE.recording, STATE.census_current
+    if was:
+        STATE.recording, STATE.census_current = False, None
+        arm_launch_recorder(False)
+    try:
+        yield
+    finally:
+        if was:
+            STATE.recording, STATE.census_current = True, census
+            arm_launch_recorder(True)
 
 
 def _recording_run_property(orig_run_prop):

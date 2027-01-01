@@ -805,7 +805,8 @@ def bytes_in_use(device_idx=None) -> int
     # Live bytes the allocator handed out on `device_idx` (None: every device).
 def bytes_peak(device_idx=None) -> int
     # The highest live bytes the allocator handed out on `device_idx` since its last `reset_bytes_peak` (None:
-    # the sum over every device).
+    # the sum over every device). What a runtime sweep allocated to choose a setting is not counted: it is given back
+    # before the launch that met the key returns.
 def reset_bytes_peak(device_idx=None) -> None
     # Restart `bytes_peak` from the live bytes on `device_idx` (None: every device).
 def pool_cached_bytes(device_idx=None) -> int
@@ -855,8 +856,8 @@ def release_operation_caches(device=None) -> int
     # Between two requests: what the operations keep on `device` (a `Device` or the runtime's ordinal; None: every card
     # this process holds memory on) from one call to the next, given back to the driver with the pool's free blocks;
     # the bytes the driver got back. It waits for the card's kernels, forgets the attention masks (a causal mask of
-    # 32768 tokens in float16 is 2 GiB), the widened rotary tables and the experts' address tables, then
-    # `return_to_driver`. Call it after a long request, before work that needs the memory; not between two tokens.
+    # 32768 tokens in float16 is 2 GiB), the widened rotary tables, the experts' address tables and the bench's flush
+    # scratch (`launcher.drop_bench_flush`), then `return_to_driver`. Call it after a long request, before work that needs the memory; not between two tokens.
     # Kept: the context, the caller's tensors, every `FrozenPlan` with the masks and tables it reads (`retire(plan)`
     # gives them back), the shape and stride arrays, the fault word, the random state (a seed given before still
     # holds), the pinned host memory. The next call that needs a mask builds it again, with the same bytes; the
@@ -1659,6 +1660,8 @@ class BlockRatchet(prefetcher: LayerPrefetcher, host_blocks: Mapping[int, Mappin
 class DeviceAllocator   # one device's allocator: its pool, its streams, what it holds and what it gives back
 class AllocatorInterceptor
     # What stands in front of the allocator's five device operations (allocate, free, copy, set, synchronise) while installed.
+    # `unmeasured` is above 0 while a runtime sweep runs (`memory.slab.unmeasured`): one that counts an operation's
+    # memory leaves out what is allocated then
 DeviceAllocator.pool_cached_bytes(device_idx=None) -> int   # bytes parked in the pool's free blocks (None: every device)
 DeviceAllocator.pool_enabled() -> bool                      # freed blocks parked rather than returned (NBX_ALLOC_POOL)
 DeviceAllocator.pool_stats() -> dict                        # a copy of the pool's counters (hits, miss, flushes, evictions)
@@ -2107,9 +2110,9 @@ def forget_device(dev: int) -> None
     # address
 def unmeasured()
     # Allocations made inside are not the measured run's: a runtime sweep (`ops._configs.run_with_notice`) allocates
-    # its candidates and its screening copies, frees them before it returns and releases them to the driver
-    # (`backend.launcher.screen_configs`), and allocates `do_bench`'s flush scratch at the device's first bench, kept
-    # for the process's life and never the step's
+    # its candidates, its screening copies and `do_bench`'s flush scratch, and gives all of them back to the driver
+    # before the launch it was for returns. None is carved from a slab in force; any interceptor in force reads the
+    # scope in its `unmeasured`
 ```
 
 `nbxtensor.memory.step_stabilizer` - a decoding sequence's step slab, stabilized over its first runs
@@ -2507,6 +2510,10 @@ STATE                       # the recording interceptor (allocator copies/sets/s
 STATE.site_of(filename) -> bool   # the caller's predicate: which stack frame names where a recording broke
 install_seams() -> None    # once: Triton's launch property, the allocator interceptor, Tensor.item's guard
 arm_launch_recorder(on: bool) -> None
+recording_suspended()      # a context: nothing done inside belongs to the recording open, neither its launches, copies and
+                           # synchronisations nor its allocations; without one, nothing changes. A key met while recording
+                           # is swept inside it, then launched once under the recording:
+                           # `with frozen_plan.recording_suspended(): ...`
 KERNEL, MEMCPY, MEMSET, SETDEV, SYNC, H2D   # the action tags
 BOUND                       # a KERNEL action the driver resolved once (`prepare_launch`): the direct replay's, never recorded
 class FrozenPlan(records, slab, arena_list, input_slots, scan_limit=None, extra_scan=(), scan_slots=None)
@@ -3357,6 +3364,11 @@ deviation or a running sum over float64 elements is computed in float64, the num
 compute in fp32: launched over float64 elements they raise `Fp64Refused` and name the kernel, where they stored an fp32
 result as float64.
 
+On a backend whose kernels hold no float64 (Metal), every launch that reads or writes float64 elements raises
+`Fp64Refused` and names the kernel and the backend: the elements are never narrowed in silence. What only moves them
+(`contiguous`, `clone`, `copy_`, a write by index between tensors of one dtype, float64 or complex128) moves their 64 bits and is right there too;
+compute them on the host (`nbxtensor.host_ops`) or cast them to float32 before they are placed.
+
 ## 9. Additional public modules
 
 
@@ -4066,6 +4078,11 @@ def drop_device_buffers(device_idx: Optional[int] = None) -> None
     # What the launcher keeps in one device's memory (None: every device's) forgotten, its context being gone: the bench
     # flush scratch, and the op plans. Called by `DeviceAllocator.retire_device`. No compiled kernel is touched:
     # `launcher.drop_device_buffers(0)`
+def drop_bench_flush(device_idx: Optional[int] = None) -> None
+    # The scratch `do_bench` fills to flush the device's last-level cache, forgotten on `device_idx` (None: on every
+    # device); the next bench there makes it again. The compiled kernels and the op plans stay. Its memory goes to the
+    # pool: `memory.release_cached` gives it to the driver. A runtime sweep does both at its end; to call after benches
+    # of your own, as `memory.release_operation_caches` does: `launcher.drop_bench_flush(0)`
 def drop_op_plans() -> None
     # Drop every native op plan with what goes with them: the buffers they keep alive and the memo of calls that gave
     # no plan
@@ -4085,8 +4102,9 @@ def bench_flush_bytes() -> int
     # The bench flush's size in bytes: `BENCH_FLUSH_CACHE_MULTIPLE` times the last-level cache the device file in
     # force states (with no device file in force, the library's generic entry `device_files.unbound`)
 def bench_flush_to_allocate() -> int
-    # What the next `do_bench` on the current device allocates for its flush: 0 once the device holds its scratch at
-    # the size in force, else `bench_flush_bytes()`
+    # What the next `do_bench` on the current device allocates for its flush: 0 while the device holds its scratch at
+    # the size in force (from one bench to the next, until `drop_bench_flush` or the end of a runtime sweep), else
+    # `bench_flush_bytes()`
 def timer() -> str   # How a time is taken, as a certificate states it
 def driver_identity() -> str
     # The backend and its driver's version (`Driver.version`), as one text: what a fact proven on this device was
@@ -4486,7 +4504,7 @@ Which door gives memory back, from the lightest to the whole device:
 | Door | When to call it | What remains | What it costs |
 |---|---|---|---|
 | `memory.release_cached(device)`, `memory.return_to_driver(dev)` | another process, or an allocation of another size, needs the free memory the pool keeps parked; `return_to_driver` gives the expandable range's free chunks too | every tensor, every cache of the library | the next allocations ask the driver again |
-| `memory.release_operation_caches(device)` | between two requests, after a long one: its attention masks are no longer wanted | the context, the caller's tensors, the frozen plans and what they read, the shape arrays, the fault word, the random state | a wait for the card's kernels; the next call builds its mask again and records its launches again |
+| `memory.release_operation_caches(device)` | between two requests, after a long one: its attention masks, or the scratch of a bench, are no longer wanted | the context, the caller's tensors, the frozen plans and what they read, the shape arrays, the fault word, the random state | a wait for the card's kernels; the next call builds its mask again and records its launches again |
 | `memory.release_weights(table)` | a model is unloaded | the context, the other tables, the caches of the operations | the weights are loaded again at the next use |
 | `device_context.release_device_context(index)` | the process is done with the device, and does not exit at once | nothing on that device: every tensor there is dead, a frozen plan recorded before refuses to replay. Where no context can be given back (Metal, a backend without a reset): every live tensor and every table, only the free blocks and the pinned host buffers go | a new context, every kernel loaded again, the weights loaded again, the plans recorded again |
 

@@ -109,6 +109,7 @@ _OPERATION_RELEASES = (
     ("nbxtensor._impl.ops.elementwise_wrappers", "clear_bias_caches"),
     ("nbxtensor._impl.ops.elementwise_wrappers", "_drop_rope_tables"),
     ("nbxtensor.memory.pointer_tables", "_release_tables_on"),
+    ("nbxtensor.backend.launcher", "drop_bench_flush"),                      # the bench's scratch: the next bench's
 )
 
 

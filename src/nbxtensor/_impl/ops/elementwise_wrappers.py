@@ -662,10 +662,14 @@ def _rounded_divide(a, b, floor):
         floor_divide_forward_kernel, floor_divide_scalar_kernel, trunc_divide_scalar_kernel)
     if not floor and isinstance(a, Tensor) and isinstance(b, (int, float)) and b and kind(canonical_name(dtype)) != "bool":
         a = a.to(dtype).contiguous()
+        number = _core._operand(a, b) or b
+        inverse = 1.0 / number
+        if dtype != DType.float64 and 0 < abs(inverse) < 2.0 ** -126:        # a fp32 subnormal: zero on an Apple GPU
+            return trunc_wrapper(div(a.to(DType.float32), number)).to(dtype)
         set_device(a)
         output, n = _nt.empty_like(a), a.numel()
         if n:
-            trunc_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, 1.0 / (_core._operand(a, b) or b)), **_ew_meta(n))
+            trunc_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, inverse), **_ew_meta(n))
         return output
     if not floor:
         return trunc_wrapper(div(a, b))

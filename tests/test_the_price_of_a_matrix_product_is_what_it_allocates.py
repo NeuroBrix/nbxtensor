@@ -109,7 +109,7 @@ def made_on_the_host(monkeypatch):
     for kernel in ("matmul_kernel", "addmm_kernel", "addmv_kernel"):
         monkeypatch.setattr(W, kernel, _Unlaunched())
     for kernel in ("gemv_vec_kernel", "gemv_rows_kernel"):
-        monkeypatch.setattr(W, kernel, _Unlaunched())
+        monkeypatch.setattr(W._gemv_vec, kernel, _Unlaunched())
     tile = types.SimpleNamespace(kwargs={"BLOCK_N": 8, "BLOCK_K": 8}, num_warps=1, num_stages=1)
     monkeypatch.setattr(W, "certified_config", lambda *_a: tile)
     monkeypatch.setattr(W, "set_device", lambda *_a: None)

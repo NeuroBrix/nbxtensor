@@ -51,7 +51,7 @@ __all__ = [
     "ScreenedOut", "Unscreened", "screened_out", "adjudicated", "unscreened", "clear_screened", "SCREEN_WINDOWS",
     "screen_windows_of", "configs_agreeing_with_oracle", "set_screen_oracle", "BENCH_FLUSH_CACHE_MULTIPLE",
     "BenchFlushUndeclared", "bench_flush_bytes", "bench_flush_to_allocate", "bench_would_swap",
-    "autotune_shape_key", "native_replay_allowed", "screen_configs", "install", "do_bench", "timer",
+    "autotune_shape_key", "native_replay_allowed", "screen_configs", "install", "do_bench", "timer", "drop_bench_flush",
     "CandidateOverTimeBudget",
     "CudaCompiledKernel", "driver", "driver_identity",
 ]
@@ -63,7 +63,7 @@ import struct
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 import logging
 from nbxtensor import errors as _errors
-from nbxtensor._impl.fp64 import refuse_narrowing as _refuse_narrowing
+from nbxtensor._impl.fp64 import refuse_narrowing as _refuse_narrowing, refuse_without_fp64 as _refuse_without_fp64
 from nbxtensor._impl.kernel_identity import name_of as _name_of
 _log = logging.getLogger(__name__)
 
@@ -1365,13 +1365,19 @@ def drop_op_plans() -> None:
     _OP_NO_PLAN_TRIES.clear()
 
 
+def drop_bench_flush(device_idx: Optional[int] = None) -> None:
+    """Forget the bench's flush scratch of one device (None: of every device); the next bench there makes it again. The
+    compiled kernels and the op plans stay."""
+    with _BENCH_FLUSH_LOCK:
+        for device in [d for d in _BENCH_FLUSH if device_idx is None or d == int(device_idx)]:
+            del _BENCH_FLUSH[device]
+
+
 def drop_device_buffers(device_idx: Optional[int] = None) -> None:
     """Forget what the launcher keeps in the memory of one device (None: of every device) when its context is gone: the
     bench flush scratch, and the op plans, whose arguments are addresses (every device's: a plan names no device, and
     the next call makes it again). No compiled kernel is touched (`reset_caches`)."""
-    with _BENCH_FLUSH_LOCK:
-        for device in [d for d in _BENCH_FLUSH if device_idx is None or d == int(device_idx)]:
-            del _BENCH_FLUSH[device]
+    drop_bench_flush(device_idx)
     drop_op_plans()
 
 
@@ -1393,8 +1399,7 @@ def reset_caches() -> None:
     """
     global _TARGET, _METAL_RT
     _binders.clear()
-    with _BENCH_FLUSH_LOCK:
-        _BENCH_FLUSH.clear()
+    drop_bench_flush()
     _OPTION_DEFAULTS.clear()
     _PTR_TY.clear()
     _TARGET = None
@@ -1588,6 +1593,7 @@ def _bind(kernel, args, kwargs) -> tuple:
         # the backend's own default (`ops/ew_tile.stated_stages`, the same answer the proof keys the tile by)
         kwargs["num_stages"] = stated_stages(kwargs)
     bound_args, specialization, options = nbx_binder(kernel, args, kwargs)
+    _refuse_without_fp64(kernel, specialization)
     return kwargs, bound_args, specialization, options
 
 
@@ -3169,10 +3175,11 @@ def _largest_agreement(results, buffers):
 #: whatever the policy, at a cost still far below upstream Triton's fixed 256 MiB on every card but the largest.
 BENCH_FLUSH_CACHE_MULTIPLE = 2
 
-#: device ordinal -> the one flush scratch `do_bench` fills there, allocated at the device's first bench and kept for
-#: the device context's life: every sweep reuses it (it was allocated and zero-filled anew on every call). A pointer of
-#: the context that allocated it: `drop_device_buffers` (a device retired) drops its entry, `reset_caches` (a runtime
-#: replaced) every one.
+#: device ordinal -> the one flush scratch `do_bench` fills there, allocated at the device's first bench and reused
+#: by every one after it (it was allocated and zero-filled anew on every call): from key to key in a certification, which
+#: benches one key after another; to the end of the sweep in a run that tunes a key it meets (`_configs._sweep`), where
+#: it is not the caller's memory. A pointer of the context that allocated it: `drop_device_buffers` (a device retired)
+#: drops its entry, `reset_caches` (a runtime replaced) every one.
 _BENCH_FLUSH: dict = {}
 #: held while a device's scratch is created, so two threads at its first bench allocate it once
 _BENCH_FLUSH_LOCK = threading.Lock()
@@ -3342,7 +3349,7 @@ def screen_configs(tuner, configs, key, meta=None, record_key=None):
     """Screen a key's candidates, then RELEASE what the sweep cached.
 
     A sweep allocates the candidates' own buffers (the bench flush scratch is
-    allocated once per device and kept). The allocator pool retains freed blocks by
+    the whole sweep's, `drop_bench_flush`). The allocator pool retains freed blocks by
     design, and its release path is flush-on-OOM - which never runs on unified
     memory, because the OS KILLS the process instead of returning an allocation
     failure. So one key's sweep leaves its blocks resident and the next key

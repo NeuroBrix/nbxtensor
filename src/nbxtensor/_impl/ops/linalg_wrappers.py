@@ -26,7 +26,7 @@ from nbxtensor._impl.ops.operand_layout import a_few_rows_copy as _a_few_rows_co
 from nbxtensor._impl.ops._configs import matrix_unit_mm_tile as _matrix_unit_mm_tile
 from nbxtensor._impl.ops._configs import largest_tile_within_smem as _largest_tile_within_smem
 from nbxtensor._impl.ops._configs import certified_config
-from nbxtensor._impl.ops.gemv_vec import gemv_rows_kernel, gemv_vec_kernel
+from nbxtensor._impl.ops import gemv_vec as _gemv_vec
 from nbxtensor.ops.launch_observer import launch_observer
 from nbxtensor.quant.quantized_tensor import QuantizedTensor
 from nbxtensor.backend import launcher as _nbx_launcher
@@ -1331,12 +1331,12 @@ def _gemv_rows_config(mat, vec, out, n_bucket, k_bucket):
     row's, which the GEMV launches when the key has no tile yet."""
     probe = (mat, vec, out, *mat.shape, n_bucket, k_bucket,
              mat.stride(0), mat.stride(1), vec.stride(0), out.stride(0))
-    cfg = certified_config(gemv_vec_kernel, probe, {})
+    cfg = certified_config(_gemv_vec.gemv_vec_kernel, probe, {})
     if cfg is None:
         _launch_gemv(mat, vec, out, n_bucket, k_bucket)    # the GEMV sweeps its key (row 0, as at one row) and keeps it
-        cfg = certified_config(gemv_vec_kernel, probe, {})
+        cfg = certified_config(_gemv_vec.gemv_vec_kernel, probe, {})
         if cfg is None and launch_observer().active():
-            cfg = gemv_vec_kernel.configs[0]    # an observed run sweeps nothing: its key is recorded, any tile stands for the launch it does not make
+            cfg = _gemv_vec.gemv_vec_kernel.configs[0]    # an observed run sweeps nothing: its key is recorded, any tile stands for the launch it does not make
         if cfg is None:
             raise RuntimeError(f"ZERO FALLBACK: the GEMV left no configuration for its key (N={mat.shape[0]}, K={mat.shape[1]}) "
                                f"after its sweep; the rows kernel takes the GEMV's tile and has none to take")
@@ -1347,7 +1347,7 @@ def _launch_gemv_rows(mat, vecs, out, cfg) -> None:
     """One launch of `gemv_rows_kernel` at the GEMV's tile `cfg`, its operands laid out (`gemv_rows_wrapper`)."""
     N, K = mat.shape
     block_n = int(cfg.kwargs["BLOCK_N"])
-    gemv_rows_kernel[(triton.cdiv(N, block_n),)](
+    _gemv_vec.gemv_rows_kernel[(triton.cdiv(N, block_n),)](
         mat, vecs, out,
         N, K,
         mat.stride(0), mat.stride(1),
@@ -1361,7 +1361,7 @@ def _launch_gemv_rows(mat, vecs, out, cfg) -> None:
 def _launch_gemv(mat, vec, out, n_bucket, k_bucket) -> None:
     """One launch of the GEMV kernel, its operands laid out (`mv_wrapper`)."""
     N, K = mat.shape
-    gemv_vec_kernel[lambda META: (triton.cdiv(N, META['BLOCK_N']),)](
+    _gemv_vec.gemv_vec_kernel[lambda META: (triton.cdiv(N, META['BLOCK_N']),)](
         mat, vec, out,
         N, K, n_bucket, k_bucket,
         mat.stride(0), mat.stride(1),

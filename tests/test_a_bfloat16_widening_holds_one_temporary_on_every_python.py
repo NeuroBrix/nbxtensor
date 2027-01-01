@@ -2,6 +2,9 @@
 numpy no longer elides the temporary of `(bits.astype(np.uint32) << 16)`, so the host peak of a bfloat16 -> float16
 conversion was two temporaries there and one on 3.12, and a caller pricing one (a weight load on a unified-memory
 card) was short by the source's size times two.
+The values are numpy's, but a NaN's: what a cast makes of a signalling NaN is the processor's affair (numpy's quiets it
+on one machine and not on another), and the library's is stated: it stays a NaN, its sign and its payload's bits kept in
+place.
 What this test would do if the code were wrong: the peak traced by tracemalloc reaches two temporaries on 3.14+ (red
 there); a value off by a bit pattern (the numpy oracle disagrees: red everywhere). Card-less: host arrays only."""
 import tracemalloc
@@ -53,7 +56,10 @@ def test_the_widened_values_are_the_patterns_top_halves():
     ref = _oracle_f32(b)
     np.testing.assert_array_equal(C.bf16_bits_to_f32(b)[:4096].view(np.uint32), ref.view(np.uint32))
     with np.errstate(over="ignore"):
-        want16 = ref.astype(np.float16)
-    np.testing.assert_array_equal(C.bf16_bits_to_f16(b)[:4096].view(np.uint16), want16.view(np.uint16))
+        want16 = ref.astype(np.float16).view(np.uint16)
+    nan, bits = np.isnan(ref), b[:4096].astype(np.uint32) << 16
+    want16[nan] = ((bits >> 16) & 0x8000 | 0x7C00 | (bits >> 13) & 0x3FF)[nan]
+    assert nan.any() and np.isnan(want16.view(np.float16)[nan]).all()
+    np.testing.assert_array_equal(C.bf16_bits_to_f16(b)[:4096].view(np.uint16), want16)
     finite = ref[~np.isnan(ref)]
     assert C.bf16_abs_max(b[:4096]) == float(np.abs(finite).max())
