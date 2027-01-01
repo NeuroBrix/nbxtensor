@@ -2,7 +2,7 @@
 direct reader of safetensors files (`read_safetensors`: positioned reads, never a mapping, through a page-locked
 staging ring to a card), a stored constant's bytes as a host array (`constant_array`, `archived_storage`,
 `read_stored_constants`), host tensors placed on a card with no host copy (`place_host_tensors`), the tensors of a
-`torch.save` file read without running it (`read_pickled_tensors`). Resolved at first use: importing opens no
+pickled checkpoint read without running it (`read_pickled_tensors`). Resolved at first use: importing opens no
 runtime."""
 from nbxtensor._lazy import attach
 
@@ -20,6 +20,8 @@ _NAMES = {"Reader": "nbxtensor.io.reader", "Growth": "nbxtensor.io.reader",
           "place_held": "nbxtensor.io.safetensors", "place_host_tensors": "nbxtensor.io.safetensors",
           "convert_into": "nbxtensor.io.safetensors",
           "convert_workspace_bytes": "nbxtensor.io.safetensors",
+          **{n: "nbxtensor.io.safetensors" for n in ("ShardRef", "ShardConcat", "ShardStack", "concat_shards",
+                                                     "stack_shards")},
           "read_safetensors": "nbxtensor.io.direct", "ShardLayout": "nbxtensor.io.direct",
           "coalesce": "nbxtensor.io.direct", "read_bound": "nbxtensor.io.direct",
           "convert_read_bound": "nbxtensor.io.direct",

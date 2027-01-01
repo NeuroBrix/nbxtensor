@@ -1,6 +1,6 @@
-"""torch.nn.functional's names (`nbxtensor.nn.functional.gelu`, `layer_norm`, `scaled_dot_product_attention`, ...): each
-one call of the op map, with torch.nn.functional's arguments (names, order, defaults). `inplace=True`, a `generator`
-and the legacy `size_average` / `reduce` arguments are refused by name, never ignored. The names torch also keeps at its
+"""The functions of a network's layers (`nbxtensor.nn.functional.gelu`, `layer_norm`, `scaled_dot_product_attention`, ...): each
+one call of the op map. `inplace=True`, a `generator`
+and the legacy `size_average` / `reduce` arguments are refused by name, never ignored. The names also kept at the
 top level with the same arguments (`conv2d`, `pad`, `pixel_shuffle`, ...) are the top-level functions themselves."""
 from __future__ import annotations
 
@@ -88,8 +88,8 @@ def celu(input, alpha=1.0, inplace=False):
 
 
 def selu(input, inplace=False):
-    """The scaled exponential linear unit, its published constants (op `selu`). Takes a real floating tensor; an integer or
-    bool one is a TypeError."""
+    """The scaled exponential linear unit, scale 1.0507009873554805 and alpha 1.6732632423543772 (op `selu`). Takes a real
+    floating tensor; an integer or bool one is a TypeError."""
     _refuse("nn.functional.selu", inplace=inplace)
     return _op("selu")(input)
 
@@ -142,7 +142,7 @@ def glu(input, dim=-1):
 
 def softmax(input, dim=None, _stacklevel=3, dtype=None):
     """exp(input) / sum(exp(input)) along `dim`, the input cast to `dtype` first when given (op `softmax`); `dim` is
-    required (torch's implicit choice is deprecated)."""
+    required (no axis is chosen for the caller)."""
     if dim is None:
         raise TypeError("nbxtensor.nn.functional.softmax: name the dim")
     if dtype is not None:
@@ -213,7 +213,7 @@ def linear(input, weight, bias=None, *, contract_half: bool = False):
 
 def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, scale_grad_by_freq=False, sparse=False):
     """The rows of `weight` at the indices `input` (op `embedding`); `max_norm` is refused. `padding_idx` only shapes
-    gradients in torch: the rows read are the same."""
+    gradients: the rows read are the same."""
     _refuse("nn.functional.embedding", max_norm=max_norm, scale_grad_by_freq=scale_grad_by_freq, sparse=sparse)
     if padding_idx is None:
         padding_idx = -1
@@ -242,7 +242,7 @@ def batch_norm(input, running_mean, running_var, weight=None, bias=None, trainin
 
 def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, epsilon=None, out_dtype=None):
     """`input` divided by the root mean square of its last axis, then scaled by `weight` (ops `rms_norm`, `ones`); `eps` None is
-    the input dtype's machine epsilon, as torch's. Normalising over more than the last axis is refused by name."""
+    the input dtype's machine epsilon. Normalising over more than the last axis is refused by name."""
     shape = (normalized_shape,) if isinstance(normalized_shape, int) else tuple(normalized_shape)
     if len(shape) != 1 or shape[0] != input.shape[-1]:
         raise NotImplementedError(f"nbxtensor.nn.functional.rms_norm: normalized_shape={tuple(shape)}; the library "
@@ -331,8 +331,9 @@ def max_pool3d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode
 
 def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corners=None, recompute_scale_factor=None,
                 antialias=False):
-    """`input` resampled to `size` or by `scale_factor` in `mode` (op `interpolate`); `recompute_scale_factor` and
-    `antialias` are refused."""
+    """`input` resampled to `size` or by `scale_factor`, whole or fractional, in `mode`: "nearest" and "nearest-exact"
+    ([N, C, L], [N, C, H, W], [N, C, D, H, W]), "linear" ([N, C, L]), "bilinear" ([N, C, H, W]) (op `interpolate`);
+    `recompute_scale_factor` and `antialias` are refused."""
     _refuse("nn.functional.interpolate", recompute_scale_factor=recompute_scale_factor, antialias=antialias)
     return _op("interpolate")(input, size, scale_factor, mode, align_corners)
 
@@ -349,17 +350,34 @@ def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1):
 
 # --- attention and losses ------------------------------------------------------------------------------------------
 
+def _attention_heads(query, key, value, enable_gqa):
+    """Refuse the head counts of an attention that do not go together: as many key and value heads as query heads, or,
+    under `enable_gqa`, a count the query heads are a whole multiple of."""
+    heads, key_heads, value_heads = query.shape[-3], key.shape[-3], value.shape[-3]
+    if heads == key_heads == value_heads:
+        return
+    name = f"scaled_dot_product_attention: {heads} query heads, {key_heads} key heads, {value_heads} value heads"
+    if key_heads != value_heads:
+        raise ValueError(f"{name}: the key and the value have the same heads")
+    if not enable_gqa:
+        raise ValueError(f"{name}: one key head serves several query heads only with enable_gqa=True")
+    if key_heads == 0 or heads % key_heads:
+        raise ValueError(f"{name}: the query heads are a whole multiple of the key heads")
+
+
 def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None,
-                                 enable_gqa=False, k_pre_transposed: bool | None = None, *,
+                                 enable_gqa=False, *, k_pre_transposed: bool | None = None,
                                  contract_half: bool = False):
     """softmax(query @ key.T * scale + mask) @ value, `scale` 1 / sqrt(head size) when None (op
-    `scaled_dot_product_attention`); `enable_gqa` is refused (repeat the key and value heads first). `attn_mask`:
-    optional additive floating-point bias, or a boolean mask where True attends and False hides (converted to 0 / -inf
-    like torch; integer masks are refused). `contract_half`: the output product's store width the caller decided
+    `scaled_dot_product_attention`), over (batch, heads, length, head size). `enable_gqa`: True lets each key and value
+    head serve a group of query heads, whose count is then a whole multiple of theirs; False refuses counts that
+    differ. `attn_mask`: optional additive floating-point bias, or a boolean mask where True attends and False hides (converted to 0 / -inf;
+    integer masks are refused). `contract_half`: the output product's store width the caller decided
     (False: conservative; the raw scores always are). `k_pre_transposed`: the layout of `key` the caller states, True for
     (..., head size, keys), False for (..., keys, head size); None says nothing, the layout is then read from the shapes
     and a square key as long as the query is refused."""
-    _refuse("nn.functional.scaled_dot_product_attention", enable_gqa=enable_gqa)
+    if len(query.shape) == len(key.shape) == len(value.shape) == 4:
+        _attention_heads(query, key, value, enable_gqa)
     contract_half = bool(contract_half)
     if k_pre_transposed is not None:
         k_pre_transposed = bool(k_pre_transposed)
@@ -385,6 +403,7 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
         and query._dtype == key._dtype == value._dtype
         # the plan key holds the shapes and not the layout: it serves the calls where nothing said and False are one
         and len(query._shape) == len(key._shape) == 4
+        and query._shape[1] == key._shape[1]                            # the native path shares no key head
         and key._shape[-1] == query._shape[-1]
         and (k_pre_transposed is False or key._shape[-2] != key._shape[-1])
     ):
@@ -412,11 +431,12 @@ def scaled_dot_product_attention(query, key, value, attn_mask=None, dropout_p=0.
             4, query._device_idx, int(query._dtype), shape_extra,
             [query, key, value],
             lambda: _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale,
-                                                        k_pre_transposed=k_pre_transposed,
+                                                        enable_gqa=enable_gqa, k_pre_transposed=k_pre_transposed,
                                                         contract_half=contract_half),
         )
     return _op("scaled_dot_product_attention")(query, key, value, attn_mask, dropout_p, is_causal, scale,
-                                               k_pre_transposed=k_pre_transposed, contract_half=contract_half)
+                                               enable_gqa=enable_gqa, k_pre_transposed=k_pre_transposed,
+                                               contract_half=contract_half)
 
 
 def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None):

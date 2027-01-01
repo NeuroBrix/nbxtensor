@@ -249,11 +249,12 @@ def matrix_unit_operands(a: DType, b: DType, M: int, unit: Optional[dict] = None
     return (ra, rb) if M >= min(int(r["block_m"]) for r in rows) else None
 
 
-def empty_product(M: int, N: int) -> bool:
-    """A product with no output row or no output column does no work: its wrapper returns the empty output before
-    any launch, so no key is formed for it (review 1249: an empty bmm formed an M-bucket-0 key the wrapper then swept at
-    run time). A zero CONTRACTED dimension still writes M x N values (zeros, or the bias) and keeps its launch."""
-    return M == 0 or N == 0
+def empty_product(M: int, N: int, K: int = 1) -> bool:
+    """A product [M, K] by [K, N] with no output value (M or N is 0) or no term to sum (K is 0) launches no product
+    kernel, so no key is formed for it (review 1249: an empty bmm formed an M-bucket-0 key the wrapper then swept at run
+    time). Over no term the sum is 0: the wrapper writes the zeros, or the weighted bias, itself. A kernel would be
+    handed the null address of an operand that holds nothing, which a Metal driver refuses."""
+    return 0 in (M, N, K)
 
 
 #: The most activation rows one `gemv_rows` launch carries (one weight read for all of them): the kernel's own limit.
@@ -361,6 +362,8 @@ def mv_launches(N: int, K: int, mat: DType, vec: DType, native_bf16: bool,
                 force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`mv_wrapper` on a [N, K] matrix and a [K] vector: the SIMT GEMV's key - the N and K buckets, then the dtype
     tags of the matrix, the vector and the output (`matmul_out_dtype` of the matrix at one row)."""
+    if empty_product(1, N, K):
+        return []
     out = matmul_out_dtype(mat, 1, False, native_bf16, force_accum, contract_half)
     return [(GEMV_VEC, (bucket_of("N", N), bucket_of("K", K), key_dtype_name(mat), key_dtype_name(vec), key_dtype_name(out)))]
 
@@ -369,17 +372,20 @@ def addmv_launches(N: int, K: int, mat: DType, vec: DType, bias: DType, native_b
                    force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`addmv_wrapper` on a [N, K] matrix, a [K] vector and a [N] bias: the key - the N and K buckets (K the kernel's
     `M`), then the dtype tags of the matrix, the vector, the bias and the output (`matmul_out_dtype` at one row)."""
+    if empty_product(1, N, K):
+        return []
     out = matmul_out_dtype(mat, 1, False, native_bf16, force_accum, contract_half)
     return [(ADDMV, (bucket_of("N", N), bucket_of("M", K), key_dtype_name(mat), key_dtype_name(vec), key_dtype_name(bias), key_dtype_name(out)))]
 
 
 def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
-                force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
+                force_accum: bool = False, contract_half: bool = False, store_fp32: bool = False) -> List[Launch]:
     """`mm` (and `mm_epilogue`): `gemv_takes` rows run as GEMVs on the operands as `mm_dtypes` casts them (the weight
     transposed to [N, K], each activation row the vector; the rows kernel takes the tile of the GEMV's key) - one key; none where the matrix unit
     takes it at its only tile (`matrix_unit_rules`); otherwise one key, matrix unit or not - row bands
-    above 2^31 output elements keep the whole shape's M bucket."""
-    if empty_product(M, N):
+    above 2^31 output elements keep the whole shape's M bucket. `store_fp32`: the product `mm` stores single
+    whatever its operands (`_store_fp32`)."""
+    if empty_product(M, N, K):
         return []
     a, b, promote_a, promote_b = mm_dtypes(a, b, native_bf16, force_accum)
     if gemv_takes(a, b, M):
@@ -388,24 +394,23 @@ def mm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     # (`linalg_wrappers._gemm_route`), and the key's certificate names only which of the unit's tiles
     if matrix_unit_rules(a, b, M):
         return []
-    out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
+    out = F32 if store_fp32 else matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
     ieee = ieee_dot(a, b, out, promote_a, promote_b, native_bf16)
     return [(MATMUL, (bucket_of(GEMM_ROWS, M), N, K, ieee, promote_b, key_dtype_name(a), key_dtype_name(b), key_dtype_name(out)))]
 
 
 def addmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType,
-                   native_bf16: bool, force_accum: bool = False, contract_half: bool = False, bias_row: bool = True) -> List[Launch]:
+                   native_bf16: bool, force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`addmm` on a 2-D activation (an N-D one is flattened to (numel/K, K) first): M <= 4 runs
     per-row addmv; otherwise one key, the unit running it by rule where it takes it (and at its only tile, no key:
-    `matrix_unit_rules`). `bias_row`: the bias is one row, [N] or [1, N]. A bias per row is served by the addmv rows
-    alone: above 4 rows `addmm` refuses it by name, so nothing launches and no key is formed."""
-    if empty_product(M, N):
+    `matrix_unit_rules`). A bias of one row and a bias per row launch under the same key."""
+    if empty_product(M, N, K):
         return []
     a, b, bias, promote_a, promote_b, _ = addmm_dtypes(a, b, bias, native_bf16, force_accum)
     if M <= 4:
         # one addmv per row on the operands as cast, the weight transposed to [N, K], the bias its row or the shared one
         return addmv_launches(N, K, b, a, bias, native_bf16, force_accum, contract_half)
-    if not bias_row or matrix_unit_rules(a, b, M):
+    if matrix_unit_rules(a, b, M):
         return []
     out = matmul_out_dtype(a, M, promote_a, native_bf16, force_accum, contract_half)
     ieee = ieee_dot(a, b, out, promote_a, promote_b, native_bf16)
@@ -426,7 +431,7 @@ def bmm_launches(M: int, K: int, N: int, a: DType, b: DType, native_bf16: bool,
     """`bmm`: always one batched launch through `baddbmm_kernel` (HAS_BIAS False, the output
     passed as the bias pointer), every dim bucketed, the output `bmm_out` (the caller's dtypes); on the matrix unit
     (M > 4, operands taken as they are in memory, before the widening) no key."""
-    if empty_product(M, N):
+    if empty_product(M, N, K):
         return []
     if matrix_unit_takes(a, b, M):
         return []
@@ -440,7 +445,7 @@ def baddbmm_launches(M: int, K: int, N: int, a: DType, b: DType, bias: DType) ->
     """`baddbmm_wrapper`: one batched launch at the operands' own dtypes (no promotion, no
     widened store: the output is batch1's dtype), IEEE_PRECISION and HAS_BIAS set, PROMOTE_B
     off, every dim bucketed; the bias pointer keyed at its own dtype. On the matrix unit (M > 4) no key."""
-    if empty_product(M, N):
+    if empty_product(M, N, K):
         return []
     if matrix_unit_takes(a, b, M):
         return []
@@ -498,7 +503,7 @@ def row_breakpoints(lo: int, hi: int) -> List[int]:
 
 
 def matmul_route(a_rank: int, b_rank: int) -> str:
-    """`matmul_wrapper`'s route by operand ranks (torch.matmul semantics): "mm" (2-D x 2-D), "bmm"
+    """`matmul_wrapper`'s route by operand ranks (a vector, a matrix, a stack of matrices): "mm" (2-D x 2-D), "bmm"
     (3-D x 3-D), "mv" (2-D x 1-D, the SIMT GEMV), "batched" (N-D x 2-D:
     the leading dims folded into bmm's batch), "general" (N-D x N-D and 2-D x N-D: both batches collapsed)."""
     if a_rank == 2 and b_rank == 2:
@@ -1132,7 +1137,7 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
                   output_padding=0, graph: Optional[DType] = None, chunked: bool = False) -> List[Launch]:
     """`conv2d_wrapper` by the weight's rank, at the store the caller decided (`graph`, `contract_half`:
     `conv_out_dtype`; False, the default, the conservative store): a transposed convolution with `groups == 1` derives
-    `mm_launches` of its GEMM, an intermediate no graph op names and so always at the conservative store (grouped forms
+    `mm_launches` of its GEMM, an intermediate no graph op names, always stored fp32 (the overlap-add rounds once; grouped forms
     no autotuned key); a
     3-D weight is conv1d as conv2d at H = 1; a 5-D weight is conv3d as kt conv2d launches over
     [B*T_out, Cin, H, W] (identical keys). `chunked`: the caller runs this conv3d in chunks of output
@@ -1150,10 +1155,10 @@ def conv_launches(x_shape, w_shape, stride, padding, dilation, transposed: bool,
             narrowest = next(d for d in (F16, DType.bfloat16, F32) if d in (x, w)) if x != w else x
             if len(w_shape) == 3:
                 return mm_launches(int(x_shape[2]), int(w_shape[0]), int(w_shape[1]) * int(w_shape[2]),
-                                   narrowest, narrowest, native_bf16)
+                                   narrowest, narrowest, native_bf16, store_fp32=True)
             m_rows = int(x_shape[0]) * int(x_shape[2]) * int(x_shape[3])
             n_cols = int(w_shape[1]) * int(w_shape[2]) * int(w_shape[3])
-            return mm_launches(m_rows, int(w_shape[0]), n_cols, narrowest, narrowest, native_bf16)
+            return mm_launches(m_rows, int(w_shape[0]), n_cols, narrowest, narrowest, native_bf16, store_fp32=True)
         return []
     if len(w_shape) == 3:
         N, C, L = x_shape
@@ -1239,12 +1244,11 @@ def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, 
                         w: Optional[DType], b: Optional[DType], out: DType) -> List[Launch]:
     """`wrappers.native_layer_norm` over rows of `feat` (the normalized extent; every other element a row): the key -
     the rows' bucket (`bucket_of(LAYER_NORM_ROWS)`), the padded row (`softmax_feat_bucket`: the program holds the next power of
-    two, one certified entry per padding), the weight and bias flags (a bias without a weight is not applied, as the
-    wrapper reads it), the statistics always saved - then the dtype tags of its tensor arguments in order: input,
+    two, one certified entry per padding), the weight and bias flags, the statistics always saved - then the dtype tags of its tensor arguments in order: input,
     weight (the input standing in when there is none), bias (likewise), mean and inverse deviation (fp32), output."""
     if rows < 1 or feat < 1:
         return []
-    bias = bool(has_bias and has_weight)
+    bias = bool(has_bias)
     wt = w if has_weight else x
     bt = b if bias else x
     return [(LAYER_NORM, (bucket_of(LAYER_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight), bias, True,

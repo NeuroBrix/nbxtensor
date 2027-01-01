@@ -686,8 +686,7 @@ def test_pr230_cut_convolution_matches_torch(np_dtype, cut_kind):
                 nx, nw, nb, stride=stride, padding=padding, dilation=dilation, groups=groups, contract_half=ch
             )
         launches = _kernel_launches(prof)
-        # Exclude the single conv2d_bias_inplace_kernel epilogue when counting tiled conv2d forward launches
-        conv_launches = sum(c for k, c in launches.items() if "conv2d" in k.lower() and "bias" not in k.lower())
+        conv_launches = sum(c for k, c in launches.items() if "conv2d" in k.lower())
         assert conv_launches == len(tiles), (
             f"PR 230 {cut_kind}: expected {len(tiles)} tiled conv2d launches, got {conv_launches} ({launches})"
         )

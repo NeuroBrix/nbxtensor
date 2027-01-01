@@ -303,13 +303,15 @@ def addmm_kernel(
     PROMOTE_B: tl.constexpr = False,
     PROMOTE_A: tl.constexpr = False,
     PROMOTE_BIAS: tl.constexpr = False,   # the bias widened to fp32 on load (exact), not cast beforehand
+    BIAS_PER_ROW: tl.constexpr = False,   # the bias is [M, N], dense, instead of one row [N]
     EPILOGUE: tl.constexpr = 0,
     BLOCK_M: tl.constexpr = 64,
     BLOCK_N: tl.constexpr = 64,
     BLOCK_K: tl.constexpr = 32,
     GROUP_M: tl.constexpr = 8,
 ):
-    """C = beta * bias + alpha * (A @ B) where bias is [N].
+    """C = beta * bias + alpha * (A @ B) where bias is one row [N], added to every output row, or with BIAS_PER_ROW a
+    dense [M, N].
 
     PROMOTE_B: see matmul_kernel docstring. Same in-kernel fp16→fp32
     tile cast; enables the wrapper to keep fp16 weights fp16 in memory
@@ -361,15 +363,17 @@ def addmm_kernel(
 
     # Add bias: C = alpha * matmul + beta * bias
     offs_cn = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)
-    bias_mask = offs_cn < N
-    bias = tl.load(bias_ptr + offs_cn, mask=bias_mask)
+    offs_cm = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
+    c_mask = (offs_cm[:, None] < M) & (offs_cn[None, :] < N)
+    if BIAS_PER_ROW:
+        bias = tl.load(bias_ptr + offs_cm[:, None].to(tl.int64) * N + offs_cn[None, :].to(tl.int64), mask=c_mask)
+    else:
+        bias = tl.load(bias_ptr + offs_cn, mask=offs_cn < N)[None, :]
     if PROMOTE_BIAS:
         bias = bias.to(tl.float32)
-    accumulator = alpha * accumulator + beta * bias[None, :]
+    accumulator = alpha * accumulator + beta * bias
 
-    offs_cm = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     c_ptrs = c_ptr + stride_cm * offs_cm[:, None].to(tl.int64) + stride_cn * offs_cn[None, :].to(tl.int64)
-    c_mask = (offs_cm[:, None] < M) & (offs_cn[None, :] < N)
     if EPILOGUE != 0:
         # Per-stage rounding emulation (see matmul_kernel): the unfused
         # addmm stores the fp32 accumulator with tl.store's implicit

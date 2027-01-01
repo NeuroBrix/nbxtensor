@@ -108,7 +108,8 @@ def test_conv_transpose1d_launch_keys_groups1_gemm_and_grouped_scatter():
         DType.float16, DType.float16, None, 1 << 30,
         native_bf16=True, output_padding=1,
     )
-    expected = LK.mm_launches(64, 12, 4 * 7, DType.float16, DType.float16, True)
+    # the products are stored single: the overlap-add and the bias round once
+    expected = LK.mm_launches(64, 12, 4 * 7, DType.float16, DType.float16, True, store_fp32=True)
     assert keys == expected
     assert len(keys) > 0
 
@@ -292,6 +293,8 @@ def test_col2im1d_recipe_supplies_every_non_constexpr_kernel_param(monkeypatch):
         def attr(self, name):
             if name == "TAPS":
                 return ("constexpr", 2)
+            if name == "HAS_BIAS":
+                return ("constexpr", True)
             return ("i32", "")
         def int(self, _name, near):
             return int(near)
