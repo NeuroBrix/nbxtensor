@@ -15,10 +15,12 @@ import ctypes
 
 import pytest
 
+import nbxtensor.memory as _memory
 from nbxtensor.backend import process_memory
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.backend.launcher import CudaDriver
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.memory.pool import SegmentPool
 from nbxtensor._impl.ops import ew_proof_child
 from nbxtensor import errors as _errors
 
@@ -91,6 +93,8 @@ def host(monkeypatch):
     (board 2, the full one); the driver and NVML faked, the runtime's per-card reading refused, no card declared."""
     visible = [2, 3, 0, 1]
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", ",".join(map(str, visible)))
+    monkeypatch.setattr(DeviceAllocator, "_POOL", SegmentPool())
+    monkeypatch.setattr(_memory, "return_to_driver", lambda dev=None: None)
     monkeypatch.setattr(_rt, "gpu_backend", lambda: "cuda")
     monkeypatch.setattr(_rt, "backend_table", lambda: {"visible_env": ("CUDA_VISIBLE_DEVICES",),
                                                        "management_libs": ["libnvidia-ml.so.1"]})

@@ -1,5 +1,7 @@
 """An operand smaller than the answer, or strided, is read where it lies: an element-wise call holds its answer and
 nothing of the answer's size beside it, with the bytes torch gives."""
+import importlib.util
+
 import numpy as np
 import pytest
 
@@ -60,13 +62,89 @@ def _values(dtype, shape, seed, positive=False):
     return np.where(got == 0, dtype(1), got).astype(dtype)
 
 
-def _torch(name, a, b):
+_HAS_TORCH = importlib.util.find_spec("torch") is not None
+
+
+def _numpy_int_pow(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    dt = a.dtype
+    x, y = np.broadcast_arrays(a, b)
+    bits = dt.itemsize * 8
+    one = dt.type(1)
+    power = np.ones(x.shape, dtype=dt)
+    square = x.astype(dt, copy=True)
+    signed = np.issubdtype(dt, np.signedinteger)
+    left = np.where(y < 0, dt.type(0), y).astype(dt, copy=True) if signed else y.astype(dt, copy=True)
+    with np.errstate(over="ignore"):
+        for _ in range(bits):
+            if not np.any(left):
+                break
+            odd = (left & one) != 0
+            power = np.where(odd, (power * square).astype(dt), power)
+            square = (square * square).astype(dt)
+            left = (left >> one).astype(dt)
+    if signed:
+        neg_one = dt.type(-1)
+        zero = dt.type(0)
+        inv = np.where(x == one, one, np.where(x == neg_one, np.where((y & one) != 0, neg_one, one), zero))
+        power = np.where(y < 0, inv, power).astype(dt)
+    return power
+
+
+def _numpy_oracle(name: str, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    cmp_ops = {
+        "eq": np.equal,
+        "ne": np.not_equal,
+        "lt": np.less,
+        "le": np.less_equal,
+        "gt": np.greater,
+        "ge": np.greater_equal,
+    }
+    if name in cmp_ops:
+        return cmp_ops[name](a, b)
+    if name == "logical_and":
+        return np.logical_and(a != 0, b != 0)
+    if name == "logical_or":
+        return np.logical_or(a != 0, b != 0)
+    if name == "logical_xor":
+        return np.logical_xor(a != 0, b != 0)
+    if name == "maximum":
+        return np.maximum(a, b)
+    if name == "minimum":
+        return np.minimum(a, b)
+    if name == "floor_divide":
+        return np.floor_divide(a, b).astype(a.dtype)
+    if name == "remainder":
+        return np.remainder(a, b).astype(a.dtype)
+    if name == "truncated":
+        q = (np.abs(a) // np.abs(b)).astype(a.dtype)
+        return np.where((a < 0) ^ (b < 0), -q, q).astype(a.dtype)
+    bit_ops = {
+        "bitwise_and": np.bitwise_and,
+        "bitwise_or": np.bitwise_or,
+        "bitwise_left_shift": np.left_shift,
+        "bitwise_right_shift": np.right_shift,
+    }
+    if name in bit_ops:
+        return bit_ops[name](a, b).astype(a.dtype)
+    if name == "pow":
+        return _numpy_int_pow(a, b)
+    raise ValueError(f"unsupported elementwise oracle op: {name}")
+
+
+def _torch_only(name, a, b):
     import torch
 
     a, b = torch.from_numpy(a), torch.from_numpy(b)
     if name == "truncated":
         return torch.div(a, b, rounding_mode="trunc").numpy()
     return getattr(torch, name)(a, b).numpy()
+
+
+def _torch(name, a, b):
+    try:
+        return _torch_only(name, a, b)
+    except ModuleNotFoundError:
+        return _numpy_oracle(name, a, b)
 
 
 COMPARE = {"eq": E.eq, "ne": E.ne, "lt": E.lt, "le": E.le, "gt": E.gt, "ge": E.ge}
@@ -96,6 +174,30 @@ def _laid(layout, row, column, whole):
     else:
         a, b = whole, whole[::-1].copy()
     return a, b, _card(a.T).transpose(0, 1) if layout == "transposed" else _card(a)
+
+
+@pytest.mark.skipif(not _HAS_TORCH, reason="torch not installed: numpy elementwise oracle active")
+def test_numpy_oracle_matches_torch_on_all_cases():
+    checked = 0
+    for name, _call, dtype in CASES:
+        row, column = _values(dtype, (1, COLUMNS), 1), _values(dtype, (ROWS, 1), 2)
+        whole = _values(dtype, (ROWS, COLUMNS), 3)
+        for layout in ("row_by_column", "column_by_row", "one_row", "transposed"):
+            if layout == "row_by_column":
+                a, b = row, column
+            elif layout == "column_by_row":
+                a, b = column, row
+            elif layout == "one_row":
+                a, b = whole, row
+            else:
+                a, b = whole, whole[::-1].copy()
+            if name in SHIFTS:
+                b = np.abs(b)
+            got = _numpy_oracle(name, a, b)
+            ref = _torch_only(name, a, b)
+            assert got.dtype == ref.dtype and np.array_equal(got, ref), (name, dtype.__name__, layout)
+            checked += 1
+    assert checked == len(CASES) * 4
 
 
 @pytest.mark.parametrize("layout", ["row_by_column", "column_by_row", "one_row", "transposed"])

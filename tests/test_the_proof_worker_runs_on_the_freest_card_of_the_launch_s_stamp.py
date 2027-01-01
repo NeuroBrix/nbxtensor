@@ -13,8 +13,10 @@ import os
 
 import pytest
 
+import nbxtensor.memory as _memory
 from nbxtensor.backend import runtime as _rt
 from nbxtensor.memory.allocator import DeviceAllocator
+from nbxtensor.memory.pool import SegmentPool
 from nbxtensor._impl.ops import ew_proof, ew_proof_child
 from nbxtensor import errors as _errors
 
@@ -26,6 +28,8 @@ def _cards(monkeypatch, used_mib, arches, own=0, backend="cuda", visible=("CUDA_
     """Patch the library's device facts: one card per entry of `used_mib`, its compute capability in `arches`; the
     free memory is NVML's reading (`_card_free_bytes`, patched), the runtime's per-card reading refused (no context
     is opened to ask); the run declares `declared` (default: every card)."""
+    monkeypatch.setattr(DeviceAllocator, "_POOL", SegmentPool())
+    monkeypatch.setattr(_memory, "return_to_driver", lambda dev=None: None)
     monkeypatch.setattr(_rt, "gpu_backend", lambda: backend)
     monkeypatch.setattr(_rt, "backend_table", lambda: {"visible_env": visible})
     monkeypatch.setattr(DeviceAllocator, "device_count", staticmethod(lambda: len(used_mib)))
@@ -131,3 +135,17 @@ def test_a_proof_that_could_not_run_says_the_remedy_and_the_variant_s_signature(
     assert "visible card 1, the freest of the run's declared cards of the class, 31801 MiB free" in text
     assert f"mul_scalar_strided_nd_kernel variant {ew_proof.stamp_key({'v': vid})}" in text
     assert "/certified/nvidia/volta/t.json" in text and "python -m nbxtensor.tuning export-ew-proofs" in text
+
+
+def test_preexisting_parent_pool_segment_is_isolated_from_fake_backend(monkeypatch):
+    """A segment left in DeviceAllocator._POOL by an earlier GPU test must never trigger return_to_driver against
+    the faked backend_table (no 'free' key) nor pass a real parent pointer to a fake AbiMemory."""
+    dirty_pool = SegmentPool()
+    dirty_pool.add_free_segment(0, 0x100000, 1024 * 1024, 1024 * 1024)
+    monkeypatch.setattr(DeviceAllocator, "_POOL", dirty_pool)
+    monkeypatch.setattr(_rt, "device_memory", lambda: (_ for _ in ()).throw(AssertionError("device_memory called")))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3")
+    _cards(monkeypatch, [32169, 709], [70, 70], own=0)
+    env = _started_env(monkeypatch)
+    assert env["CUDA_VISIBLE_DEVICES"] == "3"
+    assert 0x100000 in dirty_pool.blocks and dirty_pool.cached[0] == 1024 * 1024

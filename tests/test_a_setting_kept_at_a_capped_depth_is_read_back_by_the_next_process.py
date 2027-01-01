@@ -17,11 +17,9 @@ import os
 import subprocess
 import sys
 import textwrap
-from pathlib import Path
-
 import pytest
 
-SRC = Path(__file__).resolve().parents[1] / "src"
+from _library_path import child_env
 
 # Imported BEFORE the profile is set: its tiles keep the depth they are written with.
 KERNELS = '''
@@ -106,8 +104,10 @@ def _process(where, body, depths=(1, 2)):
     (package / "tiles.py").write_text(KERNELS)
     script = where / "process.py"
     script.write_text(PROCESS + textwrap.dedent(body))
-    env = dict(os.environ, NEUROBRIX_REPLAY_CACHE=str(where / "replay"),
-               PYTHONPATH=os.pathsep.join([str(where), str(SRC), os.environ.get("PYTHONPATH", "")]))
+    env = child_env(NEUROBRIX_REPLAY_CACHE=str(where / "replay"))
+    env["PYTHONPATH"] = (
+        os.pathsep.join([str(where), env["PYTHONPATH"]]) if env.get("PYTHONPATH") else str(where)
+    )
     done = subprocess.run([sys.executable, str(script), "-", json.dumps(list(depths))], env=env, text=True,
                           capture_output=True, timeout=300)
     assert done.returncode == 0, done.stderr[-3000:]
