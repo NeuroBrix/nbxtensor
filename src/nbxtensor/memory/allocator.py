@@ -585,7 +585,7 @@ class DeviceAllocator:
     @classmethod
     def return_to_driver(cls, dev: int) -> None:
         """After the card's work ends, its cached free memory back to the driver: the expandable range's free chunks
-        (when the card has one) and the pool's free blocks."""
+        (when the card has one) and the pool's wholly free segments (a free block beside a live one stays parked)."""
         cls.device_synchronize(dev)
         if cls._range_vmm(dev) is not None:
             cls._range_reclaim(dev, None)

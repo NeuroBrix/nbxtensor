@@ -14,8 +14,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import OrderedDict
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -2134,7 +2136,653 @@ _MEMORY_HOST = tuple(DoorInfo.contract("nbxtensor.memory", name, check) for name
 )) + (DoorInfo.contract("nbxtensor.memory", "oom_advice", _oom_advice, requires_device=True),)
 
 
-TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + (
+
+
+def _limit(_device):
+    try:
+        memory.set_limit(memory.bytes_in_use(0) + memory.pool_cached_bytes(0) + 32 * _MIB, 0)
+        memory.release_cached(0)
+        with pytest.raises(OutOfDeviceMemory):
+            nt.empty((64 * _MIB,), dtype=nt.DType.uint8, device=0)
+        nt.empty((4 * _MIB,), dtype=nt.DType.uint8, device=0)
+    finally:
+        memory.set_limit(None, 0)
+    assert nt.empty((64 * _MIB,), dtype=nt.DType.uint8, device=0).nbytes() == 64 * _MIB
+
+
+def _table(**arrays):
+    """A weight table as a loader fills it: every array placed in one arena of card 0."""
+    held = memory.weight_arenas()
+    for array in arrays.values():
+        held.reserve(0, array.nbytes)
+    held.allocate()
+    table = {}
+    for name, array in arrays.items():
+        code = {"float32": "F32", "float16": "F16"}[array.dtype.name]
+        read, kept, _ = io.SF_DTYPE_INFO[code]
+        table[name] = io.place_in_arena(memoryview(array.tobytes()), array.shape, kept, read, kept, False,
+                                        held.devices[0], 0, None)
+    table["_arenas"] = held.devices
+    return table
+
+
+def _weight_arenas(_device):
+    a, b = _uniform((3, 5), 1), _uniform((7,), 2)
+    held = memory.weight_arenas()
+    for array in (a, b):
+        held.reserve(0, array.nbytes)
+    held.reserve_host(100)
+    assert held.device_bytes()[0] >= a.nbytes + b.nbytes
+    held.allocate()
+    assert set(held.devices) == {0} and held.host is not None
+    with pytest.raises(RuntimeError, match="already allocated"):
+        held.allocate()
+    table = _table(a=a, b=b)
+    for name, want in (("a", a), ("b", b)):
+        assert np.array_equal(table[name].numpy(), want)
+    assert memory.release_weights(table) is True and table == {}
+
+
+def _release_weights(_device):
+    foreign, plain = {"a": np.zeros(4)}, {"a": _on(0, _uniform((4,), 1))}
+    assert memory.release_weights(foreign) is False and list(foreign) == ["a"]
+    assert memory.release_weights(plain) is True and plain == {}
+    before = memory.bytes_in_use(0)
+    table = _table(a=_uniform((256, 1024), 2))
+    assert memory.bytes_in_use(0) >= before + _MIB
+    assert memory.release_weights(table) is True and table == {}
+    assert memory.bytes_in_use(0) <= before
+
+
+def _join_weights(_device):
+    first, second = _uniform((8, 8), 1), _uniform((6, 4), 2)
+    held, loaded = _table(a=first), _table(b=second)
+    joined = memory.join_weights(held, loaded)
+    held.update(joined)
+    del joined, loaded
+    assert np.array_equal(held["a"].numpy(), first) and np.array_equal(held["b"].numpy(), second)
+    assert memory.release_weights(held) is True and held == {}
+
+
+def _bind_tied(_device):
+    values = _uniform((8, 4), 3)
+    source, tied = _table(embed=values), _table(own=_uniform((2, 2), 4))
+    before = memory.bytes_in_use(0)
+    memory.bind_tied(tied, "head", source, "embed", shape=(8, 4), dtype=nt.DType.float32)
+    assert tied["head"].data_ptr() == source["embed"].data_ptr() and memory.bytes_in_use(0) == before
+    assert memory.tied_params(tied) == frozenset({"head"}) and memory.tied_params(source) == frozenset()
+    for key, kept in (("absent", {}), ("embed", {"shape": (4, 8)}), ("embed", {"dtype": nt.DType.float16})):
+        with pytest.raises(errors.TiedWeightsRefused):
+            memory.bind_tied(tied, "other", source, key, **kept)
+    assert memory.weight_bytes(source, tied) == memory.weight_bytes(source) + memory.weight_bytes(tied)
+    assert np.array_equal(tied["head"].numpy(), values)
+    memory.release_weights(tied)
+    assert np.array_equal(source["embed"].numpy(), values)
+    memory.release_weights(source)
+
+
+def _weight_bytes(_device):
+    a = _on(0, np.zeros((64, 8), np.float32))
+    assert memory.weight_bytes({}) == 0
+    once = memory.weight_bytes({"a": a})
+    assert once >= a.nbytes() and memory.weight_bytes({"a": a, "view": a.transpose(0, 1)}, {"again": a}) == once
+
+
+def _pin_host_buffer(_device):
+    buffer = np.arange(1 << 16, dtype=np.uint8)
+    pin = memory.pin_host_buffer(buffer)
+    assert pin.address == buffer.ctypes.data and pin.nbytes == buffer.nbytes
+    assert pin.backend and isinstance(pin.status, str) and (pin.pinned or pin.reason)
+    first, second = memory.unpin_host_buffer(pin), memory.unpin_host_buffer(pin)
+    if pin.pinned:
+        assert (first.status, second.status) == ("UNPINNED", "NOT_PINNED")
+    assert not second.pinned and np.array_equal(buffer, np.arange(1 << 16, dtype=np.uint8))
+
+
+def _gather_and_pin(_device):
+    arrays = {"a": _uniform((3, 5), 1), "b": _uniform((1000,), 2)}
+    held = {name: (memoryview(array.tobytes()), array.shape, nt.DType.float32) for name, array in arrays.items()}
+    pin = memory.gather_and_pin(held)
+    assert pin.address % 4096 == 0 and pin.nbytes >= sum(array.nbytes for array in arrays.values())
+    for name, array in arrays.items():
+        raw, extents, kept = held[name]
+        assert (tuple(extents), kept) == (array.shape, nt.DType.float32)
+        slice_ = np.frombuffer(raw, np.float32)
+        assert pin.address <= slice_.ctypes.data < pin.address + pin.nbytes
+        assert np.array_equal(slice_.reshape(extents), array)
+    memory.unpin_host_buffer(pin)
+
+
+def _host_table():
+    return {"a": _on("cpu", _uniform((16, 4), 1)), "b": _on("cpu", _uniform((8,), 2)), "c": _on(0, _uniform((4,), 3))}
+
+
+def _host_tensor_bytes(_device):
+    table = _host_table()
+    assert memory.host_tensor_bytes(table) == 16 * 4 * 4 + 8 * 4
+    assert memory.host_tensor_bytes(table, skip=("a",)) == 8 * 4 and memory.host_tensor_bytes({}) == 0
+
+
+def _pin_host_tensors(_device):
+    table = _host_table()
+    want, card = {name: tensor.numpy().copy() for name, tensor in table.items()}, table["c"]
+    kept = table["b"]
+    assert memory.pin_host_tensors(table, skip=("b",)) == 1
+    assert table["a"].is_pinned and table["b"] is kept and table["c"] is card
+    for name, values in want.items():
+        assert np.array_equal(table[name].numpy(), values)
+
+
+def _pool_enabled(_device):
+    assert memory.pool_enabled() is True
+    with inspect.without_pool():
+        assert memory.pool_enabled() is False
+    assert memory.pool_enabled() is True
+
+
+def _pool_parked_cap_bytes(_device):
+    assert memory.pool_parked_cap_bytes("nvidia", "volta", 32 << 30) == 16 << 30
+    assert memory.pool_parked_cap_bytes("nvidia", "volta", 0) == 0
+
+
+def _pool_fit_slack(_device):
+    slack = memory.pool_fit_slack("nvidia", "volta")
+    assert isinstance(slack, float) and 0.0 <= slack < 1.0
+
+
+def _bytes_in_use(_device):
+    memory.release_cached(0)
+    memory.reset_bytes_peak(0)
+    before, whole = memory.bytes_in_use(0), memory.bytes_in_use()
+    block = nt.empty((4 * _MIB,), dtype=nt.DType.uint8, device=0)
+    assert memory.bytes_in_use(0) == before + 4 * _MIB and memory.bytes_in_use() == whole + 4 * _MIB
+    assert memory.bytes_peak(0) >= before + 4 * _MIB
+    del block
+    assert memory.bytes_in_use(0) == before + 4 * _MIB            # parked by the pool, still the allocator's
+    memory.release_cached(0)
+    assert memory.bytes_in_use(0) == before and memory.bytes_peak(0) >= before + 4 * _MIB
+    memory.reset_bytes_peak(0)
+    assert memory.bytes_peak(0) == before
+
+
+def _pool_cached_bytes(_device):
+    memory.release_cached(0)
+    block = nt.empty((8 * _MIB,), dtype=nt.DType.uint8, device=0)
+    parked = memory.pool_cached_bytes(0)
+    del block
+    assert memory.pool_cached_bytes(0) == parked + 8 * _MIB <= memory.pool_cached_bytes()
+    assert memory.release_cached(0) >= 8 * _MIB and memory.pool_cached_bytes(0) <= parked
+
+
+def _pool_stats(_device):
+    before = memory.pool_stats()
+    assert {"exact", "fit", "miss", "flushes", "evictions"} <= set(before)
+    for _ in range(2):
+        block = nt.empty((3 * _MIB,), dtype=nt.DType.uint8, device=0)
+        del block
+    after = memory.pool_stats()
+    assert sum(after[k] for k in ("exact", "fit", "miss")) >= sum(before[k] for k in ("exact", "fit", "miss")) + 2
+    after["miss"] = -1
+    assert memory.pool_stats()["miss"] >= 0
+
+
+def _blocks_in_use(_device):
+    block = nt.empty((_MIB,), dtype=nt.DType.uint8, device=0)
+    address = block.data_ptr()
+    assert memory.blocks_in_use(0)[address] >= _MIB and address in memory.blocks_in_use()
+    del block
+    assert address not in memory.blocks_in_use(0)
+
+
+def _driver_memory(_device):
+    free, total = memory.device_free_bytes(0), memory.device_total_bytes(0)
+    assert 0 < free <= total and total >= 1 << 30
+    assert memory.device_total_bytes() == total
+    assert 0 < memory.free_memory_mb(0) <= total / 1e6 * 1.001
+    with pytest.raises((errors.DeviceQueryFailed, ValueError, RuntimeError)):
+        memory.free_memory_mb(4096)
+
+
+def _driver_bytes_peak(_device):
+    block = nt.empty((4 * _MIB,), dtype=nt.DType.uint8, device=0)
+    peak = memory.driver_bytes_peak()
+    assert peak is None or peak >= block.nbytes()
+
+
+def _host_pinned(_device):
+    before = memory.host_pinned_allocated()
+    block = nt.Tensor.empty_host((_MIB,), nt.DType.uint8, pinned=True)
+    assert memory.host_pinned_allocated() >= before + _MIB and block.is_pinned
+    del block
+    assert memory.host_pinned_allocated() <= before + _MIB
+
+
+def _host_pinned_pool_doors(_device):
+    pool = memory.host_pinned_pool()
+    assert isinstance(pool, memory.HostPinnedPool) and memory.host_pinned_pool() is pool
+    address = pool.alloc(_MIB)
+    assert memory.host_pinned_pool_stats()["allocated_bytes"] >= _MIB
+    pool.free(address)
+    held = memory.host_pinned_pool_stats()
+    assert held["cached_bytes"] >= _MIB and held["cached_bytes"] + held["allocated_bytes"] == held["reserved_bytes"]
+    assert memory.release_host_pinned() >= _MIB
+    assert memory.host_pinned_pool_stats()["cached_bytes"] == 0
+
+
+def _release_operation_caches(_device):
+    before = memory.bytes_in_use(0)
+    block = nt.empty((8 * _MIB,), dtype=nt.DType.uint8, device=0)
+    del block
+    assert memory.release_operation_caches(0) >= 8 * _MIB
+    assert memory.pool_cached_bytes(0) == 0 and memory.bytes_in_use(0) <= before
+    assert isinstance(memory.release_operation_caches(), int)
+
+
+def _reset_for_test(_device):
+    block = nt.empty((_MIB,), dtype=nt.DType.uint8, device=0)
+    del block
+    memory.reset_for_test()
+    assert memory.pool_cached_bytes(0) == 0
+    assert np.array_equal(_on(0, np.arange(8, dtype=np.float32)).numpy(), np.arange(8))
+
+
+def _stats(_device):
+    block = nt.empty((_MIB,), dtype=nt.DType.uint8, device=0)
+    one = memory.stats(0)
+    assert isinstance(one, memory.AllocatorStats)
+    read = set(dataclasses.asdict(one).values())
+    assert {memory.bytes_in_use(0), memory.bytes_peak(0), memory.pool_cached_bytes(0)} <= read
+    assert dataclasses.asdict(memory.stats(nt.Device("cuda", 0))) == dataclasses.asdict(one)
+    assert memory.stats() and block.nbytes() == _MIB
+    with pytest.raises(ValueError, match="host_pinned_allocated"):
+        memory.stats(nt.Device("cpu", 0))
+
+
+def _return_to_driver(_device):
+    memory.return_to_driver(0)
+    parked, held = memory.pool_cached_bytes(0), memory.bytes_in_use(0)
+    block = nt.empty((8 * _MIB,), dtype=nt.DType.uint8, device=0)
+    del block
+    assert (memory.pool_cached_bytes(0), memory.bytes_in_use(0)) == (parked + 8 * _MIB, held + 8 * _MIB)
+    memory.return_to_driver(0)
+    assert (memory.pool_cached_bytes(0), memory.bytes_in_use(0)) == (parked, held)
+
+
+def _window(_device):
+    memory.return_to_driver(0)
+    token = memory.open_window(0)
+    start = memory.window_start(token)
+    block = nt.empty((32 * _MIB,), dtype=nt.DType.uint8, device=0)
+    del block
+    memory.return_to_driver(0)
+    assert start is not None and memory.close_window(0, token) >= start + 32 * _MIB
+    assert memory.close_window(0, token) is None and memory.window_start(-1) is None
+
+
+def _idle_reclaimer(_device):
+    idle, asked = [nt.empty((64 * _MIB,), dtype=nt.DType.uint8, device=0)], []
+
+    def reclaim(index):
+        asked.append(index)
+        freed = sum(block.nbytes() for block in idle)
+        idle.clear()
+        return freed
+    memory.register_idle_reclaimer(reclaim)
+    memory.register_idle_reclaimer(reclaim)
+    try:
+        memory.release_cached(0)
+        memory.set_limit(memory.bytes_in_use(0) + 24 * _MIB, 0)
+        block = nt.empty((48 * _MIB,), dtype=nt.DType.uint8, device=0)
+        assert block.nbytes() == 48 * _MIB and asked == [0] and idle == []
+    finally:
+        memory.set_limit(None, 0)
+
+
+def _copy_async(_device):
+    values = _uniform((32, 16), 5)
+    source, there = _on("cpu", values), nt.empty((32, 16), dtype=nt.DType.float32, device=0)
+    stream = nt.Stream(0)
+    assert memory.copy_async(source, there, stream=stream) is there
+    stream.synchronize()
+    back = nt.Tensor.empty_host((32, 16), nt.DType.float32, pinned=True)
+    memory.copy_async(there, back, non_blocking=False)
+    assert np.array_equal(there.numpy(), values) and np.array_equal(back.numpy(), values)
+    with pytest.raises(ValueError):
+        memory.copy_async(source, nt.empty((32, 15), dtype=nt.DType.float32, device=0))
+    for stream in (None, nt.Stream(0)):
+        for turned in (_on("cpu", values.T).transpose(0, 1), _on(0, values.T).transpose(0, 1),
+                       _on(0, np.concatenate([values, values], 1))[:, :16]):
+            landed = nt.zeros((32, 16), dtype=nt.DType.float32, device=0)
+            memory.copy_async(turned, landed, stream=stream)
+            if stream is not None:
+                stream.synchronize()
+            assert np.array_equal(landed.numpy(), values)
+    same = nt.zeros((16, 32), dtype=nt.DType.float32, device=0).transpose(0, 1)
+    memory.copy_async(_on(0, values.T).transpose(0, 1), same, non_blocking=False)
+    assert np.array_equal(same.numpy(), values)
+    for refused in (nt.empty((16, 32), dtype=nt.DType.float32, device=0).transpose(0, 1),
+                    nt.empty((32, 32), dtype=nt.DType.float32, device=0)[:, :16]):
+        with pytest.raises(ValueError):
+            memory.copy_async(source, refused)
+
+
+def _filled_store():
+    weight, entry = _on(0, _uniform((4, 8), 1)), _on(0, _uniform((2, 8), 2).astype(np.float16))
+    store = memory.slot_store(6, 2, 1)
+    for index, held in ((0, weight), (1, weight.transpose(0, 1)), (2, entry), (4, entry)):
+        store[index] = held
+    return store, weight, entry
+
+
+def _slot_store(_device):
+    store, weight, entry = _filled_store()
+    assert type(store) is memory.SlotStore and len(store.slots) == 6
+    assert store[0] is weight and store[4] is entry and store[3] is None
+    store.restore_from([None] * 6)
+    assert store[0] is None and store.slots == [None] * 6
+
+
+def _slot_store_class(_device):
+    store, weight, entry = _filled_store()
+    assert type(store) is memory.SlotStore
+    store.clear_intermediates()
+    assert store[4] is None and store[2] is entry
+    store.clear_inputs()
+    assert store[2] is None and store[0] is weight
+    store.clear_all()
+    assert store.slots == [None] * 6
+
+
+def _end_store_request(_device):
+    store, weight, _ = _filled_store()
+    memory.end_store_request(store)
+    assert store[0] is weight and store[1] is not None and store[4] is None
+
+
+def _release_store(_device):
+    store, _, _ = _filled_store()
+    memory.release_store(store)
+    assert memory.store_held_bytes(store, 0) == (0, 0)
+
+
+def _store_held_bytes(_device):
+    store, _, _ = _filled_store()
+    assert memory.store_held_bytes(store, 0) == (128, 32) and memory.store_held_bytes(store, 1) == (0, 0)
+
+
+def _store_contents(_device):
+    store, _, _ = _filled_store()
+    found = memory.store_contents(store, 16)
+    assert found["weights"][0] == 2 and found["inputs"][0] == 1 and found["intermediates"][0] == 1
+    assert [row[0] for row in found["large"]] == [4] and found["empty"] == 2
+    assert memory.store_contents(store, 1 << 20)["large"] == []
+
+
+def _stacked_slab_promotion(_device):
+    values, there = _uniform((3, 4, 5), 1), _on(0, _uniform((2, 2), 2))
+    slabs, fetched = {"in": _on("cpu", values), "on": there, "none": None}, []
+
+    def fetch(name):
+        fetched.append(name)
+        return slabs[name]
+    promoted = memory.StackedSlabPromotion(fetch, 0)
+    assert promoted("on") is there and promoted("none") is None and not promoted.per_call
+    moved = promoted("in")
+    assert promoted.per_call is True and not moved.is_cpu and np.array_equal(moved.numpy(), values)
+    assert fetched == ["on", "none", "in"]
+
+
+def _release_flow_memory(_device):
+    memory.release_cached(0)
+    parked = memory.pool_cached_bytes(0)
+    block = nt.empty((8 * _MIB,), dtype=nt.DType.uint8, device=0)
+    kept = _on(0, np.arange(6, dtype=np.float32))
+    del block
+    assert memory.release_flow_memory(0) is None
+    assert memory.pool_cached_bytes(0) <= parked and np.array_equal(kept.numpy(), np.arange(6))
+
+
+def _break_aliases(_device):
+    values = _uniform((6, 4), 1)
+    whole, other = _on(0, values), _on(0, _uniform((3,), 2))
+    table = {"whole": whole, "rows": whole[2:4], "turned": whole.transpose(0, 1), "other": other}
+    assert memory.break_aliases(table, ["whole"]) == 2
+    span = range(whole.data_ptr(), whole.data_ptr() + whole.nbytes())
+    assert table["rows"].data_ptr() not in span and table["turned"].data_ptr() not in span
+    assert np.array_equal(table["rows"].numpy(), values[2:4]) and np.array_equal(table["turned"].numpy(), values.T)
+    assert table["other"] is other and memory.break_aliases([whole, other], [0]) == 0
+
+
+def _needs_move(_device):
+    there = _on(0, np.zeros(2, np.float32))
+    assert memory.needs_move(_on("cpu", np.zeros(2, np.float32)), 0) is True
+    assert memory.needs_move(there, 0) is False and memory.needs_move(there, 1) is True
+
+
+def _transfer_tensor(_device):
+    for values in (_uniform((5, 3), 1), _uniform((5, 3), 2).astype(np.float16), np.arange(15).reshape(5, 3)):
+        for held, want in ((_on("cpu", values), values), (_on("cpu", values).transpose(0, 1), values.T)):
+            moved = memory.transfer_tensor(held, 0)
+            assert not moved.is_cpu and moved.dtype == held.dtype and tuple(moved.stride()) == tuple(held.stride())
+            assert np.array_equal(moved.numpy(), want)
+
+
+def _step_stabilizer(_device):
+    state = SimpleNamespace(stab_slab=None, measuring=False, live=5, high_water=5, measured={0: 5}, total_measured=5,
+                            measure_owner=None)
+    steps = memory.StepStabilizer(state, "door")
+    for run in (1, 2, 3):
+        steps.tick(0)
+        assert (steps.runs, state.stab_slab, state.measuring) == (run, None, run == 3)
+    assert (state.live, state.high_water, state.measured, state.total_measured) == (0, 0, {}, 0)
+    state.total_measured = 3 * _MIB
+    memory.StepStabilizer(state, "another sequence").tick(0)
+    assert steps.total == 3 * _MIB and not state.measuring and state.measure_owner is None
+    for _ in range(3):
+        steps.tick(0)
+        assert state.stab_slab is steps.slab and steps.slab.size >= 3 * _MIB
+
+
+def _deferred_frees(_device):
+    frees = memory.DeferredFrees(1000, 3)
+    blocks = [nt.empty((400,), dtype=nt.DType.uint8, device=0) for _ in range(3)]
+    frees.add(None)
+    assert len(frees) == 0 and frees.step(0) is None
+    frees.add(blocks.pop())
+    assert (len(frees), frees.nbytes) == (1, 400) and frees.step(1) is None
+    while blocks:
+        frees.add(blocks.pop())
+    drained = frees.step(2)
+    assert (drained.reason, drained.tensors, drained.nbytes) == ("cliff", 3, 1200) and len(frees) == 0
+    frees.add(nt.empty((400,), dtype=nt.DType.uint8, device=0))
+    assert frees.release(sync=True) == 400 and len(frees) == 0
+    frees.finish()
+
+
+def _keys_seq_major(_device):
+    heads, positions, width = 2, 5, 3
+    query, keys = _on(0, _uniform((1, heads, 4, width), 1)), _uniform((1, heads, positions, width), 2)
+    plain = _on(0, keys)
+    turned = _on(0, keys.swapaxes(2, 3).copy())
+    assert memory.keys_seq_major(query, plain, False) is plain
+    assert np.array_equal(memory.keys_seq_major(query, turned, True).numpy(), keys)
+
+
+def _one_head_per_group(_device):
+    values = np.repeat(_uniform((2, 3, 5, 4), 1), 2, axis=1)                    # three kv heads, two heads a group
+    assert np.array_equal(memory.one_head_per_group(_on(0, values), 3, 2).numpy(), values[:, ::2])
+
+
+def _paged_cache(**options):
+    given = dict(max_cache_len=256, dtype=nt.DType.float32, page_tokens=64, async_release=False)
+    return memory.PagedKVCache(2, 2, 16, 16, **{**given, **options})
+
+
+def _paged_kv_cache(_device):
+    rng, cache = np.random.default_rng(3), _paged_cache()
+    k, v = (rng.standard_normal((1, 2, 21, 16)).astype(np.float32) for _ in range(2))
+    for layer in range(2):
+        cache.prefill(layer, _on(0, k[:, :, :20]), _on(0, v[:, :, :20]))
+    assert cache.get_cache_len() == 20 and cache.held_bytes() > 0
+    query = rng.standard_normal((1, 2, 1, 16)).astype(np.float32)
+    for layer in range(2):
+        out = cache.decode(layer, _on(0, query), _on(0, k[:, :, 20:]), _on(0, v[:, :, 20:]), 0.25)
+        kept = np.exp(query @ k.swapaxes(2, 3) * 0.25)
+        want = (kept / kept.sum(-1, keepdims=True)) @ v
+        np.testing.assert_allclose(out.numpy(), want, rtol=1e-3, atol=1e-3)
+    assert cache.get_cache_len() == 21
+    cache.truncate(16)
+    assert cache.get_cache_len() == 16
+    cache.clear()
+    assert cache.get_cache_len() == 0 and cache.release() >= 0
+    for wrong in ({"page_tokens": 0}, {"max_cache_len": 0}):
+        with pytest.raises(ValueError):
+            _paged_cache(**wrong)
+
+
+def _paged_kv_module(_device):
+    assert memory.paged_kv.PagedKVCache is memory.PagedKVCache
+    assert memory.paged_kv.keys_seq_major is memory.keys_seq_major
+    assert memory.paged_kv.one_head_per_group is memory.one_head_per_group
+    assert memory.paged_kv.KeyRotation is memory.KeyRotation
+
+
+def _block_upload(_device):
+    upload, resident = memory.block_upload, _on(0, _uniform((2,), 9))
+    values = {"a": _uniform((64, 32), 1), "b": _uniform((7,), 2)}
+    block = {**{name: _on("cpu", array) for name, array in values.items()}, "there": resident}
+    for stream in (0, upload.open_copy_stream(0)):
+        moved, event = upload.upload_block(block, 0, stream=stream)
+        if event is not None:
+            upload.wait_for_upload(event)
+        assert set(moved) == {"a", "b"}
+        for name, array in values.items():
+            assert not moved[name].is_cpu and np.array_equal(moved[name].numpy(), array)
+        if stream:
+            _, unread = upload.upload_block(block, 0, stream=stream)
+            upload.close_copy_stream(stream, events=() if unread is None else (unread,))
+    upload.wait_device()
+
+
+class _Residency:
+    """The expert slots' owner: the least recently routed expert gives its slot to one that is missing."""
+
+    def __init__(self, n_slots):
+        self.n_slots, self.hits, self.misses, self.resets = n_slots, 0, 0, 0
+        self.clear()
+
+    def clear(self):
+        self.held, self.free = OrderedDict(), list(range(self.n_slots - 1, -1, -1))
+
+    def reset(self):
+        self.resets += 1
+        self.clear()
+
+    def resident(self):
+        return len(self.held)
+
+    def summary(self):
+        return f"{self.hits} hits, {self.misses} misses"
+
+    def place(self, layer, experts, keep):
+        slots, missed = {}, []
+        for expert in experts:
+            key = (layer, expert)
+            if key in self.held:
+                self.held.move_to_end(key)
+                self.hits += 1
+            else:
+                slot = self.free.pop() if self.free else self.held.pop(next(k for k in self.held if k not in keep))
+                self.held[key] = slot
+                self.misses += 1
+                missed.append(expert)
+            slots[expert] = self.held[key]
+        return slots, missed
+
+    def assign(self, layer, routed):
+        experts = sorted(set(routed))
+        return self.place(layer, experts, {(layer, e) for e in experts})
+
+    def reserve(self, layer, experts, protect):
+        keep = {(layer, e) for e in (*experts, *protect)}
+        slots, missed = self.place(layer, experts, keep)
+        return {expert: slots[expert] for expert in missed}
+
+
+def _host_experts(count, hidden=48, inner=24):
+    values = [tuple(_uniform(extents, 10 * e + p).astype(np.float16)
+                    for p, extents in enumerate(((inner, hidden), (inner, hidden), (hidden, inner))))
+              for e in range(count)]
+    return values, [tuple(_on("cpu", array) for array in expert) for expert in values]
+
+
+def _expert_slot_store(_device):
+    values, host = _host_experts(6)
+    store = memory.ExpertSlotStore(_Residency(3), 0, host[0])
+    for routed in ((1, 4), (1, 2), (5, 0, 2)):
+        projections = store.acquire("L0", routed, 6, lambda e: host[e])
+        for p, experts in enumerate(projections):
+            assert len(experts) == 6
+            for e in range(6):
+                if e in routed:
+                    assert np.array_equal(experts[e].numpy(), values[e][p])
+                else:
+                    assert experts[e] is experts[min(routed)]
+        del projections, experts
+    assert store.device_bytes >= 3 * store.slot_bytes
+    brought = store.bytes_in
+    store.acquire("L0", (2,), 6, lambda e: host[e])
+    assert store.bytes_in == brought > 0
+    odd = host[:3] + [tuple(_on("cpu", np.zeros((3, 3), np.float16)) for _ in range(3))]
+    with pytest.raises(RuntimeError, match="one geometry per component"):
+        store.acquire("L0", (3,), 4, lambda e: odd[e])
+    store.release()
+
+
+def _held_experts(_device):
+    values, host = _host_experts(5)
+    held = memory.HeldExperts(0, {"A": host[:2], "B": host[2:5]})
+    starts = []
+    for name, want in (("A", values[:2]), ("B", values[2:5])):
+        for p, experts in enumerate(held.layers[name]):
+            for tensor, expert in zip(experts, want, strict=True):
+                starts.append(tensor.data_ptr())
+                assert np.array_equal(tensor.numpy(), expert[p])
+    assert all(start % 256 == 0 for start in starts) and max(starts) - min(starts) < held.bytes
+    assert held.bytes == sum((array.nbytes + 255) // 256 * 256 for expert in values for array in expert)
+    del tensor, experts
+    held.release()
+    with pytest.raises(RuntimeError, match="contiguous"):
+        memory.HeldExperts(0, {"A": [(host[0][0].transpose(0, 1), *host[0][1:])]})
+
+
+_MEMORY_CARD = tuple(DoorInfo.contract("nbxtensor.memory", name, check, requires_device=True) for name, check in (
+    ("set_limit", _limit), ("weight_arenas", _weight_arenas), ("release_weights", _release_weights),
+    ("join_weights", _join_weights), ("bind_tied", _bind_tied), ("tied_params", _bind_tied),
+    ("weight_bytes", _weight_bytes), ("pin_host_buffer", _pin_host_buffer), ("unpin_host_buffer", _pin_host_buffer),
+    ("gather_and_pin", _gather_and_pin), ("host_tensor_bytes", _host_tensor_bytes),
+    ("pin_host_tensors", _pin_host_tensors), ("pool_enabled", _pool_enabled),
+    ("pool_parked_cap_bytes", _pool_parked_cap_bytes), ("pool_fit_slack", _pool_fit_slack),
+    ("bytes_in_use", _bytes_in_use), ("bytes_peak", _bytes_in_use), ("reset_bytes_peak", _bytes_in_use),
+    ("pool_cached_bytes", _pool_cached_bytes), ("release_cached", _pool_cached_bytes), ("pool_stats", _pool_stats),
+    ("blocks_in_use", _blocks_in_use), ("device_free_bytes", _driver_memory), ("device_total_bytes", _driver_memory),
+    ("free_memory_mb", _driver_memory), ("driver_bytes_peak", _driver_bytes_peak),
+    ("host_pinned_allocated", _host_pinned), ("host_pinned_pool", _host_pinned_pool_doors),
+    ("host_pinned_pool_stats", _host_pinned_pool_doors), ("release_host_pinned", _host_pinned_pool_doors),
+    ("release_operation_caches", _release_operation_caches), ("reset_for_test", _reset_for_test), ("stats", _stats),
+    ("return_to_driver", _return_to_driver), ("open_window", _window), ("window_start", _window),
+    ("close_window", _window), ("register_idle_reclaimer", _idle_reclaimer), ("copy_async", _copy_async),
+    ("slot_store", _slot_store), ("SlotStore", _slot_store_class), ("end_store_request", _end_store_request),
+    ("release_store", _release_store), ("store_held_bytes", _store_held_bytes), ("store_contents", _store_contents),
+    ("StackedSlabPromotion", _stacked_slab_promotion), ("release_flow_memory", _release_flow_memory),
+    ("break_aliases", _break_aliases), ("needs_move", _needs_move), ("transfer_tensor", _transfer_tensor),
+    ("StepStabilizer", _step_stabilizer), ("DeferredFrees", _deferred_frees), ("keys_seq_major", _keys_seq_major),
+    ("one_head_per_group", _one_head_per_group), ("PagedKVCache", _paged_kv_cache), ("paged_kv", _paged_kv_module),
+    ("block_upload", _block_upload), ("ExpertSlotStore", _expert_slot_store), ("HeldExperts", _held_experts),
+))
+
+
+TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + _MEMORY_CARD + (
     DoorInfo.contract("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
     DoorInfo.contract("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
 )

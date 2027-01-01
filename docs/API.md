@@ -855,7 +855,7 @@ def stats(device=None) -> AllocatorStats
     # `host_pinned_allocated` and the pinned peak answer one by one.
 def return_to_driver(dev: int) -> None
     # After a card's work ends, its cached free memory back to the driver (the expandable range's free chunks
-    # and the pool's free blocks).
+    # and the pool's wholly free segments; a free block beside a live one in its segment stays parked).
 def release_operation_caches(device=None) -> int
     # Between two requests: what the operations keep on `device` (a `Device` or the runtime's ordinal; None: every card
     # this process holds memory on) from one call to the next, given back to the driver with the pool's free blocks;
@@ -1580,8 +1580,9 @@ class Event(*, enable_timing: bool = False, handle: Optional[int] = None)
     def close(self) -> None                        # the handle destroyed when owned (idempotent)
 def copy_async(src, dst, *, stream=None, non_blocking=True) -> Tensor
     # the raw bytes of one Tensor into another of the same byte size (host to device, device to host, device to
-    # device, host to host); `dst` must span one dense window (else ValueError), a strided `src` is made contiguous
-    # first; queued on `stream` (a Stream or a handle) when non_blocking or a stream is given, else a synchronous
+    # device, host to host); `dst` is contiguous or laid out exactly as `src` (same shape and strides; else
+    # ValueError), a `src` laid out otherwise (strided, transposed) is made contiguous first and its copy is finished
+    # before the return; queued on `stream` (a Stream or a handle) when non_blocking or a stream is given, else a synchronous
     # copy; returns `dst`
 ```
 
@@ -2134,7 +2135,8 @@ def unmeasured()
 class StepStabilizer(state, label)
     # one per sequence on the slab interceptor `state`; tick(dev_idx) at each run's start: runs 1-2 pass through,
     # run 3 measures the bytes the step carves (banked at the next tick of any sequence), runs 4+ carve from its
-    # recycled StepSlab (StepSlab.for_carved), put in force as state.stab_slab; runs, total, slab
+    # recycled StepSlab (StepSlab.for_carved), put in force as state.stab_slab; runs, total, slab.
+    # Of `state` it reads and writes stab_slab, measuring, live, high_water, measured, total_measured, measure_owner
 ```
 
 ### `nbxtensor.ops.tiling_sizes`: the sizes the tiled and chunked paths cut by (the tiling table in force: `ops.tiling_policy`)
