@@ -4649,7 +4649,7 @@ def rejoin(held: dict, joined: dict) -> dict
 def set_launch_observer(observer: Optional[Any]) -> None
     # Install `observer` (an object with `active()`, `record(tuned, key)` and `shadow_run(*args, **kwargs)`), or
     # remove it (None)
-def launch_observer()   # The observer in force (the no-observer when none is installed)
+def launch_observer()   # The observer in force (the no-observer when none is installed; dry in a shadow of devices)
 ```
 
 ### `nbxtensor.ops.oracles.delta_rule_rows`: the chunked gated delta rule's references, by row windows
