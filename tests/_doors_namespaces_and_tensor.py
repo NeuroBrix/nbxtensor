@@ -13,6 +13,8 @@ import platform
 import subprocess
 import sys
 import tempfile
+import time
+from io import StringIO
 from pathlib import Path
 
 import numpy as np
@@ -1272,7 +1274,7 @@ def _most_free(device):
 def _target_name(device):
     devices.select(device)
     kind, _, arch = devices.target_name().partition("-")
-    assert kind == devices.gpu_backend() and arch and arch == arch.lower() and " " not in arch
+    assert kind == {"metal": "mps"}.get(devices.gpu_backend(), devices.gpu_backend()) and arch and arch == arch.lower() and " " not in arch
     assert devices.target_name() == devices.properties(device).target
 
 
@@ -1349,7 +1351,7 @@ def _device_label(device):
     for named in (device, nt.Device(kind, device), _on(device, np.ones(3, np.float32)), None):
         assert devices.device_label(named) == f"{kind}:{device}"
     assert devices.device_label(7) == f"{kind}:7"
-    assert devices.device_label(nt.Tensor.from_numpy(np.ones(3, np.float32))) == "cpu"
+    assert devices.device_label(nt.Tensor.from_numpy(np.ones(3, np.float32), device="cpu")) == "cpu:0"
     assert devices.device_label(nt.Device("cpu", 0)) == "cpu:0"
     for refused in (-1, True, "metal"):
         with pytest.raises(errors.DeviceNotNamed):
@@ -1636,7 +1638,7 @@ def _shadow_devices(_device):
     found = _child("import json, numpy as np, nbxtensor as nt\nfrom nbxtensor import device, inspect\n"
                    "inspect.enable_shadow_devices(3)\ninspect.enable_shadow_devices(3)\n"
                    "x = nt.Tensor.from_numpy(np.ones((4, 8), np.float32), device=0)\n"
-                   "y = x @ x.transpose(0, 1)\ndevice.select(2)\n"
+                   "y = nt.matmul(x, x.transpose(0, 1))\ndevice.select(2)\n"
                    "print(json.dumps([device.count(), device.current(), list(y.shape)]))", CUDA_VISIBLE_DEVICES="")
     assert found == [3, 2, [4, 4]]
 
@@ -1686,12 +1688,20 @@ def _vmm_granularity(device):
 
 
 def _first_replay(device):
+    if devices.gpu_backend() == "metal":
+        with pytest.raises(RuntimeError, match="hides devices"):
+            inspect.first_vmm_replay(device)
+        return
     replay, whole = inspect.first_vmm_replay(device)
     assert 0 < replay < whole
 
 
 def _vmm_chunk(device):
-    granularity = inspect.vmm_granularity(device) or 2 * _MIB
+    if devices.gpu_backend() == "metal":
+        with pytest.raises(RuntimeError, match="hides devices"):
+            inspect.measure_vmm_chunk(device, 2 * _MIB, (), 1)
+        return
+    granularity = inspect.vmm_granularity(device)
     chunk, times = inspect.measure_vmm_chunk(device, granularity, (), 1, off_first=1.5)
     assert chunk is None and times == {0: [1.5]}
     chunk, times = inspect.measure_vmm_chunk(device, granularity, (), 1)
@@ -1734,7 +1744,397 @@ _INSPECT = tuple(DoorInfo.contract("nbxtensor.inspect", name, check, requires_de
     ("vmm_granularity", _vmm_granularity), ("without_pool", _without_pool)))
 
 
-TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + (
+def _parse_device_idx(_device):
+    for spelled, index in (("cuda:2", 2), ("fgp:cuda:1,cuda:2", 1), ("cuda:2,cuda:3", 2), ("3", 3), ("cuda", 0),
+                           ("cpu", 0), ("nothing", 0)):
+        assert memory.parse_device_idx(spelled) == index, spelled
+
+
+def _parse_device_idxs(_device):
+    for spelled, indices in (("cuda:2", [2]), ("zero3:hip:1", [1]), ("fgp:cuda:0,cuda:1", [0, 1]),
+                             ("tp:cuda:2,cuda:3", [2, 3]), ("cuda", []), ("cpu", []), (None, [])):
+        assert memory.parse_device_idxs(spelled) == indices, spelled
+
+
+def _arena_layout(_device):
+    plan = memory.arena_layout([10, 0, 256, 1, 300], 256)
+    assert (plan.offsets, plan.total_bytes) == ((0, 256, 256, 512, 768), 1280)   # no byte for an empty tensor
+    rng = np.random.default_rng(1)
+    for alignment in (64, 256, 4096):
+        sizes = [int(n) for n in rng.integers(1, 1 << 20, 200)]
+        plan, end = memory.arena_layout(sizes, alignment), 0
+        for size, offset in zip(sizes, plan.offsets, strict=True):
+            assert offset % alignment == 0 and end <= offset < end + alignment
+            end = offset + size
+        assert end <= plan.total_bytes < end + alignment and plan.total_bytes % alignment == 0
+
+
+def _tensor_nbytes(_device):
+    for spelled, width in (("float32", 4), ("float16", 2), ("bfloat16", 2), ("int8", 1), ("int64", 8), ("bool", 1)):
+        assert memory.tensor_nbytes((3, 5, 7), spelled) == 105 * width
+        assert memory.tensor_nbytes((), spelled) == width and memory.tensor_nbytes((4, 0), spelled) == 0
+    assert memory.tensor_nbytes((1 << 20, 1 << 20), nt.DType.float32) == 1 << 42
+
+
+def _held_ids(_device):
+    assert memory.held_ids([1, 2, 3], [4, 5], 4) == [1, 2, 3, 4]
+    assert memory.held_ids([1, 2, 3], [4, 5], 5) == [1, 2, 3, 4, 5]
+    with pytest.raises(RuntimeError):
+        memory.held_ids([1, 2, 3], [4, 5], 6)
+
+
+def _chunk_rows(_device):
+    ids = [10, 11, 12, 13, 14]
+    assert memory.chunk_rows(ids, 0, 2, True) == [(0, 2, [10, 11], [0, 1]), (2, 2, [12, 13], [2, 3]),
+                                                  (4, 1, [14, 14], [4, 4])]
+    assert memory.chunk_rows(ids, 1, 3, False) == [(1, 3, [11, 12, 13], [0, 1, 2]), (4, 1, [14, 14, 14], [0, 1, 2])]
+    for start, rows in ((0, 0), (0, -1), (5, 2), (-1, 2)):
+        with pytest.raises(ValueError):
+            memory.chunk_rows(ids, start, rows, True)
+
+
+def _kv_stage(_device):
+    assert memory.KV_STAGE_BYTES == 128 * _MIB
+
+
+def _kv_stage_bytes(_device):
+    page = 4 * (1000 + 500)
+    assert memory.kv_stage_bytes(4, 1000, 500, 10) == 10 * page
+    assert memory.kv_stage_bytes(4, 1000, 500, 1 << 20) == memory.KV_STAGE_BYTES // page * page
+    assert memory.kv_stage_bytes(4, 1000, 500, 10, 3 * page + 1) == 3 * page
+    assert memory.kv_stage_bytes(4, 1000, 500, 10, 1) == page                   # never less than a page
+    assert memory.kv_stage_bytes(4, 1000, 500, 0) == 0
+    for refused in ((4, 1000, 500, 10, 0), (0, 1000, 500, 10), (4, 0, 500, 10), (4, 1000, 0, 10), (4, 1000, 500, -1)):
+        with pytest.raises(ValueError):
+            memory.kv_stage_bytes(*refused)
+
+
+def _valid_kv_quant_modes(_device):
+    assert tuple(memory.VALID_KV_QUANT_MODES) == ("none", "int8", "int4_asymmetric", "fp8")
+    for mode in memory.VALID_KV_QUANT_MODES:
+        assert memory.spill_bytes_per_position(1, 1, 64, 64, kv_quant=mode) > 0
+
+
+def _spill_bytes_per_position(_device):
+    cost = memory.spill_bytes_per_position
+    assert cost(2, 8, 512, 512) == 65536 and cost(2, 8, (256, 512), (256, 512)) == 49152
+    assert cost(2, 8, 512, 512, dtype="float16") == 32768 == cost(2, 8, 512, 512, dtype="bfloat16")
+    assert cost(2, 8, 512, 512, kv_quant="int4_asymmetric") == 8448
+    assert cost(2, 8, 512, 512, kv_quant="int8") == 2 * 8 * 2 * 516 == cost(2, 8, 512, 512, kv_quant="fp8")
+    for error, args, named in ((ValueError, (2, 8, (512,), 512), {}), (TypeError, (2, 8, 1.5, 512), {}),
+                               (ValueError, (2, 8, 511, 512), {"kv_quant": "int4_asymmetric"}),
+                               (ValueError, (2, 8, 512, 512), {"kv_quant": "int3"})):
+        with pytest.raises(error):
+            cost(*args, **named)
+
+
+class _HostBlocks:
+    """An allocator of host blocks by address: what was given, what came back, and a refusal on demand."""
+
+    def __init__(self):
+        self.next, self.live, self.refuse = 1 << 20, {}, 0
+
+    def alloc(self, nbytes):
+        if self.refuse:
+            self.refuse -= 1
+            raise MemoryError("refused")
+        self.next += 1 << 32
+        self.live[self.next] = nbytes
+        return self.next
+
+    def free(self, ptr):
+        del self.live[ptr]
+
+
+def _host_pinned_pool_class(_device):
+    blocks = _HostBlocks()
+    pool = memory.HostPinnedPool(alloc_fn=blocks.alloc, free_fn=blocks.free, max_pool_bytes=3 * _MIB)
+    for nbytes, bucket in ((0, 0), (1, 4096), (4096, 4096), (4097, 8192), (64 * _MIB, 64 * _MIB),
+                           (64 * _MIB + 1, 68 * _MIB)):
+        assert pool.bucket_size(nbytes) == bucket, nbytes
+    with pytest.raises(ValueError):
+        pool.bucket_size(-1)
+    assert pool.alloc(0) == 0
+    first = pool.alloc(5000)
+    assert blocks.live == {first: 8192}
+    pool.free(first)
+    pool.free(first)                                                            # a second free is ignored
+    assert pool.alloc(8000) == first, "a parked block of the bucket is given again"
+    assert (pool.stats()["cache_hits"], pool.stats()["cache_misses"]) == (1, 1)
+    pool.free(first)
+    large = [pool.alloc(2 * _MIB) for _ in range(2)]
+    for ptr in large:
+        pool.free(ptr)
+    counted = pool.stats()
+    assert counted["cached_bytes"] <= 3 * _MIB and counted["allocated_bytes"] == 0 and counted["evictions"] == 2
+    assert list(blocks.live) == [large[1]], "the oldest parked blocks leave first"
+    blocks.refuse = 1
+    assert pool.alloc(_MIB) in blocks.live and large[1] not in blocks.live, "a refusal empties the cache, then retries"
+    blocks.refuse = 2
+    with pytest.raises(MemoryError):
+        pool.alloc(_MIB)
+    assert pool.release_cached() == 0
+
+
+class _Reading:
+    """A reading that climbs to a peak and comes back."""
+
+    def __init__(self, *values):
+        self.values, self.last = list(values), values[-1]
+
+    def __call__(self):
+        return self.values.pop(0) if self.values else self.last
+
+
+def _peak_sampler(_device):
+    with pytest.raises(ValueError):
+        memory.PeakSampler(lambda: 0, period_s=0)
+    sampler = memory.PeakSampler(_Reading(5, 70, 900, 30), period_s=0.001, cache_read=_Reading(3, 11, 4))
+    assert sampler.start() is sampler
+    reached = time.monotonic() + 30
+    while sampler.peak < 900 and time.monotonic() < reached:
+        time.sleep(0.001)
+    assert sampler.stop() == 900 == sampler.peak
+    assert sampler.cache_start == 3 and sampler.cache_peak == 11
+    still = memory.PeakSampler(_Reading(8, 12), period_s=3600).start()          # never sampled: the two ends are read
+    assert still.stop() == 12 and still.cache_peak is None
+
+
+class _Cache:
+    holder = None
+
+
+def _kv_session(_device):
+    with pytest.raises(ValueError):
+        memory.KVSession(0, "nothing")
+    session, owner, handle, cache = memory.KVSession(100, "the plan"), object(), object(), _Cache()
+    assert (session.ceiling, session.source, session.last_turn) == (100, "the plan", None)
+    assert session.held(owner) is None
+    session.bind(owner, handle, cache)
+    assert session.held(owner) is handle and session.held(object()) is None and session.cache is cache
+    session.record([1, 2, 3, 4], matched=0, prompt=3, prefilled=4, padded=1)
+    assert session.match([1, 2, 3, 4, 5]) == 4 and session.match([1, 2, 9]) == 2
+    assert session.match([1, 2, 3, 4]) == 3, "the last position is always prefilled"
+    turn = session.last_turn
+    assert (turn["matched"], turn["prompt"], turn["prefilled"], turn["padded"]) == (0, 3, 4, 1)
+    cache.holder = None                                                         # another request cleared it
+    assert session.held(owner) is None
+    session.bind(owner, handle, cache)
+    assert session.match([1, 2, 3, 4, 5]) == 0
+    session.record([7, 8], matched=0, prompt=2, prefilled=2, padded=0)
+    session.forget()
+    assert session.match([7, 8, 9]) == 0 and len(session.turns) == 2
+
+
+def _host_pages(_device):
+    pages = memory.HostPages(2, 5, 3, 64, 32, False)
+    try:
+        assert (pages.capacity, pages.nbytes(), pages.page_bytes) == (0, 0, 288)
+        assert [pages.grow() for _ in range(4)] == [2, 2, 1, 0] and pages.nbytes() == 5 * 288
+        assert pages.contiguous(0, 1) and not pages.contiguous(1, 2)
+        for page in range(5):
+            pages.page_view(page)[:] = page + 1
+        for page in range(5):
+            view = pages.page_view(page)
+            assert view.dtype == np.uint8 and view.shape == (288,) and (view == page + 1).all()
+            base = view.ctypes.data
+            assert [pages.address(page, layer, which) - base for layer in range(3) for which in "kv"] == [
+                0, 64, 96, 160, 192, 256]
+        for page in (-1, 5):
+            with pytest.raises(IndexError):
+                pages.page_view(page)
+        assert [pages.shrink() for _ in range(4)] == [1, 2, 2, 0] and pages.capacity == 0
+    finally:
+        pages.close()
+    whole = memory.HostPages.fixed(4, 1, 8, 8, False)
+    assert whole.capacity == 4 and whole.contiguous(0, 3)
+    whole.close()
+    for position in range(5):
+        with pytest.raises(ValueError):
+            memory.HostPages(*[0 if position == i else 4 for i in range(5)], False)
+
+
+def _key_rotation(_device):
+    inv_freq = np.array([1.0, 0.1, 0.01, 0.001], np.float64)
+    keys = np.random.default_rng(4).standard_normal((2, 3, 8)).astype(np.float32)
+    cos, sin = np.cos(-5 * inv_freq), np.sin(-5 * inv_freq)
+    halves, pairs = memory.KeyRotation(inv_freq, "halves"), memory.KeyRotation(inv_freq, "interleaved")
+    for turned, x, y in ((halves, np.s_[..., :4], np.s_[..., 4:]), (pairs, np.s_[..., 0::2], np.s_[..., 1::2])):
+        got = turned.turn(keys, -5)
+        assert got.dtype == np.float32 and got is not keys
+        np.testing.assert_allclose(got[x], keys[x] * cos - keys[y] * sin, atol=2e-6)
+        np.testing.assert_allclose(got[y], keys[y] * cos + keys[x] * sin, atol=2e-6)
+        np.testing.assert_allclose(turned.turn(got, 5), keys, atol=2e-6)
+        for got, want in zip(turned.angles(-5), (cos, sin), strict=True):
+            np.testing.assert_allclose(got, want, atol=1e-6)
+    halves.check(8, "here")
+    for head_dim in (6, 10):                                                    # narrower, and wider without `leading`
+        with pytest.raises(ValueError):
+            halves.check(head_dim, "here")
+    leading = memory.KeyRotation(inv_freq[:2], "interleaved", leading=True)
+    leading.check(8, "here")
+    assert np.array_equal(leading.turn(keys, 3)[..., 4:], keys[..., 4:]), "past the turned dimensions nothing moves"
+    for refused in ((np.zeros((2, 2)), "halves"), (np.zeros(0), "halves"), (np.array([np.inf]), "halves"),
+                    (inv_freq, "thirds")):
+        with pytest.raises(ValueError):
+            memory.KeyRotation(*refused)
+
+
+def _pool_simulate(_device):
+    simulate = memory.pool_simulate
+    plain = simulate([("alloc", "a", 1000), ("alloc", "b", 3000), ("free", "a", 0), ("alloc", "c", 500)], pooled=False)
+    assert (plain.peak_bytes, plain.peak_live_bytes, plain.parked_bytes) == (4000, 4000, 0)
+    big = 8 * _MIB
+    kept = simulate([("alloc", "a", big), ("free", "a", 0), ("alloc", "b", big)])
+    assert (kept.peak_bytes, kept.peak_live_bytes, kept.parked_bytes) == (big, big, big), "a parked block serves again"
+    both = simulate([("alloc", "a", big), ("free", "a", 0), ("alloc", "b", 2 * big)])
+    assert both.peak_bytes == 3 * big and both.peak_live_bytes == 2 * big
+    small = simulate([("alloc", i, 100) for i in range(8)])
+    assert small.peak_bytes == 2 * _MIB and small.peak_live_bytes <= 8 * 512, "small blocks share one segment"
+    capped = simulate([("alloc", "a", big), ("free", "a", 0), ("alloc", "b", 2 * big)], parked_cap=_MIB)
+    assert capped.peak_bytes == 2 * big and capped.parked_bytes == big
+    arena = simulate([("arena", "w", big), ("free", "w", 0), ("free", "unknown", 0), ("alloc", "nothing", 0)])
+    assert (arena.peak_bytes, arena.parked_bytes) == (big, 0), "an arena goes back whole"
+    with pytest.raises(ValueError, match="arena"):
+        simulate([("lend", "a", 1)])
+
+
+def _host_memory_state(_device):
+    state = memory.host_memory_state()
+    assert state.measured and 0 < state.available_mb <= state.total_mb and 0 <= state.swap_used_mb
+    physical = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / _MIB
+    assert abs(state.total_mb - physical) <= 0.01 * physical
+    sizes = [mb for _command, mb in state.largest_residents]
+    assert sizes == sorted(sizes, reverse=True)
+    assert f"{state.available_mb} MB free, of {state.total_mb} MB" in state.describe() and state.source
+
+
+def _shadow_launch(_device):
+    assert memory.shadow_launch() is None and memory.shadow_launch(1, grid=(2,), wait=True) is None
+
+
+def _oom(requested, free, total=None):
+    return OutOfDeviceMemory("refused", requested=requested, driver_free=free, driver_total=total)
+
+
+def _oom_advice(device):
+    advice, annotate = memory.oom_advice.what_would_have_fit, memory.oom_advice.annotate
+    assert advice(OutOfDeviceMemory("refused")) == ""
+    said = advice(_oom(1000 * _MIB, 300 * _MIB), (8, 64, 64))
+    assert "4 bands of about 250 MB" in said and "from 8 to 2 per band" in said, said
+    assert "per band" not in advice(_oom(1000 * _MIB, 300 * _MIB), (2, 64)), "the leading axis is too short to cut"
+    assert "nothing free" in advice(_oom(1000 * _MIB, 0))
+    assert "entire 500 MB" in advice(_oom(1000 * _MIB, 300 * _MIB, 500 * _MIB))
+    assert annotate("conv failed", ValueError("x")) == "conv failed"
+    assert annotate("conv failed", _oom(1000 * _MIB, 300 * _MIB)).startswith("conv failed | what would have fit: ")
+    held = nt.Tensor.from_numpy(np.ones(_MIB, np.float32), device=device)
+    report = memory.oom_advice.held_memory_report(named=[("the held one", held)], big=_MIB, bucket=_MIB)
+    assert any(line.startswith("[GC_COLLECT_TEST]") for line in report)
+    assert any(line.startswith("[BIG_TENSORS]") for line in report), report
+
+
+def _host_page_pool(tier):
+    pool = tier.HostPagePool(2)
+    assert [pool.take(), pool.take(), pool.free_pages] == [0, 1, 0]
+    with pytest.raises(RuntimeError):
+        pool.take()
+    pool.grow(2)
+    pool.give(0)
+    assert [pool.take() for _ in range(3)] == [0, 2, 3] and not pool.shrink(2)
+    pool.give(3)
+    pool.give(2)
+    assert pool.shrink(2) and pool.free_pages == 0 and not pool.shrink(0)
+    with pytest.raises(RuntimeError):
+        pool.give(3)
+    with pytest.raises(ValueError):
+        tier.HostPagePool(-1)
+
+
+def _kv_host_tier(_device):
+    tier = memory.kv_host_tier
+    _host_page_pool(tier)
+    assert tier.host_tier_pages(1000, 2, 100, 50) == 3
+    with pytest.raises(ValueError):
+        tier.host_tier_pages(1000, 2, 0, 0)
+    index = tier.PrefixIndex(2)
+    index.insert([1, 2, 3, 4, 5], [10, 11])
+    index.insert([1, 2, 7, 8], [10, 12])
+    path = index.match([1, 2, 3, 4, 9])
+    assert [(list(n.ids), n.where, n.page) for n in path] == [([1, 2], tier.DEVICE, 10), ([3, 4], tier.DEVICE, 11)]
+    assert index.match([9, 9]) == [] and index.counts() == {tier.DEVICE: 3, tier.HOST: 0}
+    index.hold(path)
+    assert [n.page for n in index.device_victims(5)] == [12], "a held chain is no victim"
+    index.let_go(path)
+    with pytest.raises(RuntimeError):
+        index.let_go(path)
+    leaf = path[-1]
+    assert index.offloaded(leaf, 0) == 11 and (leaf.where, leaf.page) == (tier.HOST, 0)
+    assert index.counts() == {tier.DEVICE: 2, tier.HOST: 1}
+    assert index.restored(leaf, 21) == 0 and (leaf.where, leaf.page) == (tier.DEVICE, 21)
+    with pytest.raises(ValueError):
+        index.insert([5, 6, 7, 8], [1])
+    with pytest.raises(ValueError):
+        tier.PrefixIndex(0)
+
+
+def _chunk_rule(_device):
+    rule = memory.chunk_rule
+    assert issubclass(rule.ThisRunOnly, int) and issubclass(rule.RoomTooSmall, RuntimeError)
+    gib = 1 << 30
+    assert rule.rule_chunk_bytes(32 * gib, 2 * _MIB, 31 * gib, "volta") == 64 * _MIB
+    assert rule.rule_chunk_bytes(16160 * _MIB, 2 * _MIB, (16160 - 306) * _MIB, "volta") == 32 * _MIB
+    for card, granularity, architecture in ((32 * gib, 2 * _MIB, "another"), (100 * gib, 2 * _MIB, "volta"),
+                                            (32 * gib, 0, "volta")):
+        assert rule.rule_chunk_bytes(card, granularity, 31 * gib, architecture) is None
+    with contextlib.redirect_stderr(StringIO()) as said:
+        small = rule.rule_chunk_bytes(16160 * _MIB, 2 * _MIB, 8 * gib, "volta")
+    assert isinstance(small, rule.ThisRunOnly) and small == 0 and said.getvalue().count("\n") == 1
+
+
+def _host_spill(_device):
+    layers, heads, groups, k_dim, v_dim, page = 2, 2, 3, 16, 12, 8
+    rng, spill = np.random.default_rng(6), memory.HostSpill(2, 2, 16, 12, 1 << 20)
+    k, v = (rng.standard_normal((layers, 3, heads, page, d)).astype(np.float32) for d in (k_dim, v_dim))
+    for layer in range(layers):
+        spill.append(layer, k[layer], v[layer])
+    assert spill.length == 24 and spill.position_bytes() == memory.spill_bytes_per_position(2, 2, 16, 12)
+    assert spill.reach() == (1 << 20) // spill.position_bytes()
+    flat = [np.concatenate(list(part[1]), axis=1) for part in (k, v)]           # [heads, positions, width]
+    read = [np.concatenate(part, axis=1) for part in zip(*spill.blocks(1, 5), strict=True)]
+    for got, want in zip(read, flat, strict=True):
+        assert np.array_equal(got, want)
+    query = rng.standard_normal((heads * groups, k_dim)).astype(np.float32)
+    for got, want in zip(spill.partial(1, query, groups, 0.25),
+                         host_ops.host_decode_partial(query, *flat, 24, groups, 0.25), strict=True):
+        np.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-6)
+    spill.evict(4, 10)
+    spill.truncate(9)
+    left = np.concatenate([flat[0][:, :4], flat[0][:, 14:19]], axis=1)
+    assert spill.length == 9 and np.array_equal(next(iter(spill.blocks(1, 9)))[0], left)
+    for refused in (lambda: spill.truncate(10), lambda: spill.evict(5, 5)):
+        with pytest.raises(RuntimeError):
+            refused()
+    spill.clear()
+    assert spill.length == 0
+    narrow = memory.HostSpill(1, 2, 16, 12, 16 * 2 * 4 * 28, kv_quant="none")    # sixteen positions of float32
+    narrow.append(0, k[0][:2], v[0][:2])
+    with pytest.raises(RuntimeError):
+        narrow.append(0, k[0][:1], v[0][:1])
+
+
+_MEMORY_HOST = tuple(DoorInfo.contract("nbxtensor.memory", name, check) for name, check in (
+    ("parse_device_idx", _parse_device_idx), ("parse_device_idxs", _parse_device_idxs),
+    ("arena_layout", _arena_layout), ("tensor_nbytes", _tensor_nbytes), ("held_ids", _held_ids),
+    ("chunk_rows", _chunk_rows), ("KV_STAGE_BYTES", _kv_stage), ("kv_stage_bytes", _kv_stage_bytes),
+    ("VALID_KV_QUANT_MODES", _valid_kv_quant_modes), ("spill_bytes_per_position", _spill_bytes_per_position),
+    ("HostPinnedPool", _host_pinned_pool_class), ("PeakSampler", _peak_sampler), ("KVSession", _kv_session),
+    ("HostPages", _host_pages), ("KeyRotation", _key_rotation), ("pool_simulate", _pool_simulate),
+    ("host_memory_state", _host_memory_state), ("shadow_launch", _shadow_launch), ("kv_host_tier", _kv_host_tier),
+    ("chunk_rule", _chunk_rule), ("HostSpill", _host_spill),
+)) + (DoorInfo.contract("nbxtensor.memory", "oom_advice", _oom_advice, requires_device=True),)
+
+
+TABLE = _ERRORS + _SHAPE + _PROFILE + _QUANT + _INTEROP + _HOST_OPS + _DTYPE + _RANDOM + _DEVICE + _INSPECT + _MEMORY_HOST + (
     DoorInfo.contract("nbxtensor.memory", "AllocatorStats", _allocator_stats, requires_device=True),
     DoorInfo.contract("nbxtensor.memory", "set_allocator_limit", _set_allocator_limit, requires_device=True),
 )

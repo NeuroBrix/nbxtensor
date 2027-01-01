@@ -682,7 +682,7 @@ def simulate(events: Iterable[Tuple[str, object, int]], parked_cap: int = 0, ali
             else:
                 held -= seg_bytes.pop(ptr)
         else:
-            raise ValueError(f"simulate: an event is ('alloc' | 'free', key, nbytes), not {kind!r}")
+            raise ValueError(f"simulate: an event is ('alloc' | 'arena' | 'free', key, nbytes), not {kind!r}")
     return Simulation(peak, peak_live, parked, refusals, maps, unmaps)
 
 __all__ = [

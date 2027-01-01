@@ -799,7 +799,8 @@ def weight_bytes(*tables) -> int
     # The bytes the tables hold, each allocation once: a tie 0 while its source is loaded, the arenas it keeps
     # once the source is released (`tied.weight_bytes`).
 def pool_enabled() -> bool
-    # Whether the allocator parks freed blocks (`pool.parks_freed_blocks`).
+    # Whether the allocator parks a freed block in its pool: what it does now, so False inside
+    # `inspect.without_pool`; before its first allocation, what `NBX_ALLOC_POOL` asks.
 def pool_parked_cap_bytes(vendor: str, architecture: str, total_bytes: float) -> int
     # The bytes the pool may keep parked on such a device, 0 unbounded (`pool.parked_cap_bytes`).
 def pool_fit_slack(vendor: str, architecture: str) -> float
@@ -2042,9 +2043,11 @@ class DevicesVisible(RuntimeError)
 def vmm_granularity(device: int) -> Optional[int]
     # The device's VMM granularity in bytes, or None when it has no VMM
 def first_vmm_replay(device: int) -> Tuple[float, float]
-    # The chunk probe's initial replay timing `(replay_s, child_s)`
+    # The chunk probe's initial replay timing `(replay_s, child_s)`, taken in a child process shown this device alone:
+    # RuntimeError, by name, on a runtime with no variable hiding its devices (Apple's)
 def measure_vmm_chunk(device: int, granularity: int, ks: Sequence[int], reps: int, off_first: Optional[float] = None) -> Tuple[Optional[int], Dict[int, List[float]]]
-    # Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`
+    # Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`; refused as
+    # `first_vmm_replay` is
 def without_pool() -> Iterator[None]
     # Temporarily disable the device allocator block pool for the current scope
 def shadowed_card(*, device: int = 0, live_bytes: Optional[Dict[int, int]] = None, cached_bytes: Optional[Dict[int, int]] = None, vmm_chunk_bytes: Optional[int] = None, vmm_range_bytes: int = 1024 << 20) -> Iterator[int]

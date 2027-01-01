@@ -38,7 +38,8 @@ def vmm_granularity(device: int) -> Optional[int]:
 
 
 def first_vmm_replay(device: int):
-    """Return the `(replay_s, child_s)` timing pair for `device`'s initial chunk probe."""
+    """Return the `(replay_s, child_s)` timing pair for `device`'s initial chunk probe. Refused by name (`RuntimeError`) on a runtime with
+    no variable hiding its devices (Apple's): the measure is a child process shown this device alone."""
     from nbxtensor._impl.trace_replay import first_replay
     return first_replay(device)
 
@@ -50,7 +51,8 @@ def measure_vmm_chunk(
     reps: int,
     off_first: Optional[float] = None,
 ):
-    """Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`."""
+    """Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`. Refused by name as
+    `first_vmm_replay` is, where no variable hides a device from a child process."""
     from nbxtensor._impl.trace_replay import chunk_by_replay
     return chunk_by_replay(device, granularity, ks, reps, off_first=off_first)
 

@@ -248,7 +248,7 @@ def properties(index: Optional[int] = None) -> DeviceProperties:
 
 def target_name() -> str:
     """The name of what this process compiles for, as its measured and certified settings are keyed: the backend and
-    the architecture, `<backend>-<arch>` ("cuda-70", "hip-gfx90a", "metal-apple-m4-pro"), read from the launcher's
+    the architecture, `<backend>-<arch>` ("cuda-70", "hip-gfx90a", "mps-apple-m4-pro"), read from the launcher's
     compile target (`backend.launcher.target`, `arch_name`). A driver that cannot answer raises its own error."""
     from nbxtensor.backend.launcher import arch_name, target
     t = target()
