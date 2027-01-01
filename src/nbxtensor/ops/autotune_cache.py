@@ -42,6 +42,7 @@ _log = logging.getLogger(__name__)
 # sweep mode seeds the autotuners from here and no arm sweeps (2026-09-06:
 # a screened arm reported "checked 0 key(s)" for exactly this reason).
 _REPLAY_DIR: list = [None]      # what the application gave (`set_replay_cache_dir`): a path, or a callable returning one
+_HOME_REPLAY_DIR = os.path.join(os.path.expanduser("~"), ".neurobrix", "replay_cache")
 
 
 def set_replay_cache_dir(where) -> None:
@@ -70,8 +71,7 @@ def _dir() -> str:
     given = _REPLAY_DIR[0]
     if given is not None:
         return str(given() if callable(given) else given)
-    return (os.environ.get("NEUROBRIX_REPLAY_CACHE")
-            or os.path.join(os.path.expanduser("~"), ".neurobrix", "replay_cache"))
+    return os.environ.get("NEUROBRIX_REPLAY_CACHE") or _HOME_REPLAY_DIR
 
 
 #: The directory as it stood AT IMPORT. Kept as a real attribute because
@@ -438,6 +438,9 @@ def capture() -> int:
             stored.update(new)
             with open(path, "w") as f:
                 json.dump(stored, f)
+            if _STORED[0] is not None and _STORED_PATH[0] == path:
+                _STORED[0] = stored
+                _STORED_BY_QUAL[0] = None
         return len(new)
     except OSError:
         return 0
@@ -447,7 +450,7 @@ def forget(qual: str, key: tuple) -> bool:
     """Drop one key's setting from the artifact: `capture` never replaces an entry it finds, so a setting the launch
     refuses would be read back by every later process. True when the artifact held it."""
     path, name = _artifact_path(), f"{qual}::{key!r}"
-    if _STORED[0] is not None and _STORED[0].pop(name, None) is not None:
+    if _STORED[0] is not None and _STORED_PATH[0] == path and _STORED[0].pop(name, None) is not None:
         _STORED_BY_QUAL[0] = None                     # its index is built again from what is left
     if path is None:
         return False
@@ -463,7 +466,8 @@ def forget(qual: str, key: tuple) -> bool:
     return True
 
 
-_STORED: List[Optional[Dict[str, Dict]]] = [None]     # the artifact, read once per process (`_stored`)
+_STORED: List[Optional[Dict[str, Dict]]] = [None]     # the artifact, read once per path (`_stored`)
+_STORED_PATH: List[Optional[str]] = [None]            # `_artifact_path()` that `_STORED[0]` was loaded from
 _STORED_BY_QUAL: List[Optional[Dict[str, List[Tuple[str, Dict]]]]] = [None]
 _STORED_BY_QUAL_SRC: List[Optional[Dict[str, Dict]]] = [None]
 
@@ -494,17 +498,22 @@ def _name_retired(path: Optional[str]) -> None:
 
 
 def _stored() -> Dict[str, Dict]:
-    """The artifact's entries, read once per process ({} when there is none or it cannot be read). A replay artifact
-    of another bits epoch is never read; it is named once (`_name_retired`)."""
-    if _STORED[0] is None:
-        path = _artifact_path()
-        _name_retired(path)
-        try:
-            with open(path) as f:
-                _STORED[0] = json.load(f) if path is not None else {}
-        except (OSError, ValueError):
-            _STORED[0] = {}
+    """The artifact's entries, read once per artifact path ({} when there is none or it cannot be read). Reloads
+    when `_artifact_path()` changes (`NEUROBRIX_REPLAY_CACHE` or `set_replay_cache_dir`). A replay artifact of another
+    bits epoch is never read; it is named once (`_name_retired`)."""
+    path = _artifact_path()
+    if _STORED[0] is None or _STORED_PATH[0] != path:
+        _STORED_PATH[0] = path
         _STORED_BY_QUAL[0] = None
+        if path is None:
+            _STORED[0] = {}
+        else:
+            _name_retired(path)
+            try:
+                with open(path) as f:
+                    _STORED[0] = json.load(f)
+            except (OSError, ValueError):
+                _STORED[0] = {}
     return _STORED[0]
 
 
@@ -523,13 +532,17 @@ def _stored_by_qual() -> Dict[str, List[Tuple[str, Dict]]]:
 
 
 def seed_late(at) -> int:
-    """The stored entries of ONE tuner - offered once, under `seed()`'s membership gate, using the O(1)
-    `_stored_by_qual()` index. Without it every new process measured late-imported kernels again although the
-    artifact held their settings (2026-11-12: 357 stored entries of ten kernels never seeded; every daemon said
-    it was measuring). Returns the number seeded."""
-    if getattr(at, "_nbx_seeded", False):
+    """The stored entries of ONE tuner - offered once per replay cache directory, under `seed()`'s membership gate,
+    using the O(1) `_stored_by_qual()` index. Without it every new process measured late-imported kernels again
+    although the artifact held their settings (2026-11-12: 357 stored entries of ten kernels never seeded; every daemon
+    said it was measuring). Returns the number seeded."""
+    cur_dir = _dir()
+    if getattr(at, "_nbx_seeded", False) and (
+        "_nbx_seeded_dir" not in vars(at) or at._nbx_seeded_dir == cur_dir
+    ):
         return 0
     at._nbx_seeded = True
+    at._nbx_seeded_dir = cur_dir
     qual = qual_of(at)
     if qual is None:
         return 0
@@ -562,9 +575,11 @@ def seed() -> int:
 def _seed_entries(stored: Dict[str, Dict]) -> int:
     """Insert `stored` configs into the Autotuner caches under the
     membership gate documented on `seed()`. Returns the number seeded."""
+    cur_dir = _dir()
     seeded = 0
     for qual, at in _autotuners():
         at._nbx_seeded = True
+        at._nbx_seeded_dir = cur_dir
         seeded += _seed_tuner(qual, at, stored)
     return seeded
 
