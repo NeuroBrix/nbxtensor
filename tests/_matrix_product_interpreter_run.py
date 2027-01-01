@@ -84,8 +84,8 @@ def _by_shape():
     elementwise_wrappers.addr_kernel = Pinned(elementwise_wrappers.addr_kernel)
     elementwise_wrappers.set_device, elementwise_wrappers._nt, elementwise_wrappers._core = W.set_device, W._nt, W._core
     W.addmv_kernel = Pinned(W.addmv_kernel)
-    W.gemv_vec_kernel = Pinned(W.gemv_vec_kernel)
-    W.gemv_rows_kernel = Pinned(W.gemv_rows_kernel)
+    W._gemv_vec.gemv_vec_kernel = Pinned(W._gemv_vec.gemv_vec_kernel)
+    W._gemv_vec.gemv_rows_kernel = Pinned(W._gemv_vec.gemv_rows_kernel)
     W.certified_config = lambda kernel, _args, _kwargs: kernel.configs[0]
     for name in ("dot_kernel_small", "dot_kernel_partial", "dot_kernel_reduce"):
         setattr(W, name, Pinned(getattr(W, name)))

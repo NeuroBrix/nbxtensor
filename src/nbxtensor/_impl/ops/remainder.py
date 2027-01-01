@@ -3,7 +3,9 @@
 remainder(a, b) has the sign of the DIVISOR: for b > 0 it lies in [0, b) (remainder(-0.1, 1) = 0.9), where C's fmod has
 the sign of the dividend. floor_divide(a, b) is the whole quotient that remainder leaves. Both start from the exact fmod
 (`_fmod`), as torch's do: a - floor(a / b) * b answers from the rounded quotient, which is already 0 for a tiny negative
-over one, where the quotient is -1 and the remainder one.
+over one, where the quotient is -1 and the remainder one. Signs and zeros are read from the bits (`floor._sign_bit`,
+`floor._not_zero`): an Apple GPU compares a subnormal as a zero. A subnormal DIVISOR is a zero to its division, whatever
+the kernel does.
 """
 
 import triton
@@ -15,14 +17,18 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.floor import _floor, _not_zero, _sign_bit, _trunc
 
 
 @kernel_identity("remainder.signed_zero")
 @triton.jit
 def _signed_zero(sign_of):
     """The zero that has the sign of `sign_of`."""
-    zero = tl.zeros_like(sign_of)
-    return tl.where(sign_of < 0, -zero, tl.where(sign_of == 0, sign_of, zero))
+    if sign_of.dtype == tl.float64:
+        zero = ((sign_of.to(tl.int64, bitcast=True) >> 63) << 63).to(tl.float64, bitcast=True)
+    else:
+        zero = ((sign_of.to(tl.int32, bitcast=True) >> 31) << 31).to(tl.float32, bitcast=True)
+    return zero
 
 
 @kernel_identity("remainder.fmod")
@@ -34,13 +40,12 @@ def _fmod(x, y):
     else:
         rest = x
         for _ in tl.static_range(2):                       # each pass takes 23 bits of the quotient, without rounding
-            q = rest / y
-            q = tl.where(q < 0, tl.math.ceil(q), tl.math.floor(q))
+            q = _trunc(rest / y)
             rest = tl.where(q == 0, rest, tl.math.fma(-q, y, rest))
         step = tl.where(x < 0, -tl.abs(y), tl.abs(y))      # a rounded quotient is one off at most
         rest = tl.where((rest != 0) & ((rest < 0) != (x < 0)), rest + step, rest)
         rest = tl.where(tl.abs(rest) >= tl.abs(y), rest - step, rest)
-    return tl.where((rest == 0) & (x < 0), _signed_zero(x), rest)
+    return tl.where(_not_zero(rest), rest, _signed_zero(x))
 
 
 @kernel_identity("remainder.of_floats")
@@ -50,7 +55,7 @@ def _float_remainder(x, y):
     wide = tl.float64 if x.dtype == tl.float64 else tl.float32
     a, b = x.to(wide), y.to(wide)
     rest = _fmod(a, b)
-    rest = tl.where((rest != 0) & ((rest < 0) != (b < 0)), rest + b, rest)
+    rest = tl.where(_not_zero(rest) & (_sign_bit(rest) != _sign_bit(b)), rest + b, rest)
     return rest.to(x.dtype)
 
 
@@ -65,8 +70,8 @@ def _float_floor_divide(x, y):
     quotient = dividend / b
     nearer = quotient + tl.math.fma(-quotient, b, dividend) / b            # the device's fp32 quotient is a unit off
     quotient = tl.where(tl.abs(nearer) < float("inf"), nearer, quotient)
-    quotient = tl.where((rest != 0) & ((b < 0) != (rest < 0)), quotient - 1, quotient)
-    whole = tl.math.floor(quotient)
+    quotient = tl.where(_not_zero(rest) & (_sign_bit(b) != _sign_bit(rest)), quotient - 1, quotient)
+    whole = _floor(quotient)
     whole = tl.where(quotient - whole > 0.5, whole + 1, whole)
     whole = tl.where(quotient == 0, _signed_zero(a / b), whole)
     return tl.where(b == 0, a / b, whole).to(x.dtype)
@@ -169,6 +174,4 @@ def trunc_divide_scalar_kernel(
     mask = offset < n_elements
     x = tl.load(x_ptr + offset, mask=mask)
     wide = tl.float64 if x.dtype == tl.float64 else tl.float32
-    product = x.to(wide) * inverse
-    whole = tl.where(product < 0, tl.math.ceil(product), tl.math.floor(product))
-    tl.store(output_ptr + offset, whole.to(x.dtype), mask=mask)
+    tl.store(output_ptr + offset, _trunc(x.to(wide) * inverse).to(x.dtype), mask=mask)

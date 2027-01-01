@@ -90,7 +90,8 @@ class _Tally(AllocatorInterceptor):
 
     def malloc(self, direct, nbytes, dev_idx, pooled):
         ptr = direct(nbytes, dev_idx, pooled)
-        self.held[ptr] = nbytes
+        if not self.unmeasured:                     # a cold key's sweep is not the copy's
+            self.held[ptr] = nbytes
         self.peak = max(self.peak, sum(self.held.values()))
         return ptr
 

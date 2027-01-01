@@ -105,7 +105,7 @@ def native_paths_stepped_aside():
     and is removed at its teardown. While one stands, the native fast paths step aside (each runs only with no
     interceptor in force), so every allocation and every launch passes the Python wrappers and the Python launcher,
     whatever state an earlier test left the process in. The value is the interceptor: `start()` begins counting the
-    byte sizes of the allocations asked for from then on and returns their live list."""
+    byte sizes of the allocations asked for from then on, a runtime sweep's left out, and returns their live list."""
     from nbxtensor.memory.allocator import AllocatorInterceptor, DeviceAllocator
 
     class _Counting(AllocatorInterceptor):
@@ -113,7 +113,7 @@ def native_paths_stepped_aside():
             self.sizes = None
 
         def malloc(self, direct, nbytes, dev_idx, pooled):
-            if self.sizes is not None:
+            if self.sizes is not None and not self.unmeasured:       # a cold key's sweep is not the cell's
                 self.sizes.append(nbytes)
             return direct(nbytes, dev_idx, pooled)
 

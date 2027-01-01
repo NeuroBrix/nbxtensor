@@ -469,8 +469,8 @@ memory.set_limit(None)           # the physical card again
 ```
 
 Between two requests, `release_operation_caches` gives the driver what the operations keep for their next call (the
-attention masks of a long prompt, the rotary and expert tables) with the pool's free blocks. The caller's tensors, the
-frozen plans and the random state stay, and the next call builds its mask again, with the same bytes:
+attention masks of a long prompt, the rotary and expert tables, the scratch of a bench) with the pool's free blocks. The
+caller's tensors, the frozen plans and the random state stay, and the next call builds its mask again, with the same bytes:
 
 ```python
 from nbxtensor import memory

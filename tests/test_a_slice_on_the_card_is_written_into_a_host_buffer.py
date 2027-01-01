@@ -90,7 +90,7 @@ def copies(monkeypatch):
     seen, real = [], DeviceAllocator.memcpy
 
     def memcpy(dst, src, nbytes, *args, **kwargs):
-        seen.append((dst, nbytes, kwargs.get("kind")))
+        seen.append((dst, nbytes, args[0] if args else kwargs.get("kind")))
         return real(dst, src, nbytes, *args, **kwargs)
     monkeypatch.setattr(DeviceAllocator, "memcpy", staticmethod(memcpy))
     return seen

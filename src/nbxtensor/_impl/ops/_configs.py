@@ -7,7 +7,9 @@ emits async copy instructions that cause CUDA_ERROR_MISALIGNED_ADDRESS on Volta.
 from __future__ import annotations
 
 
+import contextlib
 import inspect
+import sys
 from typing import Dict, List, Optional
 
 from pathlib import Path
@@ -216,14 +218,11 @@ def _announce_first_sweep(tuned):
         _confirm = _cert_mode.certified_only() and not _census.active()
         key = _resolve_key(tuned, args, kwargs, _census, _confirm)
         before = len(cache)
-        # A launch whose key the tuner does not hold sweeps first: what the sweep allocates (candidates, screening
-        # copies; the bench's flush scratch, once per device) is not the step's memory - kept out of the
-        # watermark a replay slab is sized from (`memory.slab.unmeasured`), else the slab holds it for the plan's life.
+        # A launch whose key the tuner does not hold sweeps first: nothing of the sweep is the caller's (`_sweep`).
         sweeps = key is None or key not in cache
         try:
             if sweeps:
-                with _slab.unmeasured():
-                    result = original(*args, **kwargs)
+                result = original(*args, **kwargs) if _census.active() else _sweep(tuned, launch, args, kwargs)
             elif (not _census.active()
                   and getattr(tuned, "_nbx_no_hooks", False)
                   and "grid" in kwargs):
@@ -289,6 +288,55 @@ def _announce_first_sweep(tuned):
     return tuned
 
 
+def _sweep(tuned, launch, args, kwargs):
+    """The launch of a key the tuner does not hold: measured, then run, and nothing of the measure left to the caller.
+
+    Its memory is not the step's: kept out of the watermark a replay slab is sized from (`memory.slab.unmeasured`) and
+    out of the caller's peaks (`DeviceAllocator._watermarks_kept`), and given back before the launch returns, the
+    bench's flush scratch with it (a certification benches outside this door and keeps its scratch from key to key).
+
+    Its launches are not the plan's: a recording is suspended while the key is measured (the screening reads buffers
+    back, which breaks a plan), then the kept setting is launched once, recorded, from the state the caller gave - a
+    kernel that writes over an input it reads (`restore_value`, `reset_to_zero`) has already run on it."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    plan = sys.modules.get("nbxtensor.backend.frozen_plan")        # never loaded: nothing records
+    recorded = plan is not None and plan.STATE.recording
+    with (plan.recording_suspended() if recorded else contextlib.nullcontext()), \
+            DeviceAllocator._watermarks_kept(), _slab.unmeasured():
+        given = _state_given(tuned, args, kwargs) if recorded else []
+        try:
+            result = launch(*args, **kwargs)
+            while given:
+                written, before = given.pop()
+                written.copy_(before)
+                del written, before
+        except BaseException:
+            given.clear()
+            with contextlib.suppress(Exception):       # the sweep's own error is the one to tell
+                _give_back_the_sweeps_memory()
+            raise
+        _give_back_the_sweeps_memory()
+    return launch(*args, **kwargs) if recorded else result
+
+
+def _state_given(tuned, args, kwargs) -> list:
+    """(tensor, its copy) of each argument the kernel writes over and declares so, before it runs."""
+    names = [*(getattr(tuned, "restore_value", None) or ()), *(getattr(tuned, "reset_to_zero", None) or ())]
+    named = {**dict(zip(getattr(tuned, "arg_names", ()), args)), **kwargs} if names else {}
+    return [(named[n], named[n].clone()) for n in names if named.get(n) is not None]
+
+
+def _give_back_the_sweeps_memory() -> None:
+    """The bench's flush scratch and the blocks the sweep left in the pool, back to the driver on the card swept."""
+    from nbxtensor.memory.allocator import DeviceAllocator
+    launcher = sys.modules.get("nbxtensor.backend.launcher")
+    if launcher is None or not any(DeviceAllocator._cuda_live_bytes.values()):
+        return                                         # no card holds anything: none is opened to be told so
+    device = DeviceAllocator.get_device()
+    launcher.drop_bench_flush(device)
+    DeviceAllocator.return_to_driver(device)
+
+
 def _kept_setting_refused(tuned, key, exc: BaseException, swept: bool) -> bool:
     """Whether the launch just refused for its width (`LaunchTooWide`) took a setting KEPT from before - the user's
     replay cache, Triton's own file, a smaller launch of the same key in this process - and not the outcome of a sweep
@@ -326,8 +374,7 @@ def _sweep_again(tuned, key, launch, args, kwargs):
     Triton's own file of timings, which holds the refused setting as the fastest."""
     reads_file, tuned.cache_results = getattr(tuned, "cache_results", False), False
     try:
-        with _slab.unmeasured():
-            return launch(*args, **kwargs)
+        return _sweep(tuned, launch, args, kwargs)
     except Exception as exc:
         refused = every_candidate_refused(tuned, key, exc)
         if refused is not None:

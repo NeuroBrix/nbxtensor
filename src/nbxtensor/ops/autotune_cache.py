@@ -25,7 +25,7 @@ Storage: <replay cache directory>/autotune_configs_<arch>-<generator>-e<bits epo
 import ast
 import json
 import os
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 import logging
 import re
 from nbxtensor._impl.kernel_identity import name_of as _name_of
@@ -544,15 +544,15 @@ def seed() -> int:
     number of entries seeded.
 
     MEMBERSHIP GATE (staleness safety): a stored config is seeded ONLY
-    if it is a member of the Autotuner's CURRENT declared config space
-    (kwargs + num_warps + num_stages equality against at.configs) - a
-    member is by definition a config a fresh bench could legally
-    select for the current kernel source and current policy. This
-    refuses resurrection of configs removed as buggy, refuses configs
-    whose constexpr names drifted with a source edit, and honors
-    NBX_DISABLE_AUTOTUNE's pinned single-config list (one member).
-    Non-members and non-literal keys are skipped: that shape simply
-    re-tunes, exactly the pre-E2 behavior."""
+    if it is a member of the Autotuner's CURRENT config space on the
+    profile in force: its kwargs and num_warps are those of a tile of
+    at.configs, and its num_stages is a depth the profile runs that tile
+    at (`_member_of`) - the declared one, the one the target's cap makes
+    of it, or one the profile certifies. This refuses resurrection of
+    configs removed as buggy, refuses configs whose constexpr names
+    drifted with a source edit, and honors NBX_DISABLE_AUTOTUNE's pinned
+    single-config list (one member). Non-members and non-literal keys are
+    skipped: that shape simply re-tunes, exactly the pre-E2 behavior."""
     if _artifact_path() is None:
         return 0
     _STORED[0] = None                                 # the process-wide seed reads the artifact as it is now
@@ -569,18 +569,56 @@ def _seed_entries(stored: Dict[str, Dict]) -> int:
     return seeded
 
 
+def _certified_depths() -> Tuple[int, ...]:
+    """The pipelining depths the profile in force lets certification re-offer every tile at
+    (`autotune.certify_num_stages`), each under the target's cap; empty when it names none."""
+    from nbxtensor._impl.ops._configs import _safe_num_stages
+    from nbxtensor._impl.ops.wrappers import _arch_param
+    try:
+        depths = _arch_param("autotune", "certify_num_stages", None) or ()
+    except Exception:                    # no runtime, no device file in force: no depth is named
+        return ()
+    return tuple(_safe_num_stages(int(d)) for d in depths)
+
+
+def _member_of(configs) -> Callable[[Dict], Optional[Dict]]:
+    """The membership gate of `seed()` over `configs`: a function of a stored config that returns it as it is launched,
+    or None for one outside the space.
+
+    The depth is compared in the space that WROTE it. A tile is declared at one `num_stages` (3, say) and kept at
+    another: the target's cap (`_safe_num_stages`) lowers it, for a module imported once the device is known and not for
+    one imported before; certification offers it at each depth the profile names, and `capture()` keeps what it chose.
+    Compared with the declared depth alone, such a setting was thrown away in silence and its key swept again by every
+    process. A depth reached through the cap is launched capped: one deeper than the target runs never is."""
+    from nbxtensor._impl.ops._configs import _safe_num_stages
+    declared: Dict[tuple, set] = {}
+    for c in configs:
+        declared.setdefault((tuple(sorted(c.kwargs.items())), c.num_warps), set()).add(c.num_stages)
+    reoffered = _certified_depths() if len(configs) > 1 else ()          # a pinned tuner has its one member
+
+    def member(d: Dict) -> Optional[Dict]:
+        depths = declared.get((tuple(sorted(dict(d["kwargs"]).items())), d["num_warps"]))
+        if depths is None:
+            return None
+        stored = d["num_stages"]
+        capped = _safe_num_stages(stored)
+        if capped in reoffered or capped in {_safe_num_stages(n) for n in depths}:
+            return d if capped == stored else {**d, "num_stages": capped}
+        return None
+
+    return member
+
+
 def _seed_tuner(qual: str, at, stored: Dict[str, Dict]) -> int:
     """`stored`'s entries for the tuner `qual` inserted into its cache under the membership gate; the count."""
     seeded = 0
     prefix = f"{qual}::"
-    space = {(tuple(sorted(c.kwargs.items())), c.num_warps,
-              c.num_stages) for c in getattr(at, "configs", [])}
+    member = _member_of(getattr(at, "configs", []))
     for k, d in stored.items():
         if not k.startswith(prefix):
             continue
-        member = (tuple(sorted(dict(d["kwargs"]).items())),
-                  d["num_warps"], d["num_stages"])
-        if member not in space:
+        d = member(d)
+        if d is None:
             continue
         try:
             key = ast.literal_eval(k[len(prefix):])

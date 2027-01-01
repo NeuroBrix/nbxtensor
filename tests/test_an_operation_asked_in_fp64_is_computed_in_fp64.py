@@ -105,7 +105,8 @@ _ELEMENT_WISE = sorted((fp64.COMPUTES | {
     "floor_divide.forward", "floor_divide.scalar"})
     - {"argmin", "atan2.atan", "atan2.unit", "cummax.scan_part_max", "cummin.scan_part_min", "floor.round_half_even",
        "cumsum.scan_part_sum", "cumsum.scan_part_sum_abc", "max_reduce", "min_reduce", "trace", "copy", "strided_copy.nd",
-       "floor_divide.of_floats", "remainder.of_floats"})
+       "floor_divide.of_floats", "remainder.of_floats",
+       "floor.of_subnormals", "floor.whole_above", "floor.whole_below", "remainder.signed_zero"})
 #: the device library's own double functions that read an fp32 estimate or the high word inside (`__nv_tanh`, `__nv_erf`)
 _LIBRARY_ESTIMATES = {"tanh.forward", "erf.forward", "mish.forward", "gelu.forward", "glu.forward"}
 

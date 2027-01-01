@@ -1,5 +1,5 @@
-"""`memory.release_operation_caches`: between two requests, the masks and tables the operations keep go back to the
-driver, and nothing else does.
+"""`memory.release_operation_caches`: between two requests, the masks and tables the operations keep, and the flush
+scratch a bench left, go back to the driver, and nothing else does.
 
 What this test does if the code is wrong: the mask's memory is still held after the call (its cache, or the launches
 replayed for single operations, still hold it); the caller's tensor, a recorded plan or another card's entry is touched;
@@ -46,6 +46,7 @@ def books(monkeypatch):
         live[dev] -= 30
     monkeypatch.setattr(DA, "return_to_driver", classmethod(back))
     monkeypatch.setattr(L, "drop_op_plans", lambda: calls.append(("op plans",)))
+    monkeypatch.setattr(L, "_BENCH_FLUSH", {0: "s0", 1: "s1"})
     monkeypatch.setattr(EW, "_zero_bias_cache", OrderedDict({(0, 4): "z0", (1, 4): "z1"}))
     monkeypatch.setattr(EW, "_causal_bias_cache", OrderedDict({(0, 4): "c0", (1, 4): "c1"}))
     monkeypatch.setattr(EW, "_ROPE_TABLES", {d: (SimpleNamespace(_device_idx=d),) * 2 for d in (0, 1)})
@@ -69,6 +70,7 @@ def test_one_card_is_waited_for_then_emptied_then_returned_and_the_other_is_not_
     assert books == [("sync", 0), ("op plans",), ("driver", 0, 1)], "the wait first, the driver last"
     assert list(EW._zero_bias_cache) == list(EW._causal_bias_cache) == [(1, 4)]
     assert list(EW._ROPE_TABLES) == list(PT._ptr_cache) == [1]
+    assert L._BENCH_FLUSH == {1: "s1"}, "the bench's scratch of the card named, and no other"
     assert faults._FAULT_BUFFERS and T._INT64_ARRAY_CACHE and device_rng._DEVICE_STATES, "what a live context reads stays"
 
 
@@ -76,7 +78,16 @@ def test_no_card_named_means_every_card_this_process_holds_memory_on(books):
     DA._cuda_live_bytes[2] = 0
     assert memory.release_operation_caches() == 60
     assert [c[1] for c in books if c[0] == "driver"] == [0, 1], "a card never used is not opened"
-    assert not EW._causal_bias_cache and not EW._ROPE_TABLES and not PT._ptr_cache
+    assert not EW._causal_bias_cache and not EW._ROPE_TABLES and not PT._ptr_cache and not L._BENCH_FLUSH
+
+
+@pytest.mark.parametrize("device, left", [(0, {1: "s1"}), (1, {0: "s0"}), (7, {0: "s0", 1: "s1"}), (None, {})])
+def test_the_bench_scratch_dropped_alone_leaves_the_kernels_and_the_op_plans(books, monkeypatch, device, left):
+    native = {"kernel": "compiled"}
+    monkeypatch.setattr(L, "_NATIVE", native)
+    L.drop_bench_flush(device)
+    assert L._BENCH_FLUSH == left
+    assert L._NATIVE is native and native == {"kernel": "compiled"} and books == [], "no plan dropped, no card touched"
 
 
 def test_the_host_is_refused_by_name(books):
@@ -96,7 +107,7 @@ def test_a_refused_call_forgets_nothing(books, monkeypatch, why):
         monkeypatch.setattr(DA, "device_synchronize", staticmethod(fails))
     with pytest.raises(RuntimeError, match="frozen"):
         memory.release_operation_caches()
-    assert len(EW._causal_bias_cache) == len(EW._ROPE_TABLES) == len(PT._ptr_cache) == 2 and books == []
+    assert len(EW._causal_bias_cache) == len(EW._ROPE_TABLES) == len(PT._ptr_cache) == len(L._BENCH_FLUSH) == 2 and books == []
 
 
 def test_a_pinned_table_stays_while_a_live_plan_reads_it(books, monkeypatch):

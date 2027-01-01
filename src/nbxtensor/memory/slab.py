@@ -241,8 +241,6 @@ class SlabInterceptor(AllocatorInterceptor):
         self.events_by_dev: Dict[int, List[Tuple[int, int, int]]] = {}
         self._seq = 0
         self._key_of_ptr: Dict[int, int] = {}
-        # depth of `unmeasured()` scopes in force: what is allocated there is not the measured run's
-        self.unmeasured = 0
 
     def slab_refused(self, reason: str) -> None:
         """A recording the slabs cannot serve: the owner decides (a replayer abandons the plan, by name)."""
@@ -262,7 +260,7 @@ class SlabInterceptor(AllocatorInterceptor):
             else:
                 self.slab_refused(f"no slab recorded for device {_dev}")
             return direct(nbytes, dev_idx, True)
-        if self.stab_slab is not None:
+        if self.stab_slab is not None and not self.unmeasured:       # a sweep's scratch is not the step's
             ptr = self.stab_slab.malloc(nbytes)
             if ptr:
                 return ptr
@@ -317,20 +315,24 @@ class SlabInterceptor(AllocatorInterceptor):
 @contextlib.contextmanager
 def unmeasured():
     """Allocations made inside are not the measured run's: a runtime sweep (`ops._configs.run_with_notice`) allocates
-    its candidates and its screening copies, frees them before it returns and releases them to the driver
-    (`backend.launcher.screen_configs`), and allocates `do_bench`'s flush scratch at the device's first bench, kept for
-    the process's life and never the step's. Counted, they sized every replay slab measured over a sweep and
-    stayed held for the plan's life (a 1 MB lm_head plan measured 269 MB). A counted pointer freed inside still leaves
-    the count. Without a slab interceptor in force, nothing changes."""
+    its candidates, its screening copies and `do_bench`'s flush scratch, and gives them all back to the driver before it
+    returns. Counted, they sized every replay slab measured over a sweep and stayed held for the plan's life (a 1 MB
+    lm_head plan measured 269 MB). A counted pointer freed inside still leaves the count, and what the driver holds for
+    the run is counted again from what is left when the scope ends. Any interceptor in force reads the scope in its
+    `unmeasured` (`AllocatorInterceptor`); without one, nothing changes."""
     i = DeviceAllocator._interceptor
-    if not isinstance(i, SlabInterceptor):
+    if i is None:
         yield
         return
-    i.unmeasured += 1
+    base = dict(i.driver_base_by_dev) if isinstance(i, SlabInterceptor) else {}
+    held = {d: DeviceAllocator._cuda_live_bytes.get(d, 0) for d in base}
+    i.unmeasured = getattr(i, "unmeasured", 0) + 1          # an interceptor need not derive from the class
     try:
         yield
     finally:
         i.unmeasured -= 1
+        for d in base:                   # only what the scope leaves held is not the run's, not all it took meanwhile
+            i.driver_base_by_dev[d] = base[d] + max(0, DeviceAllocator._cuda_live_bytes.get(d, 0) - held[d])
 
 __all__ = [
     "ALIGN",

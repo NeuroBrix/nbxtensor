@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from nbxtensor.backend import backend_constants as table
-from nbxtensor.backend import device_facts
+from nbxtensor.backend import device_facts, runtime
 from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.errors import HostViewRefused
 from nbxtensor.tensor import Tensor
@@ -28,6 +28,7 @@ def test_every_backend_states_whether_the_host_reads_its_device_addresses():
 
 def test_a_backend_whose_device_addresses_the_host_cannot_read_refuses_by_name(monkeypatch):
     t = Tensor(0x1000, (4, 4), (4, 1), DType.float32, "cuda:0", 0, device_idx=0)
+    monkeypatch.setattr(runtime, "gpu_backend", lambda: "cuda")
     monkeypatch.setattr(device_facts, "launch_facts", lambda backend=None: table.LAUNCH["cuda"])
     with pytest.raises(HostViewRefused, match="cannot read a cuda:0 tensor in place"):
         t.host_view()

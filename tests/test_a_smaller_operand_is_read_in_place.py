@@ -7,6 +7,7 @@ from nbxtensor import Tensor
 from nbxtensor._impl.ops import attention_wrappers as A
 from nbxtensor._impl.ops import elementwise_wrappers as E
 from nbxtensor._impl.ops import index_wrappers as I
+from nbxtensor.backend import device_facts
 from nbxtensor.dtype import DType
 from nbxtensor.memory.allocator import AllocatorInterceptor, DeviceAllocator
 
@@ -28,7 +29,8 @@ class _Asked(AllocatorInterceptor):
         self.sizes = sizes
 
     def malloc(self, direct, nbytes, dev_idx, pooled):
-        self.sizes.append(int(nbytes))
+        if not self.unmeasured:                     # a cold key's sweep is not the call's
+            self.sizes.append(int(nbytes))
         return direct(nbytes, dev_idx, pooled)
 
 
@@ -117,6 +119,8 @@ def test_the_answer_is_torch_s_and_the_only_buffer_of_its_size(card, asked, name
 
 @pytest.mark.parametrize("layout", ["row_by_column", "column_by_row", "one_row", "transposed"])
 def test_a_double_power_read_in_place_has_the_flat_kernel_s_bytes(card, asked, layout):
+    if not device_facts.kernels_carry_fp64():
+        pytest.skip("this backend's kernels carry no float64")
     base = [_values(np.float64, s, i, positive=True) for i, s in enumerate(((1, COLUMNS), (ROWS, 1), (ROWS, COLUMNS)))]
     a, b, x = _laid(layout, *base)
     y = _card(b)

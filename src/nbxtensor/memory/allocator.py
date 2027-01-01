@@ -7,6 +7,7 @@ from nbxtensor.backend import cuda_profile as _profile
 from nbxtensor.backend import faults as _faults
 
 import bisect
+import contextlib
 import ctypes
 import os
 import time
@@ -175,7 +176,12 @@ class AllocatorInterceptor:
     its run's allocations from a slab and records the copies it must reproduce (`memory.slab.SlabInterceptor`).
 
     The defaults pass straight through; a subclass overrides only what it changes. One interceptor at a time: two
-    would each believe it sees every allocation."""
+    would each believe it sees every allocation.
+
+    `unmeasured` is above 0 while a runtime sweep runs (`memory.slab.unmeasured`): what is allocated then is the
+    sweep's, given back before the launch returns, and one that counts an operation's memory leaves it out."""
+
+    unmeasured = 0
 
     def malloc(self, direct, nbytes: int, dev_idx: Optional[int], pooled: bool) -> int:
         return direct(nbytes, dev_idx, pooled)
@@ -1560,7 +1566,8 @@ class DeviceAllocator:
 
     @staticmethod
     def bytes_peak(device_idx: Optional[int] = None) -> int:
-        """Highest live-bytes watermark observed for the device.
+        """Highest live-bytes watermark observed for the device; what a runtime sweep held meanwhile (its candidates,
+        its flush scratch, given back before the launch returns) is not counted.
         With device_idx=None, returns the total peak across all devices."""
         if device_idx is None:
             return sum(DeviceAllocator._cuda_peak_bytes.values())
@@ -1609,6 +1616,23 @@ class DeviceAllocator:
         window closed; None for a token not open there."""
         DeviceAllocator._window_starts.pop(token, None)
         return DeviceAllocator._windows.get(int(device_idx), {}).pop(token, None)
+
+    @classmethod
+    @contextlib.contextmanager
+    def _watermarks_kept(cls):
+        """The peaks (`bytes_peak`) and the open windows do not see what is held only inside: on leaving, each is what
+        it was, or what is held then when that is more. For a runtime sweep, which is not the caller's memory."""
+        peaks = dict(cls._cuda_peak_bytes)
+        windows = {dev: dict(w) for dev, w in cls._windows.items()}
+        try:
+            yield
+        finally:
+            for dev in list(cls._cuda_peak_bytes):
+                cls._cuda_peak_bytes[dev] = max(peaks.get(dev, 0), cls._cuda_live_bytes.get(dev, 0))
+            for dev, kept in windows.items():
+                for token, peak in kept.items():
+                    if token in cls._windows.get(dev, {}):
+                        cls._windows[dev][token] = max(peak, cls._cuda_live_bytes.get(dev, 0))
 
     @staticmethod
     def reset_bytes_peak(device_idx: Optional[int] = None) -> None:

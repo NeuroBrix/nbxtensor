@@ -240,19 +240,39 @@ def _read_bytes(t: 'Tensor', host_address: int) -> None:
     _faults.check_device_faults()
 
 
+def _moved_as_bits(src: 'Tensor', dst: 'Tensor') -> tuple:
+    """`(src, dst)`, both seen as int64 when both hold float64: a copy moves eight bytes an element and computes nothing,
+    so it is right on a backend whose kernels hold no float64 (Metal), which would read two float32 there."""
+    if src._dtype != DType.float64 or dst._dtype != DType.float64:
+        return src, dst
+    return tuple(Tensor(t._data_ptr, tuple(t._shape), tuple(t._strides), DType.int64, t._device, t._offset,
+                        device_idx=t._device_idx, base=t._base if t._base is not None else t, is_view=True,
+                        pinned=t._pinned) for t in (src, dst))
+
+
+def _as_pairs(t: 'Tensor') -> 'Tensor':
+    """The complex `t`, of any strides, seen as the reals it stores: a last axis of two (real, imaginary). A kernel reads
+    a complex address as plain reals, so a copy launched over the complex shape would move one real an element. Not
+    `view_as_real`, which copies a strided tensor first, through the copies that call this."""
+    return Tensor(t._data_ptr, tuple(t._shape) + (2,), tuple(s * 2 for s in t._strides) + (1,),
+                  DType.float64 if t._dtype == DType.complex128 else DType.float32, t._device, t._offset * 2,
+                  device_idx=t._device_idx, base=t._base if t._base is not None else t, is_view=True, pinned=t._pinned)
+
+
 def _copy_nd(src: 'Tensor', dst: 'Tensor'):
     """Copy `src` into `dst` - any strides on either side, `src` broadcast
     to `dst`'s shape, the dtype converted on the store - in ONE launch.
 
-    Real dtypes only: a complex source keeps the contiguous-then-cast
-    path (the kernel sees a float pointer, and a complex cast is a pair
-    of floats per element that `copy_kernel` already handles).
+    Two complex tensors of one dtype are copied as the reals they store
+    (`_as_pairs`); any other pair with a complex in it is cast before.
     """
     import triton
     from nbxtensor._impl.ops.strided_copy import strided_copy_nd_kernel
 
     if tuple(src._shape) != tuple(dst._shape):
         src = src.expand(*dst._shape)
+    if dst.is_complex():
+        src, dst = _as_pairs(src), _as_pairs(dst)
     ndim = dst.ndim
     if ndim > MAX_NDIM:
         raise RuntimeError(
@@ -272,6 +292,7 @@ def _copy_nd(src: 'Tensor', dst: 'Tensor'):
     dst_stride_buf = _upload_int64_array(dst_st, dst._device_idx)
     _m = _ew_meta(n)                 # the certified tile of the count's class (ops/elementwise_launch.py)
     BLOCK = _m['BLOCK_SIZE']
+    src, dst = _moved_as_bits(src, dst)
     _rt.set_device(dst)
     strided_copy_nd_kernel[_ew_grid_of(_per_tile(n))](
         src, dst, n, shape_buf, src_stride_buf, dst_stride_buf,
@@ -433,34 +454,9 @@ def _strided_copy(src: 'Tensor', dst: 'Tensor'):
     import triton
     from nbxtensor._impl.ops.strided_copy import strided_copy_kernel
 
-    # Complex tensors are stored interleaved [real, imag], but Triton sees the
-    # data_ptr as a plain float (no complex dtype). The strided kernel would copy
-    # ONE float per element with the per-(complex)-element strides applied as
-    # float offsets - corrupting the imaginary half (chatterbox s3gen stft does
-    # fft_r2c -> transpose -> contiguous; the transposed-complex contiguous
-    # mangled the imag spectrum). Reinterpret both as a float view with a
-    # trailing [2] dim (strides * 2 in elements, +1 for the re/imag axis) and
-    # recurse - this copies BOTH floats per complex element with correct strides.
-    # Built manually (NOT view_as_real, which calls .contiguous() on strided
-    # input → would recurse back into this same broken path).
     if src.is_complex():
-        _fdt = (DType.float64 if src._dtype == DType.complex128
-                else DType.float32)
-        _fsrc = Tensor(
-            src._data_ptr, tuple(src._shape) + (2,),
-            tuple(s * 2 for s in src._strides) + (1,),
-            _fdt, src._device, src._offset * 2,
-            device_idx=src._device_idx,
-            base=src._base if src._base is not None else src, is_view=True, pinned=src._pinned)
-        _fdst_shape = tuple(dst._shape) + (2,)
-        _fdst = Tensor(
-            dst._data_ptr, _fdst_shape, contiguous_strides(_fdst_shape),
-            _fdt, dst._device, dst._offset * 2,
-            device_idx=dst._device_idx,
-            base=dst._base if dst._base is not None else dst, is_view=True, pinned=dst._pinned)
-        _strided_copy(_fsrc, _fdst)
-        return
-
+        src, dst = _as_pairs(src), _as_pairs(dst)
+    src, dst = _moved_as_bits(src, dst)
     ndim = src.ndim
     if ndim > MAX_NDIM:
         raise RuntimeError(
@@ -522,6 +518,9 @@ def _strided_scatter(src: 'Tensor', dst: 'Tensor'):
     import triton
     from nbxtensor._impl.ops.strided_copy import strided_scatter_kernel
 
+    if src.is_complex():
+        src, dst = _as_pairs(src), _as_pairs(dst)
+    src, dst = _moved_as_bits(src, dst)
     ndim = dst.ndim
     if ndim > MAX_NDIM:
         raise RuntimeError(
@@ -1832,9 +1831,9 @@ class Tensor(_TensorBase):
             if value._device == 'cpu':               # its index says no card: a host value has its own way up
                 dst.copy_(value)
                 return
-            # Dtype guard: a complex source is cast first (the nd copy kernel
-            # is real-only), so is a source written into a boolean; any other
-            # real source is converted on the copy's store.
+            # Dtype guard: two dtypes with a complex in them are cast first, so
+            # is a source written into a boolean; any other real source is
+            # converted on the copy's store.
             if value._dtype != dst._dtype and _cast_before_a_store(value._dtype, dst._dtype):
                 value = value.to(dst._dtype)
             # Device guard: transfer source to destination device
@@ -2007,66 +2006,16 @@ class Tensor(_TensorBase):
         # fp16 source written into an fp32 destination decodes the fp16
         # bit-pairs as fp32 (≈0), and the byte counts differ (the chatterbox
         # s3gen prompt-feat copy: fp16 src 50240 B into fp32 dst 100480 B).
-        # Cast to self's dtype first, then contiguous-pack the source so the
-        # flat copy of self._nbytes bytes is well-defined.
+        # The flat copy of self._nbytes bytes at the end is for one dtype, one
+        # shape and no strides; the cases before it convert or read in place.
         if src._dtype != self._dtype and _cast_before_a_store(src._dtype, self._dtype):
             src = src.to(self._dtype)
         if not (src.is_contiguous() and self.is_contiguous()
                 and src._dtype == self._dtype
-                and tuple(src._shape) == tuple(self._shape)) and not self.is_complex():
+                and tuple(src._shape) == tuple(self._shape)):
             # Strides on either side, a dtype to convert, or a source to
             # broadcast: one launch, the source read in place.
             _copy_nd(src, self)
-            return self
-        if not src.is_contiguous():
-            src = src.contiguous()
-        if not self.is_contiguous():
-            # Destination is a STRIDED view, e.g. an in-place slice-assignment
-            # `buf[..., :k] = src` that the builder lowers to slice + copy_.
-            # A flat memcpy of self._nbytes would write the source CONTIGUOUSLY
-            # at self.data_ptr(), ignoring the view's strides - scattering the
-            # data to the wrong addresses. (Wan RoPE builds the rotated Q/K via
-            # an empty_like buffer + slice-copy; the flat memcpy left the buffer
-            # garbage → zero self-attn Q/K → washed-out VACE.) Scatter the
-            # contiguous src into self's strided layout via the same dedicated
-            # kernel `__setitem__` and `_fill_constant` use. R33-pure.
-            #
-            # The scatter maps flat src index i -> dst's strided position of
-            # multi-index i, so it requires equal element counts. A broadcast
-            # copy_ (src smaller than dst) into a strided view is unsupported
-            # - surface it loudly rather than silently under-writing. The old
-            # flat memcpy was already broken for that case (it read past src),
-            # so this raises no previously-working path.
-            if src._numel != self._numel:
-                raise RuntimeError(
-                    "Tensor.copy_ into a strided (non-contiguous) "
-                    "destination requires matching element counts; "
-                    "broadcast copy_ into a strided view is unsupported "
-                    f"(src._numel={src._numel} dst._numel={self._numel}).")
-            if self.is_complex():
-                # The scatter kernel sees a plain float ptr; reinterpret both
-                # as a float view with a trailing [2] (re/imag) so each complex
-                # element's two floats land at the correct strided positions.
-                # Mirrors _strided_copy's complex handling.
-                _fdt = (DType.float64 if self._dtype == DType.complex128
-                        else DType.float32)
-                _src_shape2 = tuple(src._shape) + (2,)
-                _fsrc = Tensor(
-                    src._data_ptr, _src_shape2, contiguous_strides(_src_shape2),
-                    _fdt, src._device, src._offset * 2,
-                    device_idx=src._device_idx,
-                    base=src._base if src._base is not None else src, is_view=True,
-                    pinned=src._pinned)
-                _fdst = Tensor(
-                    self._data_ptr, tuple(self._shape) + (2,),
-                    tuple(s * 2 for s in self._strides) + (1,),
-                    _fdt, self._device, self._offset * 2,
-                    device_idx=self._device_idx,
-                    base=self._base if self._base is not None else self, is_view=True,
-                    pinned=self._pinned)
-                _strided_scatter(_fsrc, _fdst)
-            else:
-                _strided_scatter(src, self)
             return self
         _copy_on_card(src, self)
         return self
