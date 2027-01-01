@@ -34,28 +34,27 @@ BOUNDARY = 2 ** 31
 NEEDED_BYTES = C_IN * H * H * 2 + 3 * H * H * 4 + (1 << 30)     # fp16 input, fp32 output, 1 GB headroom
 
 
-def _cuda_free_bytes():
+def _device_free_bytes():
     try:
-        import ctypes
-        cuda = ctypes.CDLL("libcudart.so")
-        free, total = ctypes.c_size_t(), ctypes.c_size_t()
-        return free.value if cuda.cudaMemGetInfo(ctypes.byref(free), ctypes.byref(total)) == 0 else 0
-    except OSError:
+        import nbxtensor.memory as _mem
+        free = _mem.device_free_bytes()
+        return int(free) if free and free > 0 else 0
+    except Exception:
         return 0
 
 
 def test_the_channels_past_the_boundary_are_read():
     assert C_PAST * H * H >= BOUNDARY > (C_PAST - 1) * H * H, "the boundary must fall inside the input, before the marked channels"
     try:
-        from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.release_cached()
+        import nbxtensor.memory as _mem
+        _mem.release_cached()
     except Exception:
         pass
-    free = _cuda_free_bytes()
+    free = _device_free_bytes()
     if free < NEEDED_BYTES:
         pytest.skip(f"needs {NEEDED_BYTES / 2**30:.1f} GB free on the card, {free / 2**30:.1f} GB free")
 
-    x = ones((1, C_IN, H, H), dtype="float16", device="cuda")
+    x = ones((1, C_IN, H, H), dtype="float16", device=0)
     x[:, C_PAST:].fill_(2.0)                 # one contiguous tail block: channels 60..63, all past 2^31
     weight = Tensor.from_numpy(np.full((3, C_IN, 3, 3), 1.0 / (C_IN * 9), dtype=np.float16))
 

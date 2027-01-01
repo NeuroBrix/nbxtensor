@@ -158,13 +158,12 @@ WHOLE_INPUT_F64 = N_ * CIN * H_ * W_ * 8
 HOST_PEAK_BOUND = WHOLE_INPUT_F64 // 8
 
 
-def _cuda_free_bytes():
+def _device_free_bytes():
     try:
-        import ctypes
-        cuda = ctypes.CDLL("libcudart.so")
-        free, total = ctypes.c_size_t(), ctypes.c_size_t()
-        return free.value if cuda.cudaMemGetInfo(ctypes.byref(free), ctypes.byref(total)) == 0 else 0
-    except OSError:
+        import nbxtensor.memory as _mem
+        free = _mem.device_free_bytes()
+        return int(free) if free and free > 0 else 0
+    except Exception:
         return 0
 
 
@@ -185,15 +184,16 @@ def test_the_macs_key_is_screened_on_windows_with_a_bounded_host_footprint(monke
     for qual, at in atc._autotuners():
         if qual == "conv2d.forward":
             monkeypatch.setattr(at, "cache", {})
-    from nbxtensor.memory.allocator import DeviceAllocator
+    import nbxtensor.memory as _mem
     from nbxtensor.tensor import Tensor
     try:
-        DeviceAllocator.empty_cache_pool()
+        _mem.release_cached()
     except Exception:                                   # noqa: BLE001
         pass
     need = N_ * CIN * H_ * W_ * 2 * 3 + (1 << 30)       # input, a candidate's traffic, headroom
-    if _cuda_free_bytes() < need:
-        pytest.skip(f"needs {need / 2 ** 30:.1f} GB free on one card")
+    free = _device_free_bytes()
+    if free < need:
+        pytest.skip(f"needs {need / 2 ** 30:.1f} GB free on one card; {free / 2 ** 30:.1f} GB free")
     monkeypatch.setenv("NBX_SCREEN_WINDOWS", "3")
     L.clear_screened()
     L.SCREEN_WINDOWS.clear()

@@ -74,7 +74,7 @@ def _old(ids, bs, E):
     n = ids.size
     BE, nb = moe_align_classes(E, n)
     max_total, max_blocks = B.sizes(n, bs, E)
-    e = lambda size: _nt.empty((size,), dtype=DType.int64, device="cuda:0")  # noqa: E731
+    e = lambda size: _nt.empty((size,), dtype=DType.int64, device=0)  # noqa: E731
     sids, eids, npad = e(max_total), e(max_blocks), e(1)
     B.launch_before(Tensor.from_numpy(ids), e(E), e(E), npad, sids, eids, n, max_total, bs,
                     BE, E, nb)

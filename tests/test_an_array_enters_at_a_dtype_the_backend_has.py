@@ -44,7 +44,7 @@ def test_the_values_are_the_formulas_whatever_the_backend(target):
 
 
 def test_new_tensor_takes_the_tensor_s_dtype_and_card_and_leaves_the_current_device():
-    like = _nt.zeros((2, 3), dtype=DType.float16, device="cuda:0")
+    like = _nt.zeros((2, 3), dtype=DType.float16, device=0)
     before = DeviceAllocator.get_device()
     t = like.new_tensor(np.arange(6, dtype=np.float32).reshape(2, 3) / 4)
     assert t.nbx_dtype == DType.float16 and t.device == like.device

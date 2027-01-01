@@ -24,13 +24,12 @@ ROWS, COLS = 1_100_000, 2048            # 2 252 800 000 elements; the int32 boun
 BOUNDARY = 2 ** 31
 
 
-def _cuda_free_bytes():
+def _device_free_bytes():
     try:
-        import ctypes
-        cuda = ctypes.CDLL("libcudart.so")
-        free, total = ctypes.c_size_t(), ctypes.c_size_t()
-        return free.value if cuda.cudaMemGetInfo(ctypes.byref(free), ctypes.byref(total)) == 0 else 0
-    except OSError:
+        import nbxtensor.memory as _mem
+        free = _mem.device_free_bytes()
+        return int(free) if free and free > 0 else 0
+    except Exception:
         return 0
 
 
@@ -67,11 +66,11 @@ def _require_room():
     # Flushing first makes the question answerable by the driver again, and
     # releasing the cache before a multi-gigabyte allocation is right anyway.
     try:
-        from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.release_cached()
+        import nbxtensor.memory as _mem
+        _mem.release_cached()
     except Exception:
         pass
-    free = _cuda_free_bytes()
+    free = _device_free_bytes()
     if free < NEEDED_BYTES:
         pytest.skip(
             f"needs {NEEDED_BYTES / 2 ** 30:.1f} GB free on one card - {LIVE_TENSORS} "

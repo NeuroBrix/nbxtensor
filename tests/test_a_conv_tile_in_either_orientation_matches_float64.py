@@ -40,7 +40,7 @@ def test_the_tile_orientation_computes_the_definition(spatial_fast, N, C, H, Wd,
     ref = conv2d_reference(x, w, stride=(stride, stride), padding=(pad, pad), dilation=(dil, dil), groups=groups)
     OH, OW = ref.shape[2], ref.shape[3]
     xt, wt = Tensor.from_numpy(x), Tensor.from_numpy(w)
-    y = _nt.empty((N, O, OH, OW), dtype=xt._dtype, device="cuda")
+    y = _nt.empty((N, O, OH, OW), dtype=xt._dtype, device=0)
     bhw, outf, inf = 32, 32, 16
     grid = (triton.cdiv(N * OH * OW, bhw), triton.cdiv(O // groups, outf), groups)
     conv2d_forward_kernel.fn[grid](

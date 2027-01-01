@@ -32,23 +32,22 @@ BOUNDARY = 2 ** 31
 NEEDED_BYTES = C * H * W_ * 2 + (1 << 30)   # one fp16 map + 1 GB headroom
 
 
-def _cuda_free_bytes():
+def _device_free_bytes():
     try:
-        import ctypes
-        cuda = ctypes.CDLL("libcudart.so")
-        free, total = ctypes.c_size_t(), ctypes.c_size_t()
-        return free.value if cuda.cudaMemGetInfo(ctypes.byref(free), ctypes.byref(total)) == 0 else 0
-    except OSError:
+        import nbxtensor.memory as _mem
+        free = _mem.device_free_bytes()
+        return int(free) if free and free > 0 else 0
+    except Exception:
         return 0
 
 
 def _require_room():
     try:
-        from nbxtensor.memory.allocator import DeviceAllocator
-        DeviceAllocator.empty_cache_pool()
+        import nbxtensor.memory as _mem
+        _mem.release_cached()
     except Exception:
         pass
-    free = _cuda_free_bytes()
+    free = _device_free_bytes()
     if free < NEEDED_BYTES:
         pytest.skip(f"needs {NEEDED_BYTES / 2 ** 30:.1f} GB free on one card; {free / 2 ** 30:.1f} GB free")
 

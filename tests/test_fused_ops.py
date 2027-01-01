@@ -81,11 +81,11 @@ def test_gpu_fused_ops_and_conv_transpose1d_parity(dtype):
     g_np = rng.normal(0.0, 0.5, size=(4, 256)).astype(np.float32)
     u_np = rng.normal(0.0, 0.5, size=(4, 256)).astype(np.float32)
 
-    x = Tensor.from_numpy(x_np, device="cuda:0").to(dtype)
-    r = Tensor.from_numpy(r_np, device="cuda:0").to(dtype)
-    w = Tensor.from_numpy(w_np, device="cuda:0").to(dtype)
-    g = Tensor.from_numpy(g_np, device="cuda:0").to(dtype)
-    u = Tensor.from_numpy(u_np, device="cuda:0").to(dtype)
+    x = Tensor.from_numpy(x_np, device=0).to(dtype)
+    r = Tensor.from_numpy(r_np, device=0).to(dtype)
+    w = Tensor.from_numpy(w_np, device=0).to(dtype)
+    g = Tensor.from_numpy(g_np, device=0).to(dtype)
+    u = Tensor.from_numpy(u_np, device=0).to(dtype)
 
     out, res_out = fused_residual_rms_norm(x, r, w, eps=1e-5, out_dtype=DType.float16)
     sep_res = x + r
@@ -104,8 +104,8 @@ def test_gpu_fused_ops_and_conv_transpose1d_parity(dtype):
         np.testing.assert_allclose(ge.to(DType.float32).numpy(), ref_ge.to(DType.float32).numpy(), rtol=tol, atol=tol)
 
     for batch in (1, 2):
-        cx = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(batch, 16, 12)).astype(np.float16), device="cuda:0")
-        cw = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(16, 32, 4)).astype(np.float16), device="cuda:0")
-        cb = Tensor.from_numpy(rng.normal(0.0, 0.1, size=(32,)).astype(np.float16), device="cuda:0")
+        cx = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(batch, 16, 12)).astype(np.float16), device=0)
+        cw = Tensor.from_numpy(rng.normal(0.0, 0.25, size=(16, 32, 4)).astype(np.float16), device=0)
+        cb = Tensor.from_numpy(rng.normal(0.0, 0.1, size=(32,)).astype(np.float16), device=0)
         y_gemm = nbxtensor.conv_transpose1d(cx, cw, cb, stride=2, padding=1, output_padding=1, dilation=1)
         assert tuple(int(d) for d in y_gemm.shape) == (batch, 32, 25)
