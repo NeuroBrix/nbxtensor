@@ -1,4 +1,4 @@
-"""`read_pickled_tensors`: the tensors of a `torch.save` file, read without PyTorch and without running the file. A file can
+"""`read_pickled_tensors`: the tensors of a pickled tensor archive, read without executing the file. A file can
 name any function of the machine and have it called when it is opened: here only a tensor's own names are known, so a file
 that asks for another one is refused before that function is looked up."""
 import io
@@ -9,6 +9,7 @@ import zipfile
 import numpy as np
 import pytest
 
+from nbxtensor.dtype.convert import f32_to_bf16_bits
 from nbxtensor.io import constant_array, read_pickled_tensors
 
 
@@ -28,8 +29,12 @@ class _Kept:
         self.said = said
 
 
+class _Ordered(dict):
+    """What pickles as `collections.OrderedDict()` populated with its items."""
+
+
 class _Writer(pickle._Pickler):
-    """The description `torch.save` writes, without torch."""
+    """Pure-Python pickle writer emitting standard tensor archive records without any external ML framework."""
 
     def persistent_id(self, value):
         return value.said if isinstance(value, _Kept) else None
@@ -41,6 +46,13 @@ class _Writer(pickle._Pickler):
             self.save(_Class(value.module, value.name))
             self.save(value.args)
             self.write(pickle.REDUCE)
+        elif isinstance(value, _Ordered):
+            self.save(_Named("collections", "OrderedDict"))
+            self.write(pickle.MARK)
+            for k, v in value.items():
+                self.save(k)
+                self.save(v)
+            self.write(pickle.SETITEMS)
         else:
             super().save(value, save_persistent_id)
 
@@ -51,9 +63,16 @@ def _tensor(shape=(2, 3), strides=(3, 1), offset=0, elements=6, storage="FloatSt
                   shape, strides, False, _Named("collections", "OrderedDict"), *more)
 
 
-def _file(path, said, storages, order=b"little", compress=zipfile.ZIP_STORED, name="archive/data.pkl"):
+def _typed_tensor(shape, strides, offset, nbytes, dtype_name, key="0", *more, view=()):
+    return _Named("torch._utils", "_rebuild_tensor_v3",
+                  _Kept("storage", _Class("torch.storage", "UntypedStorage"), key, "cpu", nbytes, *view),
+                  offset, shape, strides, False, _Named("collections", "OrderedDict"),
+                  _Class("torch", dtype_name), *more)
+
+
+def _file(path, said, storages, order=b"little", compress=zipfile.ZIP_STORED, name="archive/data.pkl", protocol=2):
     out = io.BytesIO()
-    _Writer(out, 2).dump(said)
+    _Writer(out, protocol).dump(said)
     with zipfile.ZipFile(path, "w", compress) as z:
         z.writestr(name, out.getvalue())
         z.writestr("archive/byteorder", order)
@@ -232,21 +251,47 @@ def test_a_file_of_another_form_is_refused(tmp_path):
 
 
 def test_torch_s_own_files_read_as_torch_reads_them(tmp_path):
-    torch = pytest.importorskip("torch")
-    voice = torch.randn(7, 1, 4)
-    kept = {"voice": voice, "turned": voice.transpose(0, 2), "half": voice.half(), "bf": voice.bfloat16(),
-            "flag": voice > 0, "parameter": torch.nn.Parameter(voice[2:5]), "one": torch.tensor(3)}
-    torch.save(kept, tmp_path / "many.pt")
-    torch.save(voice, tmp_path / "one.pt")
-    torch.save(torch.nn.Linear(3, 2).state_dict(), tmp_path / "state.pt")
+    """Multi-tensor dict (views, half, bf16, bool, parameter, 0-d scalar), single tensor, and state_dict OrderedDict."""
+    rng = np.random.default_rng(7)
+    voice = rng.standard_normal((7, 1, 4)).astype(np.float32)
+    half = voice.astype(np.float16)
+    bf_bits = f32_to_bf16_bits(np.ascontiguousarray(voice))
+    flag = (voice > 0).astype(np.bool_)
+    one = np.array(3, dtype=np.int64)
+    kept_desc = {
+        "voice": _tensor((7, 1, 4), (4, 4, 1), 0, 28, "FloatStorage", "0"),
+        "turned": _tensor((4, 1, 7), (1, 4, 4), 0, 28, "FloatStorage", "0"),
+        "half": _tensor((7, 1, 4), (4, 4, 1), 0, 28, "HalfStorage", "1"),
+        "bf": _tensor((7, 1, 4), (4, 4, 1), 0, 28, "BFloat16Storage", "2"),
+        "flag": _tensor((7, 1, 4), (4, 4, 1), 0, 28, "BoolStorage", "3"),
+        "parameter": _Named("torch._utils", "_rebuild_parameter",
+                            _tensor((3, 1, 4), (4, 4, 1), 8, 28, "FloatStorage", "0"), True,
+                            _Named("collections", "OrderedDict")),
+        "one": _tensor((), (), 0, 1, "LongStorage", "4"),
+    }
+    storages = {"0": voice.tobytes(), "1": half.tobytes(), "2": bf_bits.tobytes(), "3": flag.tobytes(), "4": one.tobytes()}
+    expected = {
+        "voice": ((7, 1, 4), "float32", voice.tobytes()),
+        "turned": ((4, 1, 7), "float32", np.ascontiguousarray(voice.transpose(2, 1, 0)).tobytes()),
+        "half": ((7, 1, 4), "float16", half.tobytes()),
+        "bf": ((7, 1, 4), "bfloat16", bf_bits.tobytes()),
+        "flag": ((7, 1, 4), "bool", flag.tobytes()),
+        "parameter": ((3, 1, 4), "float32", np.ascontiguousarray(voice[2:5]).tobytes()),
+        "one": ((), "int64", one.tobytes()),
+    }
+    _file(tmp_path / "many.pt", kept_desc, storages)
+    _file(tmp_path / "one.pt", _tensor((7, 1, 4), (4, 4, 1), 0, 28, "FloatStorage", "0"), {"0": voice.tobytes()})
+    state = _Ordered([
+        ("weight", _tensor((2, 3), (3, 1), 0, 6, "FloatStorage", "0")),
+        ("bias", _tensor((2,), (1,), 0, 2, "FloatStorage", "1")),
+    ])
+    _file(tmp_path / "state.pt", state, {"0": np.zeros((2, 3), np.float32).tobytes(), "1": np.zeros(2, np.float32).tobytes()})
     read = read_pickled_tensors(tmp_path / "many.pt")
-    assert list(read) == list(kept)
-    for name, want in kept.items():
-        want = want.detach().contiguous()
-        raw = want.view(torch.uint8) if want.ndim else want[None].view(torch.uint8)
-        assert (read[name].shape, "torch." + read[name].dtype) == (tuple(want.shape), str(want.dtype))
-        assert bytes(read[name].raw) == raw.numpy().tobytes(), name
-    assert np.array_equal(_array(read_pickled_tensors(tmp_path / "one.pt")[""]), voice.numpy())
+    assert list(read) == list(expected)
+    for name, (shape, dtype, raw) in expected.items():
+        assert (read[name].shape, read[name].dtype) == (shape, dtype), name
+        assert bytes(read[name].raw) == raw, name
+    assert np.array_equal(_array(read_pickled_tensors(tmp_path / "one.pt")[""]), voice)
     assert list(read_pickled_tensors(tmp_path / "state.pt")) == ["weight", "bias"]
 
 
@@ -255,6 +300,15 @@ def _older(path, machine={"little_endian": True}, version=1001, keys=("0",), cou
         for said in (magic, version, machine, _tensor(view=(None,)), list(keys)):
             _Writer(f, 2).dump(said)
         f.write(count.to_bytes(8, "little") + SIX.tobytes())
+    return path
+
+
+def _older_many(path, said, storages, counts):
+    with open(path, "wb") as f:
+        for item in (0x1950a86a20f9469cfc6c, 1001, {"little_endian": True}, said, list(storages)):
+            _Writer(f, 2).dump(item)
+        for key, raw in storages.items():
+            f.write(counts[key].to_bytes(8, "little") + raw)
     return path
 
 
@@ -272,21 +326,53 @@ def test_the_older_stream_is_read_and_refused_by_the_same_rules(tmp_path):
 
 
 def test_torch_s_other_forms_read_as_torch_reads_them(tmp_path):
-    torch = pytest.importorskip("torch")
-    x = torch.arange(24, dtype=torch.float32).reshape(6, 4)
-    kept = {"x": x, "steps": x[::2, 1:3], "u16": torch.tensor([1, 65535], dtype=torch.uint16),
-            "u64": torch.tensor([[1, 2 ** 63 + 1]], dtype=torch.uint64), "c": torch.complex(x, -x), "same": torch.arange(3.0)[None].expand(4, 3)}
-    forms = [{"pickle_protocol": n} for n in (2, 3, 4, 5)] + [{"_use_new_zipfile_serialization": False}]
-    for form in forms:
-        torch.save(kept, tmp_path / "k.pt", **form)
+    """Protocols 2..5 ZIP archives, legacy stream format, uint16/uint64/complex/broadcast views, OrderedDict, and neg/conj refusal."""
+    x = np.arange(24, dtype=np.float32).reshape(6, 4)
+    u16 = np.array([1, 65535], dtype=np.uint16)
+    u64 = np.array([[1, 2 ** 63 + 1]], dtype=np.uint64)
+    cx = (x + 1j * (-x)).astype(np.complex64)
+    same_base = np.arange(3.0, dtype=np.float32)
+
+    def _desc(legacy=False):
+        v = (None,) if legacy else ()
+        return {
+            "x": _tensor((6, 4), (4, 1), 0, 24, "FloatStorage", "0", view=v),
+            "steps": _tensor((3, 2), (8, 1), 1, 24, "FloatStorage", "0", view=v),
+            "u16": _typed_tensor((2,), (1,), 0, u16.nbytes, "uint16", "1", view=v),
+            "u64": _typed_tensor((1, 2), (2, 1), 0, u64.nbytes, "uint64", "2", view=v),
+            "c": _tensor((6, 4), (4, 1), 0, 24, "ComplexFloatStorage", "3", view=v),
+            "same": _tensor((4, 3), (0, 1), 0, 3, "FloatStorage", "4", view=v),
+        }
+
+    storages = {"0": x.tobytes(), "1": u16.tobytes(), "2": u64.tobytes(), "3": cx.tobytes(), "4": same_base.tobytes()}
+    counts = {"0": 24, "1": u16.nbytes, "2": u64.nbytes, "3": 24, "4": 3}
+    expected = {
+        "x": ((6, 4), "float32", x.tobytes()),
+        "steps": ((3, 2), "float32", np.ascontiguousarray(x[::2, 1:3]).tobytes()),
+        "u16": ((2,), "uint16", u16.tobytes()),
+        "u64": ((1, 2), "uint64", u64.tobytes()),
+        "c": ((6, 4), "complex64", cx.tobytes()),
+        "same": ((4, 3), "float32", np.ascontiguousarray(np.broadcast_to(same_base, (4, 3))).tobytes()),
+    }
+    for proto in (2, 3, 4, 5):
+        _file(tmp_path / "k.pt", _desc(False), storages, protocol=proto)
         read = read_pickled_tensors(tmp_path / "k.pt")
-        for name, want in kept.items():
-            assert (read[name].shape, "torch." + read[name].dtype) == (tuple(want.shape), str(want.dtype)), (form, name)
-            assert bytes(read[name].raw) == want.contiguous().view(torch.uint8).numpy().tobytes(), (form, name)
-    layers = torch.nn.Sequential(torch.nn.Linear(3, 2), torch.nn.BatchNorm1d(2)).state_dict()
-    torch.save(layers, tmp_path / "l.pt")
-    assert list(read_pickled_tensors(tmp_path / "l.pt")) == list(layers)
-    for view in (torch.ones(3)._neg_view(), torch.complex(x, x).conj()):
-        torch.save(view, tmp_path / "v.pt")
+        for name, (shape, dtype, raw) in expected.items():
+            assert (read[name].shape, read[name].dtype) == (shape, dtype), (proto, name)
+            assert bytes(read[name].raw) == raw, (proto, name)
+    _older_many(tmp_path / "k.pt", _desc(True), storages, counts)
+    read = read_pickled_tensors(tmp_path / "k.pt")
+    for name, (shape, dtype, raw) in expected.items():
+        assert (read[name].shape, read[name].dtype) == (shape, dtype), ("legacy", name)
+        assert bytes(read[name].raw) == raw, ("legacy", name)
+
+    layer_keys = ["0.weight", "0.bias", "1.weight", "1.bias", "1.running_mean", "1.running_var", "1.num_batches_tracked"]
+    layers = _Ordered([(k, _tensor((2,), (1,), 0, 2, "FloatStorage", "0")) for k in layer_keys])
+    _file(tmp_path / "l.pt", layers, {"0": np.zeros(2, np.float32).tobytes()})
+    assert list(read_pickled_tensors(tmp_path / "l.pt")) == layer_keys
+
+    for marks in ({"neg": True}, {"conj": True}):
+        view = _tensor((6,), (1,), 0, 6, "FloatStorage", "0", "storage", marks)
+        _file(tmp_path / "v.pt", view, {"0": SIX.tobytes()})
         with pytest.raises(ValueError, match="view: save"):
             read_pickled_tensors(tmp_path / "v.pt")

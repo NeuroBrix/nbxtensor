@@ -32,15 +32,31 @@ def _values(rng, dtype, shape):
     return rng.integers(held.min, held.max, shape, dtype=dtype, endpoint=True)
 
 
+def _index_put_accumulate_np(x, index, values):
+    want = x.copy()
+    if index.dtype == bool:
+        bval = np.broadcast_to(values, want[index].shape)
+        if x.dtype == bool:
+            want[index] = want[index] | bval
+        else:
+            want[index] = want[index] + bval
+        return want
+    idx = index.astype(np.int64)
+    bval = np.broadcast_to(values, (*idx.shape, x.shape[1]))
+    if x.dtype == bool:
+        np.logical_or.at(want, idx, bval)
+    else:
+        np.add.at(want, idx, bval)
+    return want
+
+
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("case", CASES)
 def test_an_accumulate_gives_aten_s_sum(case, dtype):
-    torch = pytest.importorskip("torch")
     index, shape = CASES[case]
     rng = np.random.default_rng(4045)
     x, values = _values(rng, dtype, (4, 5)), _values(rng, dtype, shape)
-    named = torch.from_numpy(index if index.dtype == bool else index.astype(np.int64))
-    want = torch.from_numpy(x.copy()).index_put((named,), torch.from_numpy(values), accumulate=True).numpy()
+    want = _index_put_accumulate_np(x, index, values)
     held = Tensor.from_numpy(x)
     got = IX.index_put_wrapper(held, [Tensor.from_numpy(index)], Tensor.from_numpy(values), True).numpy()
     assert got.dtype == want.dtype and np.array_equal(got, want)

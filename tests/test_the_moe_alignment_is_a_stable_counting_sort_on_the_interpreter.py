@@ -3,7 +3,7 @@ SORT: each program counts its contiguous chunk of the flat routing per expert, a
 chunk's base per expert and the padded offsets, the sentinel fill (stage 2) is unchanged, and each program scatters
 its tokens in order. Its three outputs (sorted ids, block experts, padded total) must be BYTE-IDENTICAL to the kernels
 it replaced (`_moe_align_before`: stage 3 ranked each token among ALL earlier ones, n^2 compares) and to the plain
-reference (numpy's stable argsort, `_moe_align_before.reference`), on any host: Triton's interpreter runs both on torch
+reference (numpy's stable argsort, `_moe_align_before.reference`), on any host: Triton's interpreter runs both on NumPy
 CPU buffers in child processes (`_moe_align_interpreter_run.py`, the cases dealt over the cores it may use), each tuned
 kernel pinned to a configuration its pruning keeps, the configuration changing from case to case.
 
@@ -23,8 +23,7 @@ small n under it; the device test draws at the class floors).
 The complexity guard (no interpreter needed): in the counting and scattering kernels no loop runs from 0 to n - each
 program's work is bounded by its chunk, never by the whole routing; the same check flags the replaced stage 3.
 
-Needs torch for the interpreter's buffers (the library never imports it): without it the interpreter part skips by
-name. What it catches: a chunk counted twice or not at all, a scan off by one chunk or one expert, a token placed at
+What it catches: a chunk counted twice or not at all, a scan off by one chunk or one expert, a token placed at
 another rank among its expert's tokens (an unstable order), a padded offset or block expert wrong, an out-of-range id
 counted - red."""
 import ast
@@ -76,10 +75,6 @@ SHARDS = max(1, min(8, _CORES // len(PINS)))
 
 @pytest.fixture(scope="module")
 def results():
-    try:
-        import torch  # noqa: F401  (the interpreter's buffers; torch is never imported by the library)
-    except ImportError:
-        pytest.skip("needs torch for Triton's interpreter buffers: torch is absent on this host")
     env = child_env(HERE, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1")
     # the interpreter is one core's work per child: the cases are dealt round-robin over SHARDS children per device
     # file, every case run once, the rows put back in case order

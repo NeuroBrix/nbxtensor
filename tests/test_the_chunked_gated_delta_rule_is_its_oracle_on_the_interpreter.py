@@ -1,5 +1,5 @@
 """The chunked gated delta rule's three kernels (`ops.gated_delta_rule_chunked`) against the float64 oracle
-(`delta_rule_oracle`), on ANY host: Triton's interpreter runs them on torch CPU buffers, in a child process started
+(`delta_rule_oracle`), on ANY host: Triton's interpreter runs them on NumPy CPU buffers, in a child process started
 with TRITON_INTERPRET=1 (`_chunked_interpreter_run.py`; the interpreter must be chosen before Triton is imported), each
 kernel pinned to one of its configurations, the configuration changing from case to case so the tiles of each are
 read. Inputs at float32 and float16, L = 1, 23, 63, 64, 65, 130 and 200 (one token, under a chunk, both sides of the
@@ -14,9 +14,9 @@ state 5.1e-07. The bound below is twice the float32 worst rounded up, 1e-06, plu
 the state is float32 at every input dtype. A card's own fused multiply-adds and exp round differently: the device test
 (`test_the_chunked_gated_delta_rule_on_a_device_is_its_oracle`) carries the device's bound.
 
-Needs torch (the interpreter's buffers): without it the test skips by name. What it catches: a chunk's triangular
-solve or its decay wrong, a ragged last chunk read or written past L, the state not carried from chunk to chunk or
-from a call to the next, a value head reading the wrong key head, an output stored at the wrong dtype - red."""
+What it catches: a chunk's triangular solve or its decay wrong, a ragged last chunk read or written past L, the state
+not carried from chunk to chunk or from a call to the next, a value head reading the wrong key head, an output stored
+at the wrong dtype - red."""
 import json
 import subprocess
 import sys
@@ -52,10 +52,6 @@ CASES["float32-L130-dk40-slices32"] = _case("float32", 130, 2, 1, 2, True, cfg=3
 
 @pytest.fixture(scope="module")
 def results():
-    try:
-        import torch  # noqa: F401  (the interpreter's buffers; torch is never imported by the library)
-    except ImportError:
-        pytest.skip("needs torch for Triton's interpreter buffers: torch is absent on this host")
     env = child_env(HERE, TRITON_INTERPRET="1", PYTHONDONTWRITEBYTECODE="1")
     run = subprocess.run([sys.executable, str(HERE / "_chunked_interpreter_run.py"), json.dumps(list(CASES.values()))],
                          env=env, capture_output=True, text=True, timeout=1800)

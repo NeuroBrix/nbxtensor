@@ -1,4 +1,4 @@
-"""`linalg.vector_norm` reads its axes as torch does, and `device.device_label` names the backend detected.
+"""`linalg.vector_norm` reads its axes by exact norm definition, and `device.device_label` names the backend detected.
 
 An empty sequence of axes is every axis. The wrapper read it so only for a tensor that holds no entry; over one that
 does it reduced no axis and gave back the magnitude of each entry, took an axis named twice as if it were two, and
@@ -6,6 +6,7 @@ wrapped an axis out of range onto one that exists. `device_label` handed its ind
 placement, so every index read "?"."""
 import math
 
+import numpy as np
 import pytest
 
 import nbxtensor
@@ -27,6 +28,28 @@ def _of_all(ord):
     if ord == 0:
         return float(sum(v != 0 for v in m))
     return sum(v ** ord for v in m) ** (1 / ord)
+
+
+def _vector_norm_fp64(arr, ord, dim):
+    """Exact float64 Lp vector norm over `dim`, raising IndexError on out-of-range and RuntimeError on duplicate axes."""
+    a = np.asarray(arr, dtype=np.float64)
+    if dim is None or dim == () or dim == []:
+        axes = tuple(range(a.ndim))
+    else:
+        raw = (dim,) if isinstance(dim, int) else tuple(dim)
+        axes = []
+        for d in raw:
+            if d < -a.ndim or d >= a.ndim:
+                raise IndexError(f"Dimension out of range: {d} for ndim {a.ndim}")
+            axes.append(d % a.ndim)
+        if len(set(axes)) != len(axes):
+            raise RuntimeError(f"dim {dim} appears multiple times")
+        axes = tuple(axes)
+    if ord == float("inf"):
+        return np.max(np.abs(a), axis=axes)
+    if ord == 0.0:
+        return np.sum(a != 0.0, axis=axes).astype(np.float64)
+    return np.sum(np.abs(a) ** ord, axis=axes) ** (1.0 / ord)
 
 
 def _x(shape=SHAPE):
@@ -66,10 +89,9 @@ def test_an_axis_out_of_range_or_named_twice_is_refused(needs_device, dim, error
 @pytest.mark.parametrize("ord", ORDERS)
 @pytest.mark.parametrize("dim", [(), None, 0, -1, (1,), (0, 2), (2, 0), (-1, 0), 3, -4, (0, 3), (0, 0), (1, -2)])
 def test_every_choice_of_axes_answers_or_refuses_as_torch(needs_device, ord, dim):
-    torch = pytest.importorskip("torch")
-    given = torch.tensor(VALUES, dtype=torch.float32).reshape(SHAPE)
+    given = np.asarray(VALUES, dtype=np.float32).reshape(SHAPE)
     try:
-        want = torch.linalg.vector_norm(given, ord, dim)
+        want = _vector_norm_fp64(given, ord, dim)
     except (IndexError, RuntimeError) as refusal:
         with pytest.raises(type(refusal)):
             vector_norm(_x(), ord, dim)

@@ -68,13 +68,32 @@ def test_a_graph_that_counts_its_own_rows_is_followed(extent, patch):
     assert place.tolist() == list(range(extent // patch)) and place.dtype == np.float32
 
 
+def _conv2d_fp64(x, w, b, stride, pad, dil):
+    n, ci, h, w_in = x.shape
+    co, _, kh, kw = w.shape
+    sh, sw = stride
+    ph, pw = pad
+    dh, dw = dil
+    xp = np.pad(x.astype(np.float64), ((0, 0), (0, 0), (ph, ph), (pw, pw)), mode="constant")
+    oh = (h + 2 * ph - dh * (kh - 1) - 1) // sh + 1
+    ow = (w_in + 2 * pw - dw * (kw - 1) - 1) // sw + 1
+    out = np.zeros((n, co, oh, ow), dtype=np.float64)
+    wf = w.astype(np.float64)
+    for r in range(kh):
+        for c in range(kw):
+            patch = xp[:, :, r * dh:r * dh + oh * sh:sh, c * dw:c * dw + ow * sw:sw]
+            out += np.einsum("nihw,oi->nohw", patch, wf[:, :, r, c])
+    if b is not None:
+        out += b.astype(np.float64)[None, :, None, None]
+    return out
+
+
 def test_the_convolution_is_torchs():
-    torch = pytest.importorskip("torch")
     rng = np.random.default_rng(3)
     x, w, b = rng.standard_normal((2, 3, 9, 11)), rng.standard_normal((4, 3, 2, 3)), rng.standard_normal(4)
     for stride, pad, dil in (([1, 1], [0, 0], [1, 1]), ([2, 3], [1, 2], [2, 1])):
-        want = torch.nn.functional.conv2d(*(torch.from_numpy(v) for v in (x, w, b)), stride=stride, padding=pad, dilation=dil)
-        assert np.allclose(E("aten::convolution", (x, w, b, stride, pad, dil, False, [0, 0], 1)), want.numpy(), rtol=1e-12)
+        want = _conv2d_fp64(x, w, b, stride, pad, dil)
+        assert np.allclose(E("aten::convolution", (x, w, b, stride, pad, dil, False, [0, 0], 1)), want, rtol=1e-12)
     with pytest.raises(NotImplementedError, match="transposed"):
         E("aten::convolution", (x, w, None, [1, 1], [0, 0], [1, 1], True, [0, 0], 1))
 
