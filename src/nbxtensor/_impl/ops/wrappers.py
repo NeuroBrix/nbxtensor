@@ -453,7 +453,7 @@ _PAST_FP32 = 2.0 ** 128 - 2.0 ** 103                         # the first magnitu
 
 
 def _operand(t, v):
-    """The number `v` as the operand of an element-wise op over `t`: `_number`, an infinity past fp32 as torch reads it
+    """The number `v` as the operand of an element-wise op over `t`: `_number`, and an infinity when it is past fp32
     (a kernel over fp64 takes its numbers in fp64). A value to write (`masked_fill`, a pad, a clamp) is not one."""
     v = _number(t, v)
     if type(v) is float and abs(v) >= _PAST_FP32 and t._dtype != DType.float64:
@@ -730,7 +730,7 @@ def _prepare_comparison(a, b):
 
 
 def _nbx_to_numpy(t):
-    """Generic Tensor → numpy (D2H). Zero torch."""
+    """Generic Tensor → numpy (D2H)."""
     import numpy as np
     nb_dtype_to_np = {
         DType.float32: np.float32,
@@ -779,21 +779,24 @@ def refuse_generator(op: str, generator) -> None:
         refuse_argument(op, "generator", generator, "the library draws from its own stream (nbxtensor.manual_seed)")
 
 
-def _refuse_a_boolean(op: str, x) -> None:
-    """A mean, a spread or a norm of booleans is not a boolean: refused by name, as `aten` does."""
-    if x._dtype == DType.bool_:
-        raise TypeError(f"{op}: the tensor holds bool and the answer is a fraction; cast it to a floating dtype first")
+def _refuse_whole_numbers(op: str, x) -> None:
+    """A mean, a spread or a norm of integers or booleans is neither: refused by name, empty or not."""
+    if not (x.is_floating_point() or x.is_complex()):
+        from nbxtensor.errors import DTypeRefused
+
+        raise DTypeRefused(f"{op}: the tensor holds {x.nbx_dtype.name.rstrip('_')} and the answer is a fraction; cast "
+                           "it to a floating dtype first")
 
 
 def _reduction_dtype(op, dtype):
     """The `dtype` keyword of aten::sum / aten::mean as a DType (None when absent). ATen casts the INPUT to it
-    before reducing, and the result carries it (`sum(x, -1, keepdim=True, dtype=torch.float32)` over a bf16 router's
+    before reducing, and the result carries it (`sum(x, -1, keepdim=True, dtype=float32)` over a bf16 router's
     top-k weights, Ming-Lite-Omni-1.5's language model, 2026-10-14). A string the NBX dtypes do not know is refused."""
     if dtype is None or isinstance(dtype, DType):
         return dtype
     if isinstance(dtype, dict) and dtype.get("type") == "dtype":
         dtype = dtype.get("value")
-    name = str(dtype).replace("torch.", "")
+    name = str(dtype).rpartition(".")[2]   # the last name of a dotted dtype
     nbx = getattr(DType, name, None)
     if nbx is None:
         raise RuntimeError(f"ZERO FALLBACK: {op} dtype {dtype!r} is not a known DType.")

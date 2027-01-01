@@ -11,6 +11,7 @@ import pytest
 
 import nbxtensor
 from nbxtensor import DType
+from nbxtensor.errors import DTypeRefused
 
 FLOATS = ["float16", "bfloat16", "float32"]
 WHOLES = ["int32", "int64"]
@@ -143,8 +144,12 @@ def test_nothing_has_no_largest_entry(op, dtype, device):
                 _check(out, wanted, "int64" if op.startswith("arg") else dtype, device, None)
 
 
-def test_a_norm_of_whole_numbers_is_a_float(device):
-    _check(nbxtensor.norm(_nothing((2, 0), "int32", device), dim=1), (2,), "float32", device, 0.0)
+def test_a_norm_of_whole_numbers_names_the_float_it_is(device):
+    x = _nothing((2, 0), "int32", device)
+    _check(nbxtensor.norm(x, dim=1, dtype="float32"), (2,), "float32", device, 0.0)
+    for norm in (nbxtensor.norm, nbxtensor.linalg.vector_norm):
+        with pytest.raises(DTypeRefused, match="norm: the tensor holds int32"):
+            norm(x, dim=1)
 
 
 @pytest.mark.parametrize("dtype", FLOATS + ["complex64"])
@@ -181,7 +186,7 @@ def test_an_axis_the_tensor_does_not_have_is_refused(device):
 
 def test_a_mean_that_its_dtype_cannot_hold_is_refused(device):
     for name in ("mean", "std", "var"):
-        with pytest.raises(RuntimeError, match=rf"{name}\(\): .*int32 does not hold"):
+        with pytest.raises(DTypeRefused, match=f"{name}: the tensor holds int32"):
             getattr(nbxtensor, name)(_nothing((2, 0), "int32", device), dim=1)
         with pytest.raises(TypeError, match=name):
             getattr(nbxtensor, name)(_nothing((2, 0), "bool", device), dim=1)

@@ -19,8 +19,7 @@ Found a bug on your hardware? [Open an issue](https://github.com/NeuroBrix/nbxte
    README that launch a kernel run too.
 4. Open the pull request.
 
-The library's source lives in `nbxtensor/` of the [NeuroBrix repository](https://github.com/NeuroBrix/neurobrix) and is
-exported here; a pull request on either repository is fine - we carry it across.
+The library's source lives in this repository, and its pull requests are opened here.
 
 ## The home of every tensor mechanism
 
@@ -29,7 +28,7 @@ logic (tensors, devices, memory, arenas, copies, compute kernels, replay, the te
 nbxtensor, never in the engine. nbxtensor is a library with its own role: it replaces torch, and the engine is one of
 its users, like any other. The engine keeps policy: Prism, model families, flows, the CLI, serving, which expert sits in
 which slot and how many slots Prism grants. Every project of the ecosystem is separate (the engine, nbxtensor,
-NBXGrammar, NBX Code, the container builder, the hub), and a function is filed in the project it belongs to. Engine code
+NBXGrammar, NBX Code, the hub), and a function is filed in the project it belongs to. Engine code
 that does tensor work is a defect as severe as a wrong answer: its fix ships at once, never held back to be grouped into
 a release. The PyTorch engine computes with torch, its own library; that is not a breach.
 

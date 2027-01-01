@@ -288,48 +288,33 @@ def upsampled_size(op: str, output_size, sizes, scales):
 
 
 def upsample_nearest_exact1d_wrapper(x, output_size, scales=None):
-    """aten::_upsample_nearest_exact1d, where it is `upsample_nearest1d` (see `_whole_steps`)."""
-    scales = axis_scales((scales,))
-    _whole_steps("_upsample_nearest_exact1d", output_size, x.shape[2:], scales)
-    return upsample_nearest1d_wrapper(x, output_size, *scales)
+    """aten::_upsample_nearest_exact1d: each output entry reads the input entry under its middle."""
+    return upsample_nearest1d_wrapper(x, output_size, scales, _exact=True)
 
 
 def upsample_nearest_exact2d_wrapper(x, output_size, scales_h=None, scales_w=None):
-    """aten::_upsample_nearest_exact2d, where it is `upsample_nearest2d` (see `_whole_steps`)."""
-    scales = axis_scales((scales_h, scales_w))
-    _whole_steps("_upsample_nearest_exact2d", output_size, x.shape[2:], scales)
-    return upsample_nearest2d_wrapper(x, output_size, *scales)
-
-
-def _whole_steps(op: str, output_size, sizes, scales):
-    """The exact form reads the input entry under the middle of each output entry, the plain one the entry under its
-    start: the same entry when each input entry is repeated a whole number of times. Any other factor is refused."""
-    if all(s is not None and s >= 1 and s == int(s) for s in scales):
-        return
-    out = upsampled_size(op, output_size, sizes, scales)
-    if any(o % n for o, n in zip(out, sizes)) or any(s is not None and s != o / n for s, o, n in zip(scales, out, sizes)):
-        refused = [s if s is not None else o / n for s, o, n in zip(scales, out, sizes)]
-        _core.refuse_argument(op, "scale_factors", refused, "the kernel repeats each entry a whole number of times")
+    """aten::_upsample_nearest_exact2d: each output entry reads the input entry under its middle."""
+    return upsample_nearest2d_wrapper(x, output_size, scales_h, scales_w, _exact=True)
 
 
 def upsample_nearest1d_wrapper(
-    x, output_size, scales=None
+    x, output_size, scales=None, *, _exact: bool = False
 ) :
     """Upsample nearest 1D via 2D: [N,C,L] → unsqueeze → [N,C,1,L] → upsample2d → squeeze."""
     x_2d = x.unsqueeze(2)  # [N, C, 1, L]
     (scale_w,) = axis_scales((scales,))
     (out_w,) = upsampled_size("upsample_nearest1d", output_size or None, (x.shape[-1],), (scale_w,))
-    out_2d = upsample_nearest2d_wrapper(x_2d, [1, out_w], scales_h=None, scales_w=scale_w)
+    out_2d = upsample_nearest2d_wrapper(x_2d, [1, out_w], scales_h=None, scales_w=scale_w, _exact=_exact)
     return out_2d.squeeze(2)
 
 
 def upsample_nearest2d_wrapper(
-    x, output_size, scales_h=None, scales_w=None
+    x, output_size, scales_h=None, scales_w=None, *, _exact: bool = False
 ) :
     """Upsample nearest 2D. Wrapper from FlagGems.
 
     The output is `output_size`, or without one the input times the scales, rounded down; a scale beside a size sets the
-    sampling step alone, as ATen's does."""
+    sampling step alone. `_exact` reads the entry under the middle of each output entry, not its start."""
     assert x.ndim == 4
     N, C, IH, IW = x.shape
     scales_h, scales_w = axis_scales((scales_h, scales_w))
@@ -348,7 +333,7 @@ def upsample_nearest2d_wrapper(
     upsample_nearest2d_kernel[grid](
         output, x, N, C, OH, OW, IH, IW, s_n, s_c, s_h, s_w,
         reciprocal_scale_h, reciprocal_scale_w,
-        **_ew_meta(total_threads),
+        EXACT=_exact, **_ew_meta(total_threads),
     )
     return output
 
@@ -430,7 +415,7 @@ def tril_wrapper(x, diagonal: int = 0) :
 # ---------------------------------------------------------------------------
 
 def roll_wrapper(x, shifts, dims=None):
-    """Circular shift along given dim(s) - `torch.roll` semantics.
+    """Circular shift along given dim(s): what leaves one end enters at the other.
 
     R33-pure: decomposed into `narrow` + `cat`, no new
     Triton kernel. A roll by `s` on a dim of size `n` is
@@ -438,7 +423,7 @@ def roll_wrapper(x, shifts, dims=None):
     Swin-attention models (Swin2SR / SwinIR / HAT) for the cyclic
     window shift.
     """
-    # Normalise shifts/dims to parallel lists (torch allows int or
+    # Normalise shifts/dims to parallel lists (each an int or
     # tuple for both; dims=None means roll over the flattened tensor).
     if dims is None:
         flat = x.contiguous().view(-1)
@@ -657,9 +642,9 @@ def pixel_unshuffle_wrapper(x, downscale_factor: int) :
 # ===========================================================================
 
 def upsample_nearest3d_wrapper(
-    x, output_size, scales_d=None, scales_h=None, scales_w=None
+    x, output_size, scales_d=None, scales_h=None, scales_w=None, *, _exact: bool = False
 ) :
-    """Upsample nearest 3D: [N,C,D,H,W] -> [N,C,OD,OH,OW]."""
+    """Upsample nearest 3D: [N,C,D,H,W] -> [N,C,OD,OH,OW]; `_exact` as `upsample_nearest2d_wrapper`'s."""
     assert x.ndim == 5, f"Expected 5D input, got {x.ndim}D"
     x = x.contiguous()
     N, C, ID, IH, IW = x.shape
@@ -679,7 +664,7 @@ def upsample_nearest3d_wrapper(
     upsample_nearest3d_kernel[grid](
         output, x, N, C, OD, OH, OW, ID, IH, IW,
         reciprocal_scale_d, reciprocal_scale_h, reciprocal_scale_w,
-        **_ew_meta(total_threads),
+        EXACT=_exact, **_ew_meta(total_threads),
     )
     return output
 
@@ -719,7 +704,7 @@ def repeat_interleave_tensor_wrapper(
     """
     assert repeats.ndim == 1, "repeats must be a 1D tensor"
     if repeats.size(0) == 0:
-        # torch's answer: no repeats, no index. There is no running total to read the length from, and no program
+        # no repeats, no index. There is no running total to read the length from, and no program
         # to launch.
         return _nt.empty((0,), dtype=repeats.nbx_dtype, device=repeats.device)
     # Tensor has no .cumsum()/[-1] - use the cumsum wrapper + select/item
@@ -874,13 +859,13 @@ def pad_wrapper(x, pad_list, mode: str = "constant",
                 value=None) :
     """F.pad via Triton - routes by mode + padded-dim count (len(pad_list)//2).
 
-    `aten::pad` is the generic functional pad; PyTorch carries the mode as an
+    `aten::pad` is the generic functional pad; the graph carries the mode as an
     arg ('constant'/'reflect'/'replicate') rather than lowering to the
     `aten::reflection_padNd` op, so the per-rank kernels must be reached from
     here too. The reflection/replication wrappers below are R33-pure
     (flip + narrow + cat - no new kernel), so reflect/replicate are
-    real Triton paths, not torch fallbacks. The padded-dim count is the last-
-    dim-first PyTorch convention: 2 entries → 1 dim, 4 → 2 dims.
+    real Triton paths. The padded-dim count is the last-
+    dim-first convention: 2 entries → 1 dim, 4 → 2 dims.
     `value` None is aten's own way to say a constant pad fills with 0.
     """
     if mode == "constant":
@@ -919,8 +904,8 @@ def reflection_pad1d_wrapper(x, pad_list) :
 
     R33-pure: narrow + flip + cat, the width-axis case of
     reflection_pad2d_wrapper (no new kernel - flip is a Triton kernel, cat and
-    narrow are Triton-backed). Reflection excludes the edge element (PyTorch
-    `reflect`): a left pad of p mirrors elements [1 .. p] reversed, a right pad
+    narrow are Triton-backed). Reflection excludes the edge element
+    (`reflect`): a left pad of p mirrors elements [1 .. p] reversed, a right pad
     mirrors [L-1-p .. L-2] reversed. Used by vocoder conv/iSTFT pre-pad.
     """
     pad_list = [int(v) for v in pad_list]
@@ -944,7 +929,7 @@ def reflection_pad2d_wrapper(x, pad_list) :
     R33-pure: decomposed into `narrow` + `flip` + `cat`,
     no new Triton kernel (flip is already a Triton kernel; cat and
     narrow are Triton-backed). Reflection excludes the edge pixel
-    itself (PyTorch `reflect`, not `replicate`/`symmetric`): a left
+    itself (`reflect`, not `replicate`/`symmetric`): a left
     pad of `p` mirrors columns `[1 .. p]` reversed, a right pad
     mirrors columns `[W-1-p .. W-2]` reversed. Same on the H axis,
     applied to the width-padded intermediate.
@@ -953,7 +938,7 @@ def reflection_pad2d_wrapper(x, pad_list) :
     the input feature reflection pad.
     """
     pad_list = [int(v) for v in pad_list]
-    # torch convention: last-dim-first → [W_left, W_right, H_top, H_bot]
+    # last dim first → [W_left, W_right, H_top, H_bot]
     left, right, top, bottom = (pad_list + [0, 0, 0, 0])[:4]
     out = x.contiguous()
 
@@ -983,7 +968,7 @@ def reflection_pad2d_wrapper(x, pad_list) :
 
 
 def _reflect_pad_axis(out, axis, before, after):
-    """Reflect (mirror, excluding the edge element - PyTorch `reflect`)
+    """Reflect (mirror, excluding the edge element: `reflect`)
     `before`/`after` slices along `axis` and cat. R33-pure: narrow + flip +
     cat (no new kernel), the per-axis core of reflection_pad2d_wrapper.
     """
@@ -1005,7 +990,7 @@ def reflection_pad3d_wrapper(x, pad_list) :
     reflection pad on [B, C, D, H, W]; previously mis-routed to the 2D wrapper
     (correct only when the depth pad is 0)."""
     pad_list = [int(v) for v in pad_list]
-    # torch convention: [W_left, W_right, H_top, H_bot, D_front, D_back]
+    # last dim first: [W_left, W_right, H_top, H_bot, D_front, D_back]
     wl, wr, ht, hb, df, db = (pad_list + [0, 0, 0, 0, 0, 0])[:6]
     out = _reflect_pad_axis(x.contiguous(), -1, wl, wr)
     out = _reflect_pad_axis(out, -2, ht, hb)
@@ -1013,7 +998,7 @@ def reflection_pad3d_wrapper(x, pad_list) :
 
 
 def _replication_pad_last(x, pad_list, n_axes: int):
-    """Replication pad (PyTorch `replicate`) of the last `n_axes` dims, `pad_list` in torch's last-dim-first order
+    """Replication pad (`replicate`) of the last `n_axes` dims, `pad_list` in last-dim-first order
     ([W_left, W_right, H_top, H_bot, D_front, D_back]), in ONE pass over the output with the input read through its
     strides (`replication_pad_nd_kernel`). The former narrow + expand + cat held a contiguous copy of the input and one
     output-sized tensor per padded axis: on mochi-1-preview's VAE (3 GB activations) up to three of them beside the
@@ -1082,16 +1067,17 @@ def replication_pad3d_wrapper(x, pad_list) :
 def interpolate_wrapper(x, size=None, scale_factor=None,
                         mode: str = "nearest", align_corners=None) :
     """F.interpolate via Triton upsample kernels."""
-    # the kernels take one scale per spatial axis; a size given wins over the scales, as torch's
+    # the kernels take one scale per spatial axis; a size given wins over the scales
     scales = (None,) * (x.ndim - 2) if size is not None or scale_factor is None else \
         tuple(scale_factor) if isinstance(scale_factor, (tuple, list)) else (scale_factor,) * (x.ndim - 2)
-    if mode == "nearest":
+    if mode in ("nearest", "nearest-exact"):
+        exact = mode == "nearest-exact"
         if x.ndim == 3:
-            return upsample_nearest1d_wrapper(x, size, *scales)
+            return upsample_nearest1d_wrapper(x, size, *scales, _exact=exact)
         elif x.ndim == 4:
-            return upsample_nearest2d_wrapper(x, size, *scales)
+            return upsample_nearest2d_wrapper(x, size, *scales, _exact=exact)
         elif x.ndim == 5:
-            return upsample_nearest3d_wrapper(x, size, *scales)
+            return upsample_nearest3d_wrapper(x, size, *scales, _exact=exact)
     elif mode == "bilinear":
         return _la.upsample_bilinear2d_wrapper(x, size, align_corners, *scales)
     elif mode == "linear":

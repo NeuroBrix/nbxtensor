@@ -223,6 +223,7 @@ CASES = [
     ("F.conv2d", "F.conv2d(a, w)", {"a": ("f32", (1, 2, 5, 5)), "w": ("f32", (3, 2, 3, 3))}),
     ("F.pixel_shuffle", "F.pixel_shuffle(a, 2)", {"a": ("f32", (1, 4, 2, 2))}),
     ("F.sdpa", "F.scaled_dot_product_attention(q, k, v)", {"q": ("f32", (1, 2, 5, 8)), "k": ("f32", (1, 2, 6, 8)), "v": ("f32", (1, 2, 6, 8))}),
+    ("F.sdpa_gqa", "F.scaled_dot_product_attention(q, k[:, :1], v[:, :1], enable_gqa=True)", {"q": ("f32", (1, 2, 5, 8)), "k": ("f32", (1, 2, 6, 8)), "v": ("f32", (1, 2, 6, 8))}),
     ("F.sdpa_causal", "F.scaled_dot_product_attention(q, k, v, is_causal=True, scale=0.3)", {"q": ("f32", (1, 2, 5, 8)), "k": ("f32", (1, 2, 5, 8)), "v": ("f32", (1, 2, 5, 8))}),
     ("F.mse_loss", "F.mse_loss(a, b)", {"a": ("f32", (3, 4)), "b": ("f32", (3, 4))}),
     ("F.mse_loss_none", "F.mse_loss(a, b, reduction='none')", {"a": ("f32", (3, 4)), "b": ("f32", (3, 4))}),

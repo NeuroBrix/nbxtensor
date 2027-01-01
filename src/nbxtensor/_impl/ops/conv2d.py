@@ -1,5 +1,5 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0) and attorch (MIT), original notice kept
-# Change: rewritten as a pure Triton kernel with no PyTorch import, its launch configurations certified through nbxtensor's own autotune.
+# Change: rewritten as a pure Triton kernel on nbxtensor alone, its launch configurations certified through nbxtensor's own autotune.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
 """Conv2D forward - pure @triton.jit kernel with autotune.
 
@@ -22,7 +22,6 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 from nbxtensor._impl.ops._configs import fits_shared_memory, nbx_autotune
 import triton.language as tl
 
-from nbxtensor._impl.ops.ew_tile import synthetic, tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 
 
 from nbxtensor._impl.ops._autotune_policy import maybe_pin_single, is_conv2d_pinned
@@ -294,36 +293,3 @@ def conv2d_forward_kernel(
                            other=0.0)
             accum += bias.to(tl.float32)[None, :]
         tl.store(out_ptr, accum, mask=out_mask)
-
-
-def _bias_inplace_recipe(S):
-    """The synthetic launch of `conv2d_bias_inplace_kernel` (`ops/ew_synthetic.py`), as `_conv_bias_inplace` launches
-    it: flat over `n` = the ladder's count, the output buffer of n elements; HW and C the smallest values of the
-    variant's specialization (1, 3 or 16 / 1, 2 or 16); the bias exactly C elements (lane i reads bias[(i // HW) % C],
-    an index below C whatever n is). Grid cdiv(n, tile), the call site's `_ew_grid(n)`."""
-    C = S.int("C", 2)
-    return {"n": S.n, "HW": S.int("HW", 3), "C": C, "bias_ptr": S.buf("bias_ptr", int(C))}, None
-
-
-_bias_inplace_recipe.count = "n"
-_bias_inplace_recipe.description = "conv bias in place: flat over n, bias of C elements"
-
-
-@synthetic(_bias_inplace_recipe)
-@tile_independent
-@kernel_identity("conv2d.bias_inplace")
-@triton.jit
-def conv2d_bias_inplace_kernel(out_ptr, bias_ptr, n, HW, C, BLOCK: tl.constexpr):
-    """out[i] += bias[(i // HW) % C], in place, flat over a CONTIGUOUS NCHW
-    output. The transposed convolutions' bias epilogue: the out-of-place `add` here
-    allocated a second full-size output per biased convolution - 2450 MB of
-    the measured 8008 MB tile peak on real-esrgan-x8 @1024 (malloc trace,
-    2026-09-21). Elementwise same-offset read/write, so aliasing the input
-    as the output is exact by construction. Fixed launch config - this
-    kernel takes no autotune key and adds nothing to any census."""
-    i = tl.program_id(0).to(tl.int64) * BLOCK + tl.arange(0, BLOCK)
-    m = i < n
-    c = (i // HW) % C
-    v = tl.load(out_ptr + i, mask=m)
-    b = tl.load(bias_ptr + c, mask=m)
-    tl.store(out_ptr + i, v + b, mask=m)

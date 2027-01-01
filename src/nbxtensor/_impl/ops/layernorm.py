@@ -1,5 +1,5 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from attorch (MIT), original notice kept
-# Change: rewritten as a pure Triton kernel with no PyTorch import, its launch configurations certified through nbxtensor's own autotune.
+# Change: rewritten as a pure Triton kernel on nbxtensor alone, its launch configurations certified through nbxtensor's own autotune.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
 """LayerNorm - pure @triton.jit kernel. Ported from attorch (MIT)."""
 
@@ -80,6 +80,9 @@ def layer_norm_forward_kernel(
             output = tl.fma(output, weight, bias)
         else:
             output *= weight
+    elif add_bias:
+        bias = tl.load(bias_ptr + feat_offset, mask=feat_mask)
+        output = tl.fma(diff, inv_std[:, None], bias)
 
     tl.store(output_ptr, output,
              mask=batch_mask[:, None] & feat_mask[None, :])
