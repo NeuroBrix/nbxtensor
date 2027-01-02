@@ -1,4 +1,4 @@
-"""Short-time Fourier transforms by torch's names (`nbxtensor.stft`, `istft`): each one call of the op map."""
+"""Short-time Fourier transforms (`nbxtensor.stft`, `istft`): each one call of the op map."""
 from __future__ import annotations
 
 from nbxtensor.functional._door import _op
@@ -9,8 +9,8 @@ __all__ = ["istft", "stft"]
 def stft(input, n_fft, hop_length=None, win_length=None, window=None, center=True, pad_mode="reflect",
          normalized=False, onesided=None, return_complex=None):
     """The complex spectrogram [.., n_fft // 2 + 1, frames] of a real 1-D or 2-D `input` (op `stft`). With `center`,
-    `input` is first padded by n_fft // 2 on both sides in `pad_mode`, as torch's. `return_complex` must be True (torch
-    requires it to be named for a real input; the real-pair form is `view_as_real` of the answer)."""
+    `input` is first padded by n_fft // 2 on both sides in `pad_mode`; `return_complex` must be named True (the real-pair
+    form is `view_as_real` of the answer)."""
     if return_complex is not True:
         raise NotImplementedError(f"nbxtensor.stft: return_complex={return_complex!r}; the library answers complex "
                                   f"(return_complex=True), its real pairs are nbxtensor.view_as_real(...)")
