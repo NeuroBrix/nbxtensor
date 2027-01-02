@@ -304,7 +304,7 @@ def test_a_shape_whose_first_call_sweeps_is_served_by_its_native_plan_from_the_t
         L._note_autotune_sweep = lambda *a, **k: (swept.append(1), note(*a, **k))[1]
 
         rng = np.random.default_rng(4331)
-        rows, inner, cols = 611, 389, 733
+        rows, inner, cols = 37, 389, 733         # under 64 rows a V100's matrix unit, which has nothing to sweep, stays out
         a = rng.integers(-8, 9, (rows, inner)).astype(np.float32)
         b = rng.integers(-8, 9, (inner, cols)).astype(np.float32)
         x, y = nt.tensor(a, device=0), nt.tensor(b, device=0)
@@ -337,7 +337,9 @@ def test_a_shape_whose_first_call_sweeps_is_served_by_its_native_plan_from_the_t
         assert served == [False, False, True]
         print("PLANNED")
     """
-    env = child_env(NEUROBRIX_REPLAY_CACHE=str(tmp_path / "replay"), TRITON_CACHE_DIR=str(tmp_path / "triton"))
+    # The certified directory off: a shape it serves on this card never sweeps.
+    env = child_env(NEUROBRIX_REPLAY_CACHE=str(tmp_path / "replay"), TRITON_CACHE_DIR=str(tmp_path / "triton"),
+                    NBX_AUTOTUNE_CERTIFIED="off")
     r = subprocess.run([sys.executable, "-c", textwrap.dedent(body)], env=env, capture_output=True, text=True,
                        timeout=900)
     print(r.stdout[-3000:])
