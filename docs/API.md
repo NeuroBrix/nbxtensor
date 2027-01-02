@@ -535,9 +535,12 @@ nbxtensor.weight_quant.VALID_WEIGHT_QUANT_MODES: tuple = ("none", "int8", "int4"
 def parse_weight_quant_mode(mode) -> tuple[str, bool]   # validate and parse "none" | "int8" | "int4" | "int4_hadamard" (refuses 2-bit/int2)
 def quantize_weight_2d(tensor, mode="int8", *, group_size=64, hadamard=False) -> QuantizedWeight
 def dequantize_weight_2d(qw, *, out_dtype=None) -> Tensor
+    # a dense [N, K] Tensor ([K, N] for a pretransposed weight); a Hadamard-rotated one is turned back in float32 and
+    # rounded to out_dtype once.
 def quantized_linear(x, weight, bias=None) -> Tensor
 def quantized_matmul(a, b) -> Tensor
 def quantized_addmm(bias, a, b) -> Tensor
+    # bias + a @ b, b read as quantized_matmul reads it: a dense [K, N] Tensor, or a QuantizedWeight ([N, K] or pretransposed).
 def save_quantized_weight(qw, path) -> Path             # serialize QuantizedWeight to NBXQ1 binary format
 def load_quantized_weight(path, *, device="cpu") -> QuantizedWeight
 def fused_residual_rms_norm(x, residual, weight=None, eps=1e-6, *, out_dtype=None, weight_dtype=None) -> tuple[Tensor, Tensor]
@@ -3229,6 +3232,8 @@ def copy_(self, src, non_blocking: bool = False) -> Tensor
     # either side on either device; from a device into a contiguous host slice of its shape and dtype: one copy, no buffer
 def to(self, *args, **kwargs) -> Tensor   # a dtype, a device or both; narrowing to float16 saturates finite values
 def pin_host(self) -> Tensor
+def empty_host(shape, dtype=None, pinned: bool = False) -> Tensor   # static: a host tensor, pinned as asked (an empty one too)
+def item(self)                            # the one element as a Python number; ValueError naming the count otherwise
 ```
 
 ## 5. `nbxtensor.device` and capabilities

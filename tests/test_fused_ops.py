@@ -26,12 +26,13 @@ def test_fused_ops_zero_fallback_refusals():
         fused_geglu(a, a, approximate="bad")
     with pytest.raises(ValueError, match="ZERO FALLBACK"):
         fused_residual_rms_norm(a, b)
-    # CPU tensors are refused by name (no separate NumPy implementation)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+    # host tensors are refused by the one refusal of the library, which names them (no separate NumPy implementation)
+    host = "computed on a device and got a tensor of the host"
+    with pytest.raises(RuntimeError, match=host):
         fused_swiglu(a, a)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+    with pytest.raises(RuntimeError, match=host):
         fused_geglu(a, a)
-    with pytest.raises(RuntimeError, match="ZERO FALLBACK"):
+    with pytest.raises(RuntimeError, match=host):
         fused_residual_rms_norm(a, a)
     assert hasattr(nbxtensor, "fused_residual_rms_norm")
 
