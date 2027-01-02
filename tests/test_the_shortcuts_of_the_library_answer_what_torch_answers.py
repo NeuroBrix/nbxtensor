@@ -1,19 +1,19 @@
-"""Every speed shortcut merged into nbxtensor compared against torch on the same GPU, in fp16 and fp32.
+"""Every speed shortcut merged into nbxtensor compared, in fp16 and fp32, against the answer torch defines, written here
+in NumPy.
 
 Each test exercises the shortcut exclusively through nbxtensor's public API, proves via an allocation counter
 (`counted_allocations`), kernel profiler (`nbxtensor.profile.kernel_times`), layout/dtype check, or value sensitivity
-that the shortcut actually fired, and compares the result to torch on the same accelerator.
+that the shortcut actually fired, and compares the result to the operation's own formula.
 
 Tolerance rule: no hand-picked threshold. For exact operations (views, moves, comparisons, integer ops), exact equality
-is required. For floating-point arithmetic, the tolerance is measured inside the test as torch's own spread between
-mathematically equivalent calculation orders on the same GPU and dtype (e.g., whole vs split-K and reversed-K GEMM;
-direct transcendental vs its mathematically equivalent torch formula). For float32 matrix products where torch's few
-cuBLAS orders underestimate associative rounding across reduction orders, we use the Higham & Mary (2019, Theorem 2.4)
+is required. For floating-point arithmetic the reference is the formula in fp64, and an answer may leave it by two
+things: half a step of the dtype it is stored in, because a store rounds once, and what mathematically equivalent
+calculation orders in single precision disagree by, measured inside the test (forward, reversed and split sums; a
+function and its equivalent formula). For float32 matrix products we use the Higham & Mary (2019, Theorem 2.4)
 probabilistic rounding bound `sqrt(K) * eps * |alpha| * (|A| @ |B|) + 2 * eps * (|beta| * |bias| + |ref|)` evaluated in
-fp64 (with `u = eps / 2`, two independent orders differ by `2 * sqrt(K) * u = sqrt(K) * eps`); float16 matrix products
-use torch's multi-order spread directly. For `rsub(x, y, alpha)` (`y - alpha * x`), the deterministic IEEE-754 two-op
-bound `eps * (|alpha * x| + |ref|)` bounds FMA (torch) vs separate mul+sub (nbxtensor). An fp64 reference is computed on
-the CPU, the one device of every machine that holds fp64 (Metal has none).
+fp64 (with `u = eps / 2`, two independent orders differ by `2 * sqrt(K) * u = sqrt(K) * eps`). For
+`rsub(x, y, alpha)` (`y - alpha * x`), the bound is the deterministic IEEE-754 two-op one,
+`eps * (|alpha * x| + |ref|)`.
 
 Shortcuts covered (PR number, shortcut, trigger condition):
 - PR 226: (a) Tensor.view on strided tensors returns a zero-copy view when strides express the shape;
@@ -27,7 +27,7 @@ Shortcuts covered (PR number, shortcut, trigger condition):
 - PR 230: conv2d cuts in width (axis=3) when a single output row exceeds conv2d.band_bytes (and in height when it fits),
           with arbitrary stride, padding not a multiple of stride, dilation, groups, and bias.
 - PR 201 & PR 205: op-table handlers (via nbxtensor.tuning.resolve_op) accept the full ATen positional argument list and
-          compute the same result as the short list and as torch.
+          compute the same result as the short list and as the formula.
 - PR 191: public products (matmul, mm, bmm, addmm, linear, conv2d, scaled_dot_product_attention) store the width their
           caller passes via `contract_half` (fp16 when True, conservative fp32 when False on hardware without native bf16).
 - PR 190: math-route scaled_dot_product_attention (non-power-of-2 head_dim) keeps raw q @ k^T scores of an fp16 attention
@@ -37,7 +37,7 @@ Shortcuts covered (PR number, shortcut, trigger condition):
 - PR 196: PagedKVCache (decode, decode_rows, chunk_attention) honours a sliding key `window` and bidirectional `spans`,
           and flash/SDPA attention keeps a finite non-zero row when its first key tile is wholly masked.
 - PR 207: every share of a fused MoE layer served through ExpertSlotStore runs the same grouped kernel as the whole
-          resident layer and matches torch.
+          resident layer and matches the formula.
 - PR 245: fused_moe supports activation='gelu' and activation='gelu_tanh' across both the 1-token SIMT fast band and
           the multi-token grouped GEMM route.
 - PR 244: matrix product row class 64 (rows 57..63 vs 64, CUDA and Metal) and addmm bias broadcasting ([], [1], [1,1],
@@ -47,6 +47,8 @@ from __future__ import annotations
 
 import ctypes
 import dataclasses
+import functools
+import itertools
 import math
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -54,14 +56,13 @@ from contextlib import contextmanager
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch", reason="requires torch alongside nbxtensor (available in nbx_t214)")
-
 import nbxtensor
 import nbxtensor.nn.functional as NF
 from nbxtensor import DType, Tensor
 from nbxtensor._impl.kernel_identity import kernel as declared_kernel
 from nbxtensor._impl.ops.attention_wrappers import flash_route_heads
 from nbxtensor._impl.ops.matmul_m8n8k4 import matmul_m8n8k4_kernel
+from nbxtensor.device import gpu_backend
 from nbxtensor.dtype import policy as dtype_policy
 from nbxtensor.memory.expert_slots import ExpertSlotStore
 from nbxtensor.memory.paged_kv import PagedKVCache, chunk_attention
@@ -75,26 +76,12 @@ NP_DTYPES = [np.float16, np.float32]
 NBX_DTYPES = {np.float16: DType.float16, np.float32: DType.float32}
 
 
-def _torch_device() -> str:
-    if torch.cuda.is_available():
-        return "cuda:0"
-    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-        return "mps"
-    pytest.skip("torch sees no GPU accelerator on this host")
+#: the orders a sum is taken in, all in one dtype
+ORDERS = ("forward", "reversed", "split")
 
 
 def _on_nbx(arr: np.ndarray) -> Tensor:
     return Tensor.from_numpy(np.ascontiguousarray(arr)).to_device(0)
-
-
-def _on_torch(arr: np.ndarray) -> torch.Tensor:
-    return torch.from_numpy(np.ascontiguousarray(arr)).to(_torch_device())
-
-
-def _fp64(t: torch.Tensor) -> torch.Tensor:
-    """`t` in fp64 on the CPU, where every reference in fp64 is computed: Metal has no fp64, and the reference is then
-    the same one whatever the card."""
-    return t.detach().cpu().double()
 
 
 def _buffers(sizes):
@@ -113,119 +100,157 @@ def _with_native_bf16(flag: bool):
         dtype_policy.set_compute(**{f.name: getattr(before, f.name) for f in dataclasses.fields(before)})
 
 
-def _torch_split_k_matmul(a: torch.Tensor, b: torch.Tensor, chunks: int = 16) -> torch.Tensor:
-    """Alternative torch calculation order for matmul/bmm/mm: split inner dimension K into chunks and sum."""
-    K = a.shape[-1]
-    step = max(1, K // chunks)
-    acc = None
-    for s in range(0, K, step):
-        part = torch.matmul(a[..., s:s + step], b[..., s:s + step, :])
-        acc = part if acc is None else (acc + part)
-    return acc
+def _runs(count: int, order: str):
+    """The terms 0..count-1 in the order they are summed: one run, or 16 whose partial sums are then added."""
+    if order == "split":
+        step = max(1, count // 16)
+        return [range(s, min(s + step, count)) for s in range(0, count, step)]
+    return [range(count) if order == "forward" else range(count - 1, -1, -1)]
 
 
-def _torch_elem_matmul(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-    """Element-wise multiply and sum along K in torch on the same GPU and dtype."""
-    return (a.unsqueeze(-1) * b.unsqueeze(-3)).sum(dim=-2)
+def _accumulate(term, count: int, order: str):
+    """term(0) + ... + term(count - 1), one rounding an addition, in the dtype of the terms."""
+    total = None
+    for run in _runs(count, order):
+        part = None
+        for i in run:
+            part = term(i) if part is None else part + term(i)
+        total = part if total is None else total + part
+    return total
 
 
-def _assert_matches_torch_orders(
-    got_nbx: Tensor,
-    refs: list[torch.Tensor],
-    label: str,
-    *,
-    check_dtype: bool = True,
-):
-    """Compare nbxtensor output to torch refs[0] within torch's own max pairwise spread across equivalent orders."""
+def _sum(x: np.ndarray, order: str = "forward") -> np.ndarray:
+    """The sum over the last axis, which is kept."""
+    return _accumulate(lambda i: x[..., i:i + 1], x.shape[-1], order)
+
+
+def _product(a: np.ndarray, b: np.ndarray, dtype=np.float64, order: str = "forward") -> np.ndarray:
+    """a @ b, each product and each addition rounded to `dtype`."""
+    a, b = a.astype(dtype), b.astype(dtype)
+    return _accumulate(lambda k: a[..., k:k + 1] * b[..., k:k + 1, :], a.shape[-1], order)
+
+
+def _addmm(bias, a, b, beta, alpha, dtype=np.float64, order="forward"):
+    return dtype(beta) * bias.astype(dtype) + dtype(alpha) * _product(a, b, dtype, order)
+
+
+def _softmax(x: np.ndarray, order: str = "forward", through_log: bool = False) -> np.ndarray:
+    """Over the last axis, in x's dtype: exp(x) / sum exp(x), or exp(x - log sum exp(x))."""
+    top = x.max(axis=-1, keepdims=True)
+    e = np.exp(x - top)
+    if through_log:
+        return np.exp(x - (top + np.log(_sum(e, order))))
+    return e / _sum(e, order)
+
+
+def _attention(q, k, v, scale, mask=None, dtype=np.float64, order="forward", through_log=False, half_weights=False):
+    """softmax(scale * q @ k^T) @ v, the keys where `mask` is False left out; unrounded to the stored dtype."""
+    scores = _product(q, np.swapaxes(k, -2, -1), dtype, order) * dtype(scale)
+    if mask is not None:
+        scores = np.where(mask, scores, dtype(-np.inf))
+    weights = _softmax(scores, order, through_log)
+    if half_weights:
+        weights = weights.astype(np.float16)
+    return _product(weights, v, dtype, order)
+
+
+def _half_weights() -> bool:
+    """Whether this device rounds the attention weights to V's half before p @ V (`precision.attention_weights`)."""
+    return launch_keys.attention_weights_dtype(DType.float32, DType.float16) == DType.float16
+
+
+def _attention_orders(q, k, v, scale, mask=None):
+    orders = [_attention(q, k, v, scale, mask, np.float32, order) for order in ORDERS]
+    orders.append(_attention(q, k, v, scale, mask, np.float32, through_log=True))
+    if v.dtype == np.float16 and _half_weights():
+        orders.append(_attention(q, k, v, scale, mask, np.float32, half_weights=True))
+    return orders
+
+
+def _conv2d(x, w, b, stride=(1, 1), padding=(0, 0), dilation=(1, 1), groups=1, dtype=np.float64, order="forward"):
+    """The cross-correlation, each output the product of one window of x, laid flat, by its filter."""
+    (n, c, _, _), (out_c, per_group, kh, kw) = x.shape, w.shape
+    x = np.pad(x, ((0, 0), (0, 0), (padding[0],) * 2, (padding[1],) * 2))
+    starts = [np.arange(0, x.shape[2 + i] - dilation[i] * (size - 1), stride[i]) for i, size in enumerate((kh, kw))]
+    rows, cols = (starts[i][:, None] + dilation[i] * np.arange(size) for i, size in enumerate((kh, kw)))
+    windows = x[:, :, rows[:, None, :, None], cols[None, :, None, :]]  # n, c, out_h, out_w, kh, kw
+    out_h, out_w = windows.shape[2:4]
+    windows = windows.reshape(n, groups, c // groups, out_h * out_w, kh * kw).swapaxes(2, 3)
+    filters = w.reshape(groups, out_c // groups, per_group * kh * kw).swapaxes(1, 2)
+    out = _product(windows.reshape(n, groups, out_h * out_w, -1), filters, dtype, order)
+    out = out.swapaxes(2, 3).reshape(n, out_c, out_h, out_w)
+    return out if b is None else out + b.astype(dtype)[:, None, None]
+
+
+def _spread(answers) -> float:
+    """The widest disagreement between any two of them, at any element."""
+    return max(float(np.max(np.abs(x.astype(np.float64) - y.astype(np.float64))))
+               for x, y in itertools.combinations(answers, 2))
+
+
+def _assert_matches_orders(got_nbx: Tensor, exact: np.ndarray, orders: list[np.ndarray], label: str, np_dtype):
+    """`got` is `exact` (fp64) within half a step of `np_dtype`, where it is stored, plus what the equivalent
+    single-precision `orders` of the same formula disagree by, with each other and with `exact`."""
     got = got_nbx.contiguous().numpy()
-    arrs = [r.detach().cpu().numpy() for r in refs]
-    r0 = arrs[0]
-    assert got.shape == r0.shape, f"{label}: shape {got.shape} != torch {r0.shape}"
-    if check_dtype:
-        assert got.dtype == r0.dtype, f"{label}: dtype {got.dtype} != torch {r0.dtype}"
-    assert np.isfinite(got).all() == np.isfinite(r0).all(), (
-        f"{label}: finiteness mismatch (nbx finite={np.isfinite(got).all()}, torch finite={np.isfinite(r0).all()})"
-    )
-    finite = np.isfinite(r0)
-    if not finite.any():
-        assert np.array_equal(got, r0, equal_nan=True), f"{label}: non-finite values differ"
-        return
-    spread = 0.0
-    for i in range(len(arrs)):
-        ai = arrs[i][finite].astype(np.float64)
-        for j in range(i + 1, len(arrs)):
-            aj = arrs[j][finite].astype(np.float64)
-            spread = max(spread, float(np.max(np.abs(ai - aj))))
-    diff = float(np.max(np.abs(got[finite].astype(np.float64) - r0[finite].astype(np.float64))))
-    assert diff <= spread, (
-        f"{label}: max |nbxtensor - torch| = {diff:.6e} exceeds torch multi-order spread {spread:.6e} "
-        f"(dtype={got.dtype}, shape={got.shape})"
+    assert exact.dtype == np.float64 and {o.dtype.type for o in orders} == {np.float32}, f"{label}: a reference's dtype"
+    assert got.shape == exact.shape, f"{label}: shape {got.shape} != {exact.shape}"
+    assert got.dtype == np_dtype, f"{label}: dtype {got.dtype} != {np_dtype}"
+    assert np.isfinite(exact).all() and np.isfinite(got).all(), f"{label}: a value is not finite"
+    half_step = 0.5 * np.spacing(np.abs(exact).astype(np_dtype)).astype(np.float64)
+    bound = half_step + _spread([exact, *orders])
+    off = np.abs(got.astype(np.float64) - exact)
+    at = np.unravel_index(int(np.argmax(off - bound)), off.shape)
+    assert off[at] <= bound[at], (
+        f"{label}: |nbxtensor - exact| = {off[at]:.6e} exceeds half a step and the orders' spread, {bound[at]:.6e} "
+        f"(dtype={got.dtype}, shape={got.shape}, at={at})"
     )
 
 
-def _assert_matmul_matches_torch(
-    got_nbx: Tensor,
-    ref_torch: torch.Tensor,
-    a_torch: torch.Tensor,
-    b_torch: torch.Tensor,
-    label: str,
-    *,
-    bias: torch.Tensor | None = None,
-    alpha: float = 1.0,
-    beta: float = 1.0,
-):
-    """Compare a matrix product to torch.
+def _assert_matmul_matches(got_nbx: Tensor, a: np.ndarray, b: np.ndarray, label: str, *,
+                           bias: np.ndarray | None = None, alpha: float = 1.0, beta: float = 1.0,
+                           bias_after_store: bool = False):
+    """Compare beta * bias + alpha * a @ b, stored in the operands' dtype, to its value in fp64.
 
-    For float16 outputs, uses torch's own multi-order spread (whole vs reversed-K vs split-K).
+    For float16 outputs: half a step and the spread of the single-precision orders (`_assert_matches_orders`).
+    `bias_after_store`: the operation is a product stored in that dtype, then an addition (`linear`), one more order.
     For float32 outputs, uses Higham & Mary (2019, Theorem 2.4) probabilistic rounding bound evaluated in fp64:
     two independent IEEE-754 reduction orders of length K with unit roundoff u = eps / 2 differ by at most
     2 * sqrt(K) * u * |alpha| * (|A| @ |B|) = sqrt(K) * eps * |alpha| * (|A| @ |B|), plus 2 * eps for bias/store.
     """
-    got = got_nbx.contiguous().numpy()
-    r0 = ref_torch.detach().cpu().numpy()
-    assert got.shape == r0.shape, f"{label}: shape {got.shape} != torch {r0.shape}"
-    assert got.dtype == r0.dtype, f"{label}: dtype {got.dtype} != torch {r0.dtype}"
-    assert np.isfinite(got).all() == np.isfinite(r0).all(), (
-        f"{label}: finiteness mismatch (nbx finite={np.isfinite(got).all()}, torch finite={np.isfinite(r0).all()})"
-    )
-    if got.dtype == np.float16:
-        K = a_torch.shape[-1]
-        rev = torch.arange(K - 1, -1, -1, device=a_torch.device)
-        rev_prod = torch.matmul(a_torch[..., rev], b_torch[..., rev, :])
-        split_prod = _torch_split_k_matmul(a_torch, b_torch)
-        if bias is not None:
-            ref_rev = beta * bias + alpha * rev_prod
-            ref_split = beta * bias + alpha * split_prod
-        else:
-            ref_rev = alpha * rev_prod
-            ref_split = alpha * split_prod
-        _assert_matches_torch_orders(got_nbx, [ref_torch, ref_rev, ref_split], label)
+    held = np.zeros((), a.dtype) if bias is None else bias
+    exact = _addmm(held, a, b, beta, alpha)
+    if a.dtype == np.float16:
+        orders = [_addmm(held, a, b, beta, alpha, np.float32, order) for order in ORDERS]
+        if bias_after_store:
+            orders.append(beta * held.astype(np.float32)
+                          + (alpha * _product(a, b, np.float32)).astype(a.dtype).astype(np.float32))
+        _assert_matches_orders(got_nbx, exact, orders, label, np.float16)
         return
-    a64 = np.abs(a_torch.detach().cpu().numpy().astype(np.float64))
-    b64 = np.abs(b_torch.detach().cpu().numpy().astype(np.float64))
-    K = a64.shape[-1]
+    got, r0 = got_nbx.contiguous().numpy(), exact.astype(np.float32)
+    assert got.shape == r0.shape, f"{label}: shape {got.shape} != {r0.shape}"
+    assert got.dtype == r0.dtype, f"{label}: dtype {got.dtype} != {r0.dtype}"
+    assert np.isfinite(got).all() and np.isfinite(r0).all(), f"{label}: a value is not finite"
+    K = a.shape[-1]
     eps = float(np.finfo(got.dtype).eps)
-    cond = abs(alpha) * np.matmul(a64, b64)
+    cond = abs(alpha) * _product(np.abs(a), np.abs(b))
     bound = math.sqrt(K) * eps * cond + 2.0 * eps * np.abs(r0.astype(np.float64))
     if bias is not None:
-        bias64 = np.abs(bias.detach().cpu().numpy().astype(np.float64))
-        bound = bound + 2.0 * eps * abs(beta) * np.broadcast_to(bias64, r0.shape)
+        bound = bound + 2.0 * eps * abs(beta) * np.broadcast_to(np.abs(bias.astype(np.float64)), r0.shape)
     diff = np.abs(got.astype(np.float64) - r0.astype(np.float64))
     excess = diff - bound
     worst = int(np.argmax(excess))
     idx = np.unravel_index(worst, r0.shape)
     assert excess[idx] <= 0.0, (
-        f"{label}: |nbxtensor - torch| = {diff[idx]:.6e} exceeds Higham & Mary (2019) bound {bound[idx]:.6e} "
+        f"{label}: |nbxtensor - exact| = {diff[idx]:.6e} exceeds Higham & Mary (2019) bound {bound[idx]:.6e} "
         f"(K={K}, dtype={got.dtype}, shape={got.shape}, at={idx})"
     )
 
 
-def _assert_exact(got_nbx: Tensor, ref: torch.Tensor, label: str):
+def _assert_exact(got_nbx: Tensor, ref: np.ndarray, label: str):
     got = got_nbx.contiguous().numpy()
-    r1 = ref.detach().cpu().numpy()
-    assert got.shape == r1.shape, f"{label}: shape {got.shape} != torch {r1.shape}"
-    assert got.dtype == r1.dtype, f"{label}: dtype {got.dtype} != torch {r1.dtype}"
-    assert np.array_equal(got, r1, equal_nan=True), f"{label}: values differ from torch"
+    assert got.shape == ref.shape, f"{label}: shape {got.shape} != {ref.shape}"
+    assert got.dtype == ref.dtype, f"{label}: dtype {got.dtype} != {ref.dtype}"
+    assert np.array_equal(got, ref, equal_nan=True), f"{label}: values differ"
 
 
 def _attention_product_kernels(heads: int, tq: int, tk: int, d: int, np_dtype, forced_math: bool) -> set[str]:
@@ -257,27 +282,27 @@ def _kernel_launches(table) -> dict[str, int]:
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
 @pytest.mark.parametrize("case", ["transposed_split", "sliced_fold", "shifted_offset", "expanded_split", "transposed_unit_axis"])
 def test_pr226_strided_view_copies_nothing_and_matches_torch(np_dtype, case, counted_allocations):
-    """PR 226: Tensor.view on a permuted/shifted/expanded strided tensor returns a zero-copy view matching torch."""
+    """PR 226: Tensor.view on a permuted/shifted/expanded strided tensor returns a zero-copy view of the elements NumPy reads."""
     rng = np.random.default_rng(226)
     if case == "transposed_split":
         a = rng.standard_normal((6, 4, 10)).astype(np_dtype)
-        nx, tx = _on_nbx(a).transpose(0, 1), _on_torch(a).transpose(0, 1)
+        nx, tx = _on_nbx(a).transpose(0, 1), a.copy().swapaxes(0, 1)
         asked = (4, 6, 2, 5)
     elif case == "sliced_fold":
         a = rng.standard_normal((3, 8, 20)).astype(np_dtype)
-        nx, tx = _on_nbx(a)[:, :, :10], _on_torch(a)[:, :, :10]
+        nx, tx = _on_nbx(a)[:, :, :10], a.copy()[:, :, :10]
         asked = (24, 10)
     elif case == "shifted_offset":
         a = rng.standard_normal((5, 8, 20)).astype(np_dtype)
-        nx, tx = _on_nbx(a)[1:, 2:6, 4:14], _on_torch(a)[1:, 2:6, 4:14]
+        nx, tx = _on_nbx(a)[1:, 2:6, 4:14], a.copy()[1:, 2:6, 4:14]
         asked = (4, 4, 2, 5)
     elif case == "expanded_split":
         a = rng.standard_normal((3, 1, 20)).astype(np_dtype)
-        nx, tx = _on_nbx(a).expand(3, 7, 20), _on_torch(a).expand(3, 7, 20)
+        nx, tx = _on_nbx(a).expand(3, 7, 20), np.broadcast_to(a, (3, 7, 20))
         asked = (3, 7, 4, 5)
     else:
         a = rng.standard_normal((6, 10)).astype(np_dtype)
-        nx, tx = _on_nbx(a).t(), _on_torch(a).t()
+        nx, tx = _on_nbx(a).t(), a.copy().T
         asked = (10, 1, 6)
 
     assert not nx.is_contiguous()
@@ -285,12 +310,13 @@ def test_pr226_strided_view_copies_nothing_and_matches_torch(np_dtype, case, cou
     nv = nx.view(*asked)
     assert list(sizes) == [], f"PR 226 view allocated {sizes} instead of zero copies"
     assert nv.data_ptr() == nx.data_ptr()
-    tv = tx.view(*asked)
+    tv = tx.reshape(asked)
+    assert np.shares_memory(tv, tx)
     _assert_exact(nv, tv, f"pr226_view_{case}_{np_dtype.__name__}")
 
     if case != "expanded_split":
         nv[0].fill_(3.0)
-        tv[0].fill_(3.0)
+        tv[0] = 3.0
         _assert_exact(nx, tx, f"pr226_view_write_{case}_{np_dtype.__name__}")
 
 
@@ -329,25 +355,12 @@ def test_pr226_batched_product_by_one_matrix_lays_once_and_matches_torch(np_dtyp
         f"PR 226 {op_name}: allocated full batched copy {full_batch_w_bytes} bytes in {bufs}"
     )
 
-    tx = _on_torch(x_np)
-    tw = _on_torch(w_np)
-    tbias = _on_torch(bias_np)
-    rev = torch.arange(K - 1, -1, -1, device=tx.device)
-
-    if op_name in ("matmul_turned", "linear"):
-        _assert_matmul_matches_torch(got, torch.matmul(tx, tw), tx, tw, f"pr226_{op_name}_{np_dtype.__name__}")
-    elif op_name == "bmm_spread":
-        tw_b = tw.unsqueeze(0).expand(B, K, N)
-        _assert_matmul_matches_torch(got, torch.bmm(tx, tw_b), tx, tw_b, f"pr226_{op_name}_{np_dtype.__name__}")
+    wide = np.float32 if op_name == "baddbmm_spread" and got.nbx_dtype == DType.float32 else np_dtype
+    label = f"pr226_{op_name}_{np_dtype.__name__}"
+    if op_name == "baddbmm_spread":
+        _assert_matmul_matches(got, x_np.astype(wide), w_np.astype(wide), label, bias=bias_np.astype(wide))
     else:
-        tw_b = tw.unsqueeze(0).expand(B, K, N)
-        if got.nbx_dtype == DType.float32 and np_dtype == np.float16:
-            tb_r, tx_r, tw_r = tbias.float(), tx.float(), tw_b.float()
-        else:
-            tb_r, tx_r, tw_r = tbias, tx, tw_b
-        _assert_matmul_matches_torch(
-            got, torch.baddbmm(tb_r, tx_r, tw_r), tx_r, tw_r, f"pr226_{op_name}_{np_dtype.__name__}", bias=tb_r
-        )
+        _assert_matmul_matches(got, x_np, w_np, label)
 
 
 # ===================================================================================================
@@ -355,45 +368,61 @@ def test_pr226_batched_product_by_one_matrix_lays_once_and_matches_torch(np_dtyp
 # ===================================================================================================
 
 UNARY_EXACT = {
-    "relu": (NF.relu, torch.nn.functional.relu),
-    "abs": (nbxtensor.abs, torch.abs),
-    "neg": (nbxtensor.neg, torch.neg),
-    "floor": (nbxtensor.floor, torch.floor),
-    "ceil": (nbxtensor.ceil, torch.ceil),
-    "round": (nbxtensor.round, torch.round),
-    "trunc": (nbxtensor.trunc, torch.trunc),
-    "clamp": (lambda x: nbxtensor.clamp(x, -0.5, 0.25), lambda x: torch.clamp(x, -0.5, 0.25)),
-    "threshold": (lambda x: NF.threshold(x, 0.1, -3.0), lambda x: torch.nn.functional.threshold(x, 0.1, -3.0)),
+    "relu": (NF.relu, lambda x: np.maximum(x, 0)),
+    "abs": (nbxtensor.abs, np.abs),
+    "neg": (nbxtensor.neg, np.negative),
+    "floor": (nbxtensor.floor, np.floor),
+    "ceil": (nbxtensor.ceil, np.ceil),
+    "round": (nbxtensor.round, np.rint),
+    "trunc": (nbxtensor.trunc, np.trunc),
+    "clamp": (lambda x: nbxtensor.clamp(x, -0.5, 0.25), lambda x: np.clip(x, -0.5, 0.25)),
+    "threshold": (lambda x: NF.threshold(x, 0.1, -3.0),
+                  lambda x: np.where(x > x.dtype.type(0.1), x, x.dtype.type(-3.0))),
 }
 
-# (nbx_fn, torch_order1, torch_order2_equivalent_formula)
+
+def _each(fn):
+    """`fn` of Python's floats over an array, rounded once to the array's dtype."""
+    return lambda x: np.array([fn(v) for v in x.ravel().tolist()], np.float64).reshape(x.shape).astype(x.dtype)
+
+
+_erf, _erfc = _each(math.erf), _each(math.erfc)
+
+
+def _gelu(x):
+    return 0.5 * x * (1.0 + _erf(x / math.sqrt(2.0)))
+
+
+def _gelu_tanh(x):
+    return 0.5 * x * (1.0 + np.tanh(math.sqrt(2.0 / math.pi) * (x + 0.044715 * x * x * x)))
+
+
+def _silu(x):
+    return x / (1.0 + np.exp(-x))
+
+
+# (nbx_fn, formula, equivalent formula): each formula computes in the dtype of its operand
 UNARY_FLOAT = {
-    "gelu": (NF.gelu, torch.nn.functional.gelu,
-             lambda x: 0.5 * x * (1.0 + torch.erf(x / math.sqrt(2.0)))),
-    "gelu_tanh": (lambda x: NF.gelu(x, approximate="tanh"),
-                  lambda x: torch.nn.functional.gelu(x, approximate="tanh"),
-                  lambda x: 0.5 * x * (1.0 + (1.0 - 2.0 / (torch.exp(2.0 * math.sqrt(2.0 / math.pi) * (x + 0.044715 * x * x * x)) + 1.0)))),
-    "silu": (NF.silu, torch.nn.functional.silu, lambda x: x * torch.sigmoid(x)),
-    "exp": (nbxtensor.exp, torch.exp, lambda x: torch.exp2(x * math.log2(math.e))),
-    "exp2": (nbxtensor.exp2, torch.exp2, lambda x: torch.exp(x * math.log(2.0))),
-    "sqrt": (nbxtensor.sqrt, torch.sqrt, lambda x: x * torch.rsqrt(x)),
-    "rsqrt": (nbxtensor.rsqrt, torch.rsqrt, lambda x: 1.0 / torch.sqrt(x)),
-    "log": (nbxtensor.log, torch.log, lambda x: torch.log2(x) * math.log(2.0)),
-    "reciprocal": (nbxtensor.reciprocal, torch.reciprocal, lambda x: torch.sign(x) * torch.exp(-torch.log(torch.abs(x)))),
-    "erf": (nbxtensor.erf, torch.erf, lambda x: 1.0 - torch.erfc(x)),
-    "tan": (nbxtensor.tan, torch.tan, lambda x: torch.sin(x) / torch.cos(x)),
-    "softplus": (lambda x: NF.softplus(x, beta=2.0),
-                 lambda x: torch.nn.functional.softplus(x, beta=2.0),
-                 lambda x: torch.log1p(torch.exp(2.0 * x)) / 2.0),
-    "leaky_relu": (lambda x: NF.leaky_relu(x, negative_slope=0.2),
-                   lambda x: torch.nn.functional.leaky_relu(x, negative_slope=0.2),
-                   lambda x: torch.where(x > 0, x, x * 0.2)),
-    "elu": (lambda x: NF.elu(x, alpha=0.7),
-            lambda x: torch.nn.functional.elu(x, alpha=0.7),
-            lambda x: torch.where(x > 0, x, 0.7 * (torch.exp2(x * math.log2(math.e)) - 1.0))),
-    "celu": (lambda x: NF.celu(x, alpha=0.7),
-             lambda x: torch.nn.functional.celu(x, alpha=0.7),
-             lambda x: torch.clamp(x, min=0.0) + torch.clamp(0.7 * (torch.exp(x / 0.7) - 1.0), max=0.0)),
+    "gelu": (NF.gelu, _gelu, lambda x: 0.5 * x * _erfc(-x / math.sqrt(2.0))),
+    "gelu_tanh": (lambda x: NF.gelu(x, approximate="tanh"), _gelu_tanh,
+                  lambda x: 0.5 * x * (1.0 + (1.0 - 2.0 / (np.exp(2.0 * math.sqrt(2.0 / math.pi) * (x + 0.044715 * x * x * x)) + 1.0)))),
+    "silu": (NF.silu, _silu, lambda x: x * (np.exp(x) / (1.0 + np.exp(x)))),
+    "exp": (nbxtensor.exp, np.exp, lambda x: np.exp2(x * math.log2(math.e))),
+    "exp2": (nbxtensor.exp2, np.exp2, lambda x: np.exp(x * math.log(2.0))),
+    "sqrt": (nbxtensor.sqrt, np.sqrt, lambda x: x * (1.0 / np.sqrt(x))),
+    "rsqrt": (nbxtensor.rsqrt, lambda x: 1.0 / np.sqrt(x), lambda x: np.sqrt(1.0 / x)),
+    "log": (nbxtensor.log, np.log, lambda x: np.log2(x) * math.log(2.0)),
+    "reciprocal": (nbxtensor.reciprocal, lambda x: 1.0 / x, lambda x: np.sign(x) * np.exp(-np.log(np.abs(x)))),
+    "erf": (nbxtensor.erf, _erf, lambda x: 1.0 - _erfc(x)),
+    "tan": (nbxtensor.tan, np.tan, lambda x: np.sin(x) / np.cos(x)),
+    "softplus": (lambda x: NF.softplus(x, beta=2.0), lambda x: np.log1p(np.exp(2.0 * x)) / 2.0,
+                 lambda x: np.logaddexp(x.dtype.type(0.0), 2.0 * x) / 2.0),
+    "leaky_relu": (lambda x: NF.leaky_relu(x, negative_slope=0.2), lambda x: np.where(x > 0, x, x * 0.2),
+                   lambda x: np.maximum(x, 0.0) + 0.2 * np.minimum(x, 0.0)),
+    "elu": (lambda x: NF.elu(x, alpha=0.7), lambda x: np.where(x > 0, x, 0.7 * np.expm1(x)),
+            lambda x: np.where(x > 0, x, 0.7 * (np.exp2(x * math.log2(math.e)) - 1.0))),
+    "celu": (lambda x: NF.celu(x, alpha=0.7), lambda x: np.where(x > 0, x, 0.7 * np.expm1(x / 0.7)),
+             lambda x: np.maximum(x, 0.0) + np.minimum(0.7 * (np.exp(x / 0.7) - 1.0), 0.0)),
 }
 
 
@@ -401,7 +430,7 @@ UNARY_FLOAT = {
 @pytest.mark.parametrize("name", sorted(UNARY_EXACT))
 def test_pr221_permuted_unary_exact_copies_nothing_and_matches_torch(np_dtype, name, counted_allocations):
     """PR 221: exact unary op reads permuted input where it lies (1 alloc = output, same strides)."""
-    nbx_fn, torch_fn = UNARY_EXACT[name]
+    nbx_fn, formula = UNARY_EXACT[name]
     rng = np.random.default_rng(221)
     host = rng.standard_normal((3, 17, 5, 31)).astype(np_dtype)
     nx = _on_nbx(host).permute(0, 2, 3, 1)
@@ -411,15 +440,14 @@ def test_pr221_permuted_unary_exact_copies_nothing_and_matches_torch(np_dtype, n
     out = nbx_fn(nx)
     assert len(sizes) == 1, f"PR 221 {name}: expected 1 allocation (output only), got {sizes}"
     assert tuple(out.stride()) == tuple(nx.stride())
-    tx = _on_torch(host).permute(0, 2, 3, 1)
-    _assert_exact(out, torch_fn(tx), f"pr221_{name}_{np_dtype.__name__}")
+    _assert_exact(out, formula(host.transpose(0, 2, 3, 1)), f"pr221_{name}_{np_dtype.__name__}")
 
 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
 @pytest.mark.parametrize("name", sorted(UNARY_FLOAT))
 def test_pr221_permuted_unary_float_copies_nothing_and_matches_torch(np_dtype, name, counted_allocations, request):
-    """PR 221: floating unary op reads permuted input where it lies and matches torch within torch's equivalent-order spread."""
-    nbx_fn, torch_fn1, torch_fn2 = UNARY_FLOAT[name]
+    """PR 221: floating unary op reads permuted input where it lies and matches its formula within the equivalent orders' spread."""
+    nbx_fn, formula, equivalent = UNARY_FLOAT[name]
     rng = np.random.default_rng(2211)
     if name in ("sqrt", "rsqrt", "log"):
         host = (np.abs(rng.standard_normal((3, 17, 5, 31))) + 0.25).astype(np_dtype)
@@ -439,43 +467,41 @@ def test_pr221_permuted_unary_float_copies_nothing_and_matches_torch(np_dtype, n
     assert len(sizes) == 1, f"PR 221 {name}: expected 1 allocation (output only), got {sizes}"
     assert tuple(out.stride()) == tuple(nx.stride())
 
-    if name in ("erf", "gelu") and np_dtype is np.float32 and _torch_device() == "mps":
-        # the Metal code generator writes `tl.math.erf` as Abramowitz-Stegun 7.1.26, 1.5e-7 ABSOLUTE: far from the last
-        # bit of a small fp32 value. The cure is in the compiler; strict, so its arrival turns this cell red.
+    if name == "gelu" and np_dtype is np.float32 and gpu_backend() == "metal":
+        # the Metal code generator writes `tl.math.erf`, which gelu calls, as Abramowitz-Stegun 7.1.26, 1.5e-7 ABSOLUTE:
+        # far from the last bit of a small fp32 value. Strict, so its cure turns this cell red. `nbxtensor.erf` has its
+        # own fp32 polynomial (`ops/erf.py`) and owes the bound here too.
         request.node.add_marker(pytest.mark.xfail(strict=True, raises=AssertionError,
                                                   reason="Metal's erf helper is 1.5e-7 absolute in fp32"))
-    tx = _on_torch(host).permute(0, 2, 3, 1)
-    refs = [torch_fn1(tx), torch_fn2(tx), torch_fn1(_fp64(tx)).to(tx.dtype)]
+    x = host.transpose(0, 2, 3, 1)
+    exact, single = formula(x.astype(np.float64)), x.astype(np.float32)
+    orders = [formula(single), equivalent(single)]
     if name == "gelu_tanh":
         # gelu_tanh(x) = 0.5 * x * (1 + tanh(z)), |d(tanh)/dz| = sech^2(z) <= 1.
-        # Comparing CUDA tanhf (torch) vs exp2-based tanh (Triton) over 4 elementary ops gives
-        # element-wise IEEE-754 error <= max(torch_spread, 4 * eps * |ref|) (no constant floor).
+        # Comparing the fp64 tanh to an exp2-based tanh (Triton) over 4 elementary ops gives
+        # element-wise IEEE-754 error <= max(spread of the orders, 4 * eps * |ref|) (no constant floor).
         got_np = out.contiguous().numpy()
-        r0_np = refs[0].detach().cpu().numpy()
+        refs = [ref.astype(np_dtype) for ref in (exact, *orders)]
+        r0_np, spread = refs[0], _spread(refs)
         assert got_np.shape == r0_np.shape and got_np.dtype == r0_np.dtype
-        spread = max(
-            float(np.max(np.abs(refs[i].detach().cpu().numpy().astype(np.float64)
-                                - refs[j].detach().cpu().numpy().astype(np.float64))))
-            for i in range(len(refs)) for j in range(i + 1, len(refs))
-        )
         eps = float(np.finfo(got_np.dtype).eps)
         bound = np.maximum(spread, 4.0 * eps * np.abs(r0_np.astype(np.float64)))
         diff = np.abs(got_np.astype(np.float64) - r0_np.astype(np.float64))
         assert np.all(diff <= bound), f"pr221_gelu_tanh_{np_dtype.__name__}: max diff {diff.max():.6e} > bound"
     elif name == "softplus" and np_dtype is np.float32:
-        # torch's orders share one log1p and agree with each other on its error: their spread says nothing of another
+        # the two orders share one log1p and agree with each other on its error: their spread says nothing of another
         # exp. The bound is the published accuracy of the steps, the loosest backend's (Metal Shading Language
         # Specification, tables 8.1 and 8.2), z = beta x: exp 3 + floor(2 |z|) ulp, reaching the result
         # times sigmoid(z) / log1p(exp(z)) <= 1; log1p 4 ulp; the division by beta 2.5 ulp.
         beta = 2.0  # UNARY_FLOAT's
-        z = beta * _fp64(tx).numpy()
-        got_np, exact = out.contiguous().numpy(), np.log1p(np.exp(z)) / beta
+        z = beta * x.astype(np.float64)
+        got_np = out.contiguous().numpy()
         assert got_np.shape == exact.shape and got_np.dtype == np_dtype
         ulps = np.abs(got_np.astype(np.float64) - exact) / (float(np.finfo(np_dtype).eps) * exact)
         bound = (3.0 + np.floor(2.0 * np.abs(z))) / (1.0 + np.exp(-z)) / (beta * exact) + 4.0 + 2.5
         assert np.all(ulps <= bound), f"pr221_softplus_float32: {(ulps / bound).max():.2f} of the bound"
     else:
-        _assert_matches_torch_orders(out, refs, f"pr221_{name}_{np_dtype.__name__}")
+        _assert_matches_orders(out, exact, orders, f"pr221_{name}_{np_dtype.__name__}", np_dtype)
 
 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
@@ -486,14 +512,13 @@ def test_pr221_permuted_reduction_turns_once_and_matches_torch(np_dtype, name, c
     if name in ("any", "all"):
         host = (rng.random((4, 16, 12)) > (0.9 if name == "any" else 0.1)).astype(np.bool_)
         nx = _on_nbx(host).permute(0, 2, 1)
-        tx = _on_torch(host).permute(0, 2, 1)
-        fn_n, fn_t = getattr(nbxtensor, name), getattr(torch, name)
+        fn_n = getattr(nbxtensor, name)
         fn_n(nx, dim=1)
         sizes = counted_allocations()
         out = fn_n(nx, dim=1)
         input_copies = [s for s in _buffers(sizes) if s >= host.nbytes]
         assert len(input_copies) <= 1, f"PR 221 {name}: copied input more than once: {sizes}"
-        _assert_exact(out, fn_t(tx, dim=1), f"pr221_{name}")
+        _assert_exact(out, getattr(np, name)(host, axis=2), f"pr221_{name}")
         return
 
     if name == "prod":
@@ -501,53 +526,48 @@ def test_pr221_permuted_reduction_turns_once_and_matches_torch(np_dtype, name, c
     else:
         host = rng.standard_normal((4, 16, 12)).astype(np_dtype)
     nx = _on_nbx(host).permute(0, 2, 1)
-    tx = _on_torch(host).permute(0, 2, 1)
-    fn_n, fn_t = getattr(nbxtensor, name), getattr(torch, name)
+    fn_n = getattr(nbxtensor, name)
     fn_n(nx, dim=1)
     sizes = counted_allocations()
     out = fn_n(nx, dim=1)
     input_copies = [s for s in _buffers(sizes) if s >= host.nbytes]
     assert len(input_copies) <= 1, f"PR 221 {name}: copied input more than once: {sizes}"
-    refs = [fn_t(tx, dim=1), fn_t(torch.flip(tx, dims=[1]), dim=1)]
-    if name in ("std", "var"):
-        # Equivalent two-pass, one-pass, and Bessel-scaled variance formulas in torch on same GPU and dtype
-        mean = tx.mean(dim=1, keepdim=True)
-        var_alt = ((tx - mean) ** 2).sum(dim=1) / (tx.shape[1] - 1)
-        var_onepass = ((tx ** 2).sum(dim=1) - (tx.sum(dim=1) ** 2) / tx.shape[1]) / (tx.shape[1] - 1)
-        var_bessel = ((tx - mean) ** 2).mean(dim=1) * (tx.shape[1] / (tx.shape[1] - 1))
-        refs.append(torch.sqrt(var_alt) if name == "std" else var_alt)
-        refs.append(torch.sqrt(var_onepass.clamp(min=0.0)) if name == "std" else var_onepass)
-        refs.append(torch.sqrt(var_bessel) if name == "std" else var_bessel)
+    wide, single, n = host.astype(np.float64), host.astype(np.float32), host.shape[2]
+    if name == "prod":
+        exact = np.prod(wide, axis=2)
+        orders = [functools.reduce(np.multiply, np.moveaxis(x, 2, 0)) for x in (single, single[..., ::-1])]
+    else:
+        # Equivalent two-pass (either way round), one-pass, and Bessel-scaled variance formulas in single precision
+        exact = wide.var(axis=2, ddof=1)
+        off_mean = single - _sum(single) / n
+        orders = [_sum(off_mean ** 2) / (n - 1), _sum(off_mean ** 2, "reversed") / (n - 1),
+                  (_sum(single ** 2) - _sum(single) ** 2 / n) / (n - 1), _sum(off_mean ** 2) / n * (n / (n - 1))]
+        orders = [np.maximum(order[..., 0], 0.0) for order in orders]
+        if name == "std":
+            exact, orders = np.sqrt(exact), [np.sqrt(order) for order in orders]
     if name == "std":
         # std = sqrt(var) over L elements: Higham & Mary (2019) gives |d(var)| <= sqrt(L) * eps * var,
         # and |d(sqrt(v))/dv| = 1 / (2 * sqrt(v)), so |d(std)| <= (sqrt(L) / 2 + 1) * eps * |std| (no constant floor).
         got_np = out.contiguous().numpy()
-        r0_np = refs[0].detach().cpu().numpy()
+        refs = [ref.astype(np_dtype) for ref in (exact, *orders)]
+        r0_np, spread = refs[0], _spread(refs)
         assert got_np.shape == r0_np.shape and got_np.dtype == r0_np.dtype
-        spread = max(
-            float(np.max(np.abs(refs[i].detach().cpu().numpy().astype(np.float64)
-                                - refs[j].detach().cpu().numpy().astype(np.float64))))
-            for i in range(len(refs)) for j in range(i + 1, len(refs))
-        )
         eps = float(np.finfo(got_np.dtype).eps)
-        bound = np.maximum(spread, (math.sqrt(tx.shape[1]) / 2.0 + 1.0) * eps * np.abs(r0_np.astype(np.float64)))
+        bound = np.maximum(spread, (math.sqrt(n) / 2.0 + 1.0) * eps * np.abs(r0_np.astype(np.float64)))
         diff = np.abs(got_np.astype(np.float64) - r0_np.astype(np.float64))
         assert np.all(diff <= bound), f"pr221_std_{np_dtype.__name__}: max diff {diff.max():.6e} > bound"
     elif np_dtype == np.float32:
-        # Against the exact value, not torch's own spread: torch multiplies its flipped order to the same bits, so that
-        # spread says nothing. A product of n rounds n - 1 times and a variance n + 3 (two passes, a division): at most
-        # half an eps each. Measured on an M4 Pro over 24 draws, in ulps: product 3.73 at most here and 3.79 in torch,
-        # variance 3.59 here and 3.06 in torch. Torch's own answer is held to the same bound.
-        n = host.shape[2]
-        wide = host.astype(np.float64)
-        exact = np.prod(wide, axis=2) if name == "prod" else wide.var(axis=2, ddof=1)
+        # Against the exact value, not the orders' spread: a product in flipped order may round to the same bits, and that
+        # spread then says nothing. A product of n rounds n - 1 times and a variance n + 3 (two passes, a division): at
+        # most half an eps each. Measured on an M4 Pro over 24 draws, in ulps: product 3.73 at most, variance 3.59. The
+        # single-precision order written above is held to the same bound.
         bound = (n - 1 if name == "prod" else n + 3) * 0.5 * float(np.finfo(np.float32).eps) * np.abs(exact)
-        for who, got_np in (("nbxtensor", out.contiguous().numpy()), ("torch", refs[0].detach().cpu().numpy())):
+        for who, got_np in (("nbxtensor", out.contiguous().numpy()), ("the plain order", orders[0])):
             assert got_np.shape == exact.shape and got_np.dtype == np.float32, (who, got_np.shape, got_np.dtype)
             off = np.abs(got_np.astype(np.float64) - exact)
             assert np.all(off <= bound), f"pr221_{name}: {who} is {np.max(off / bound):.2f} times the bound"
     else:
-        _assert_matches_torch_orders(out, refs, f"pr221_{name}_{np_dtype.__name__}")
+        _assert_matches_orders(out, exact, orders, f"pr221_{name}_{np_dtype.__name__}", np_dtype)
 
 
 # ===================================================================================================
@@ -578,14 +598,13 @@ def test_pr229_batched_product_stretched_with_size1_axes_matches_torch(np_dtype,
     if full_b_bytes != B * M * N * itemsize:
         assert full_b_bytes not in _buffers(sizes), f"PR 229: copied stretched B ({full_b_bytes}B) in {sizes}"
 
-    ta = _on_torch(a_np).expand(B, M, K)
-    tb = _on_torch(b_np).expand(B, K, N)
-    if got.nbx_dtype == DType.float32 and np_dtype == np.float16:
-        ta, tb = ta.float(), tb.float()
+    wide = np.float32 if got.nbx_dtype == DType.float32 else np_dtype
+    a, b = a_np.astype(wide), np.broadcast_to(b_np, (B, K, N)).astype(wide)
+    label = f"pr229_bmm_{dims}_{np_dtype.__name__}"
     if K > 1:
-        _assert_matmul_matches_torch(got, torch.bmm(ta, tb), ta, tb, f"pr229_bmm_{dims}_{np_dtype.__name__}")
+        _assert_matmul_matches(got, a, b, label)
     else:
-        _assert_exact(got, torch.bmm(ta, tb), f"pr229_bmm_{dims}_{np_dtype.__name__}")
+        _assert_exact(got, _product(a, b).astype(wide), label)  # one product a value: rounded once
 
 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
@@ -614,29 +633,17 @@ def test_pr231_mm_and_addmm_with_size1_stride0_axes_match_torch(np_dtype, dims, 
         assert a_np.nbytes not in _buffers(sizes) or a_np.nbytes == M * N * 4
     got_addmm = nbxtensor.addmm(nbias, na, nb, beta=0.5, alpha=1.5, contract_half=ch)
 
-    ta = _on_torch(a_np).expand(M, K)
-    tb = _on_torch(b_np).expand(K, N)
-    tbias = _on_torch(bias_np)
-
-    if got_mm.nbx_dtype == DType.float32 and np_dtype == np.float16:
-        ta_r, tb_r, tbias_r = ta.float(), tb.float(), tbias.float()
-    else:
-        ta_r, tb_r, tbias_r = ta, tb, tbias
-
+    wide = np.float32 if got_mm.nbx_dtype == DType.float32 else np_dtype
+    a, b, bias = a_np.astype(wide), b_np.astype(wide), bias_np.astype(wide)
+    label = f"{dims}_{np_dtype.__name__}"
     if K > 1:
-        _assert_matmul_matches_torch(got_mm, torch.mm(ta_r, tb_r), ta_r, tb_r, f"pr231_mm_{dims}_{np_dtype.__name__}")
-        _assert_matmul_matches_torch(
-            got_addmm, torch.addmm(tbias_r, ta_r, tb_r, beta=0.5, alpha=1.5), ta_r, tb_r,
-            f"pr231_addmm_{dims}_{np_dtype.__name__}", bias=tbias_r, alpha=1.5, beta=0.5,
-        )
+        _assert_matmul_matches(got_mm, a, b, f"pr231_mm_{label}")
+        _assert_matmul_matches(got_addmm, a, b, f"pr231_addmm_{label}", bias=bias, alpha=1.5, beta=0.5)
     else:
-        _assert_exact(got_mm, torch.mm(ta_r, tb_r), f"pr231_mm_{dims}_{np_dtype.__name__}")
-        refs_addmm = [
-            torch.addmm(tbias_r, ta_r, tb_r, beta=0.5, alpha=1.5),
-            torch.addmm(_fp64(tbias_r), _fp64(ta_r), _fp64(tb_r), beta=0.5, alpha=1.5).to(tbias_r.dtype),
-            0.5 * tbias_r + 1.5 * torch.mm(ta_r, tb_r),
-        ]
-        _assert_matches_torch_orders(got_addmm, refs_addmm, f"pr231_addmm_{dims}_{np_dtype.__name__}")
+        _assert_exact(got_mm, _product(a, b).astype(wide), f"pr231_mm_{label}")  # one product a value: rounded once
+        single = [x.astype(np.float32) for x in (a, b, bias)]
+        orders = [_addmm(bias, a, b, 0.5, 1.5, np.float32), 0.5 * single[2] + (1.5 * single[0]) * single[1]]
+        _assert_matches_orders(got_addmm, _addmm(bias, a, b, 0.5, 1.5), orders, f"pr231_addmm_{label}", wide)
 
 
 # ===================================================================================================
@@ -646,7 +653,7 @@ def test_pr231_mm_and_addmm_with_size1_stride0_axes_match_torch(np_dtype, dims, 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
 @pytest.mark.parametrize("cut_kind", ["width_one_row", "width_multi_row", "height"])
 def test_pr230_cut_convolution_matches_torch(np_dtype, cut_kind):
-    """PR 230: conv2d cut in width (and height) with stride=2, pad=1, dilation=2, groups=2, bias matches torch."""
+    """PR 230: conv2d cut in width (and height) with stride=2, pad=1, dilation=2, groups=2, bias matches its windows' products."""
     ch = np_dtype == np.float16
     itemsize = np.dtype(np_dtype).itemsize
     rng = np.random.default_rng(230)
@@ -693,23 +700,9 @@ def test_pr230_cut_convolution_matches_torch(np_dtype, cut_kind):
     finally:
         tiling_policy.set_tiling(None)
 
-    tx, tw, tb = _on_torch(x_np), _on_torch(w_np), _on_torch(b_np)
-    ref1 = torch.nn.functional.conv2d(tx, tw, tb, stride=stride, padding=padding, dilation=dilation, groups=groups)
-    c_per_g = in_c // groups
-    perm_x = torch.cat([torch.arange((g + 1) * c_per_g - 1, g * c_per_g - 1, -1, device=tx.device) for g in range(groups)])
-    perm_w = torch.arange(c_per_g - 1, -1, -1, device=tw.device)
-    ref2 = torch.nn.functional.conv2d(
-        tx[:, perm_x], tw[:, perm_w], tb, stride=stride, padding=padding, dilation=dilation, groups=groups
-    )
-    # Split input channels in half per group as a third torch calculation order
-    half = c_per_g // 2
-    x_a = torch.cat([tx[:, g * c_per_g:g * c_per_g + half] for g in range(groups)], dim=1)
-    x_b = torch.cat([tx[:, g * c_per_g + half:(g + 1) * c_per_g] for g in range(groups)], dim=1)
-    ref3 = (
-        torch.nn.functional.conv2d(x_a, tw[:, :half], None, stride=stride, padding=padding, dilation=dilation, groups=groups)
-        + torch.nn.functional.conv2d(x_b, tw[:, half:], tb, stride=stride, padding=padding, dilation=dilation, groups=groups)
-    )
-    _assert_matches_torch_orders(got, [ref1, ref2, ref3], f"pr230_{cut_kind}_{np_dtype.__name__}")
+    exact, *orders = (_conv2d(x_np, w_np, b_np, stride, padding, dilation, groups, dtype, order)
+                      for dtype, order in ((np.float64, "forward"), *((np.float32, order) for order in ORDERS)))
+    _assert_matches_orders(got, exact, orders, f"pr230_{cut_kind}_{np_dtype.__name__}", np_dtype)
 
 
 # ===================================================================================================
@@ -718,7 +711,7 @@ def test_pr230_cut_convolution_matches_torch(np_dtype, cut_kind):
 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
 def test_pr201_pr205_full_argument_list_vs_short_list_matches_torch(np_dtype):
-    """PR 201 & 205: op-table handlers accept full ATen positional argument lists and match short list and torch."""
+    """PR 201 & 205: op-table handlers accept full ATen positional argument lists and match short list and formula."""
     rng = np.random.default_rng(201205)
     ch = np_dtype == np.float16
 
@@ -731,45 +724,32 @@ def test_pr201_pr205_full_argument_list_vs_short_list_matches_torch(np_dtype):
     full_conv = conv_op(nx_c, nw_c, nb_c, [1, 1], [1, 1], [1, 1], 2, contract_half=ch)
     short_conv = nbxtensor.conv2d(nx_c, nw_c, nb_c, stride=1, padding=1, dilation=1, groups=2, contract_half=ch)
     assert full_conv.numpy().tobytes() == short_conv.numpy().tobytes()
-    tx_c, tw_c, tb_c = _on_torch(x_c), _on_torch(w_c), _on_torch(b_c)
-    ref1 = torch.nn.functional.conv2d(tx_c, tw_c, tb_c, stride=1, padding=1, dilation=1, groups=2)
-    perm_x = torch.tensor([3, 2, 1, 0, 7, 6, 5, 4], device=tx_c.device)
-    perm_w = torch.tensor([3, 2, 1, 0], device=tw_c.device)
-    ref2 = torch.nn.functional.conv2d(tx_c[:, perm_x], tw_c[:, perm_w], tb_c, stride=1, padding=1, dilation=1, groups=2)
-    x_a = torch.cat([tx_c[:, 0:2], tx_c[:, 4:6]], dim=1)
-    x_b = torch.cat([tx_c[:, 2:4], tx_c[:, 6:8]], dim=1)
-    ref3 = (
-        torch.nn.functional.conv2d(x_a, tw_c[:, :2], None, stride=1, padding=1, dilation=1, groups=2)
-        + torch.nn.functional.conv2d(x_b, tw_c[:, 2:], tb_c, stride=1, padding=1, dilation=1, groups=2)
-    )
-    _assert_matches_torch_orders(full_conv, [ref1, ref2, ref3], f"pr201_conv2d_{np_dtype.__name__}")
+    exact, *orders = (_conv2d(x_c, w_c, b_c, padding=(1, 1), groups=2, dtype=dtype, order=order)
+                      for dtype, order in ((np.float64, "forward"), *((np.float32, order) for order in ORDERS)))
+    _assert_matches_orders(full_conv, exact, orders, f"pr201_conv2d_{np_dtype.__name__}", np_dtype)
 
     # 2. softmax with full ATen args (x, dim, dtype) -> dtype=float32 (PR 201)
     x_s = (rng.standard_normal((4, 32)) * 0.5).astype(np_dtype)
-    nx_s, tx_s = _on_nbx(x_s), _on_torch(x_s)
+    nx_s = _on_nbx(x_s)
     full_sm = resolve_op("softmax")(nx_s, -1, DType.float32)
     short_sm = NF.softmax(nx_s, dim=-1, dtype=DType.float32)
     assert full_sm.nbx_dtype == DType.float32
     assert full_sm.numpy().tobytes() == short_sm.numpy().tobytes()
-    ref1_sm = torch.nn.functional.softmax(tx_s, dim=-1, dtype=torch.float32)
-    ref2_sm = torch.flip(torch.nn.functional.softmax(torch.flip(tx_s, dims=[-1]), dim=-1, dtype=torch.float32), dims=[-1])
-    xf = tx_s.float()
-    ex = torch.exp(xf - xf.max(dim=-1, keepdim=True).values)
-    ref3_sm = ex / ex.sum(dim=-1, keepdim=True)
-    ref4_sm = torch.exp(xf - torch.logsumexp(xf, dim=-1, keepdim=True))
-    _assert_matches_torch_orders(full_sm, [ref1_sm, ref2_sm, ref3_sm, ref4_sm], f"pr201_softmax_{np_dtype.__name__}")
+    single = x_s.astype(np.float32)
+    orders = [*(_softmax(single, order) for order in ORDERS), _softmax(single, through_log=True)]
+    _assert_matches_orders(full_sm, _softmax(x_s.astype(np.float64)), orders, f"pr201_softmax_{np_dtype.__name__}",
+                           np.float32)
 
     # 3. rsub with alpha=2.5 (PR 201)
     y_s = (rng.standard_normal((4, 32)) * 0.5).astype(np_dtype)
-    ny_s, ty_s = _on_nbx(y_s), _on_torch(y_s)
+    ny_s = _on_nbx(y_s)
     full_rsub = resolve_op("rsub")(nx_s, ny_s, 2.5)
     rsub_default = resolve_op("rsub")(nx_s, ny_s, 1.0)
     assert not np.array_equal(full_rsub.numpy(), rsub_default.numpy()), "PR 201 rsub dropped alpha"
-    ref_rsub = torch.rsub(tx_s, ty_s, alpha=2.5)
-    # Deterministic IEEE-754 bound for y - alpha * x: FMA (1 rounding in torch) vs mul + sub (2 roundings in nbxtensor)
-    # satisfies |fl(y - fl(alpha*x)) - fl_fma(y - alpha*x)| <= eps * (|alpha * x| + |y - alpha * x|).
+    # Deterministic IEEE-754 bound for y - alpha * x: one rounding (the fp64 value, stored) vs mul + sub (2 roundings in
+    # nbxtensor) satisfies |fl(y - fl(alpha*x)) - fl(y - alpha*x)| <= eps * (|alpha * x| + |y - alpha * x|).
     got_rsub_np = full_rsub.contiguous().numpy()
-    ref_rsub_np = ref_rsub.detach().cpu().numpy()
+    ref_rsub_np = (y_s.astype(np.float64) - 2.5 * x_s.astype(np.float64)).astype(np_dtype)
     assert got_rsub_np.shape == ref_rsub_np.shape and got_rsub_np.dtype == ref_rsub_np.dtype
     eps_r = float(np.finfo(got_rsub_np.dtype).eps)
     bound_r = eps_r * (np.abs(2.5 * x_s.astype(np.float64)) + np.abs(ref_rsub_np.astype(np.float64)))
@@ -781,44 +761,56 @@ def test_pr201_pr205_full_argument_list_vs_short_list_matches_torch(np_dtype):
     full_pad = resolve_op("pad")(nx_s, [1, 2, 0, 1], "constant", None)
     short_pad = NF.pad(nx_s, [1, 2, 0, 1])
     assert full_pad.numpy().tobytes() == short_pad.numpy().tobytes()
-    _assert_exact(full_pad, torch.nn.functional.pad(tx_s, [1, 2, 0, 1], mode="constant", value=None), f"pr201_pad_{np_dtype.__name__}")
+    _assert_exact(full_pad, np.pad(x_s, ((0, 1), (1, 2))), f"pr201_pad_{np_dtype.__name__}")
 
     # 5. rms_norm in ATen positional order (x, normalized_shape, weight, eps) (PR 205)
     w_rn = (rng.standard_normal((32,)) * 0.5 + 1.0).astype(np_dtype)
-    nw_rn, tw_rn = _on_nbx(w_rn), _on_torch(w_rn)
+    nw_rn = _on_nbx(w_rn)
     full_rn = resolve_op("rms_norm")(nx_s, [32], nw_rn, 1e-5)
     short_rn = NF.rms_norm(nx_s, [32], weight=nw_rn, eps=1e-5)
     assert full_rn.numpy().tobytes() == short_rn.numpy().tobytes()
-    ref1_rn = torch.nn.functional.rms_norm(tx_s, [32], weight=tw_rn, eps=1e-5)
-    ref2_rn = torch.flip(
-        torch.nn.functional.rms_norm(torch.flip(tx_s, dims=[-1]), [32], weight=torch.flip(tw_rn, dims=[-1]), eps=1e-5),
-        dims=[-1],
-    )
-    ref3_rn = (tx_s.float() * torch.rsqrt((tx_s.float() ** 2).mean(dim=-1, keepdim=True) + 1e-5) * tw_rn.float()).to(tx_s.dtype)
-    ref4_rn = (tx_s * torch.rsqrt((tx_s.float() ** 2).mean(dim=-1, keepdim=True) + 1e-5).to(tx_s.dtype)) * tw_rn
-    _assert_matches_torch_orders(full_rn, [ref1_rn, ref2_rn, ref3_rn, ref4_rn], f"pr205_rms_norm_{np_dtype.__name__}")
+    def _rms_norm(dtype, order="forward", half_scale=False):
+        x = x_s.astype(dtype)
+        scale = 1.0 / np.sqrt(_sum(x ** 2, order) / x.shape[-1] + dtype(1e-5))
+        if half_scale:
+            scale = scale.astype(np.float16).astype(dtype)
+        return x * scale * w_rn.astype(dtype)
+
+    orders = [_rms_norm(np.float32, order) for order in ORDERS]
+    if np_dtype == np.float16:
+        orders.append(_rms_norm(np.float32, half_scale=True))
+    _assert_matches_orders(full_rn, _rms_norm(np.float64), orders, f"pr205_rms_norm_{np_dtype.__name__}", np_dtype)
 
     # 6. repeat_interleave with tensor of repeats (PR 205: previously returned input unrepeated)
     rep_np = np.array([2, 1, 3, 1], dtype=np.int64)
-    nrep, trep = _on_nbx(rep_np), _on_torch(rep_np)
+    nrep = _on_nbx(rep_np)
     got_rep = resolve_op("repeat_interleave")(nx_s, nrep, 0)
     assert got_rep.shape[0] == int(rep_np.sum())
-    _assert_exact(got_rep, torch.repeat_interleave(tx_s, trep, dim=0), f"pr205_repeat_interleave_{np_dtype.__name__}")
+    _assert_exact(got_rep, np.repeat(x_s, rep_np, axis=0), f"pr205_repeat_interleave_{np_dtype.__name__}")
 
     # 7. cross_entropy with class weights, ignore_index, label_smoothing (PR 205)
     logits_np = (rng.standard_normal((8, 10)) * 0.5).astype(np_dtype)
     target_np = np.array([0, 3, -100, 7, 2, 9, 1, 4], dtype=np.int64)
     cls_w_np = rng.uniform(0.5, 1.5, (10,)).astype(np_dtype)
     nlog, ntgt, ncw = _on_nbx(logits_np), _on_nbx(target_np), _on_nbx(cls_w_np)
-    tlog, ttgt, tcw = _on_torch(logits_np), _on_torch(target_np), _on_torch(cls_w_np)
     full_ce = resolve_op("cross_entropy_loss")(nlog, ntgt, ncw, 1, -100, 0.1)
     ce_no_smooth = resolve_op("cross_entropy_loss")(nlog, ntgt, ncw, 1, -100, 0.0)
     assert not np.array_equal(full_ce.numpy(), ce_no_smooth.numpy()), "PR 205 cross_entropy dropped label_smoothing"
-    ref1_ce = torch.nn.functional.cross_entropy(tlog, ttgt, weight=tcw, ignore_index=-100, label_smoothing=0.1)
-    ref2_ce = torch.nn.functional.cross_entropy(
-        _fp64(tlog), ttgt.cpu(), weight=_fp64(tcw), ignore_index=-100, label_smoothing=0.1
-    ).to(tlog.dtype)
-    _assert_matches_torch_orders(full_ce, [ref1_ce, ref2_ce], f"pr205_cross_entropy_{np_dtype.__name__}")
+
+    def _cross_entropy(dtype, order="forward", through_log=False):
+        """Over the targets that are not ignored: the weighted mean of -log p[target], a tenth of it spread over the
+        classes."""
+        rows, weight = target_np != -100, cls_w_np.astype(dtype)
+        x, at = logits_np[rows].astype(dtype), target_np[rows]
+        log_p = np.log(_softmax(x, order)) if through_log else x - np.log(_sum(np.exp(x), order))
+        named = -weight[at] * log_p[np.arange(len(at)), at]
+        every = _sum(-weight * log_p, order)[:, 0]
+        named, every, total = (_sum(part, order)[0] for part in (named, every, weight[at]))
+        return np.asarray(dtype(0.9) * (named / total) + dtype(0.1 / x.shape[-1]) * (every / total))
+
+    orders = [*(_cross_entropy(np.float32, order) for order in ORDERS), _cross_entropy(np.float32, through_log=True)]
+    _assert_matches_orders(full_ce, _cross_entropy(np.float64), orders, f"pr205_cross_entropy_{np_dtype.__name__}",
+                           np_dtype)
 
 
 # ===================================================================================================
@@ -850,21 +842,10 @@ def test_pr191_product_stores_requested_width_and_matches_torch(op_name, contrac
                 got = NF.linear(na, _on_nbx(np.ascontiguousarray(b_np.T)), nbias, contract_half=contract_half)
             assert got.nbx_dtype == expect_dtype, f"PR 191 {op_name}: got {got.nbx_dtype}, expected {expect_dtype}"
 
-            ta, tb, tbias = _on_torch(a_np), _on_torch(b_np), _on_torch(bias_np)
-            if expect_fp32:
-                ta, tb, tbias = ta.float(), tb.float(), tbias.float()
-            rev = torch.arange(K - 1, -1, -1, device=ta.device)
-            if op_name in ("matmul", "mm"):
-                _assert_matmul_matches_torch(got, torch.mm(ta, tb), ta, tb, f"pr191_{op_name}_ch{contract_half}")
-            elif op_name == "addmm":
-                _assert_matmul_matches_torch(
-                    got, torch.addmm(tbias, ta, tb), ta, tb, f"pr191_{op_name}_ch{contract_half}", bias=tbias
-                )
-            else:
-                _assert_matmul_matches_torch(
-                    got, torch.nn.functional.linear(ta, tb.t().contiguous(), tbias), ta, tb,
-                    f"pr191_{op_name}_ch{contract_half}", bias=tbias,
-                )
+            wide = np.float32 if expect_fp32 else np.float16
+            bias = bias_np.astype(wide) if op_name in ("addmm", "linear") else None
+            _assert_matmul_matches(got, a_np.astype(wide), b_np.astype(wide), f"pr191_{op_name}_ch{contract_half}",
+                                   bias=bias, bias_after_store=op_name == "linear")
 
         elif op_name == "bmm":
             B = 4
@@ -872,26 +853,17 @@ def test_pr191_product_stores_requested_width_and_matches_torch(op_name, contrac
             b_np = (rng.standard_normal((B, K, N)) * 0.5).astype(np.float16)
             got = nbxtensor.bmm(_on_nbx(a_np), _on_nbx(b_np), contract_half=contract_half)
             assert got.nbx_dtype == expect_dtype, f"PR 191 bmm: got {got.nbx_dtype}, expected {expect_dtype}"
-            ta, tb = _on_torch(a_np), _on_torch(b_np)
-            if expect_fp32:
-                ta, tb = ta.float(), tb.float()
-            _assert_matmul_matches_torch(got, torch.bmm(ta, tb), ta, tb, f"pr191_bmm_ch{contract_half}")
+            wide = np.float32 if expect_fp32 else np.float16
+            _assert_matmul_matches(got, a_np.astype(wide), b_np.astype(wide), f"pr191_bmm_ch{contract_half}")
 
         elif op_name == "conv2d":
             x_np = (rng.standard_normal((2, 16, 16, 16)) * 0.5).astype(np.float16)
             w_np = (rng.standard_normal((16, 16, 3, 3)) * 0.5).astype(np.float16)
             got = nbxtensor.conv2d(_on_nbx(x_np), _on_nbx(w_np), padding=1, contract_half=contract_half)
-            tx, tw = _on_torch(x_np), _on_torch(w_np)
-            if got.nbx_dtype == DType.float32:
-                tx, tw = tx.float(), tw.float()
-            rev = torch.arange(15, -1, -1, device=tx.device)
-            refs = [
-                torch.nn.functional.conv2d(tx, tw, padding=1),
-                torch.nn.functional.conv2d(tx[:, rev], tw[:, rev], padding=1),
-                torch.nn.functional.conv2d(tx[:, :8], tw[:, :8], padding=1)
-                + torch.nn.functional.conv2d(tx[:, 8:], tw[:, 8:], padding=1),
-            ]
-            _assert_matches_torch_orders(got, refs, f"pr191_conv2d_ch{contract_half}")
+            exact, *orders = (_conv2d(x_np, w_np, None, padding=(1, 1), dtype=dtype, order=order)
+                              for dtype, order in ((np.float64, "forward"), *((np.float32, order) for order in ORDERS)))
+            _assert_matches_orders(got, exact, orders, f"pr191_conv2d_ch{contract_half}",
+                                   np.float32 if got.nbx_dtype == DType.float32 else np.float16)
 
         else:
             q_np = (rng.standard_normal((1, 4, 64, 72)) * 0.5).astype(np.float16)
@@ -900,13 +872,9 @@ def test_pr191_product_stores_requested_width_and_matches_torch(op_name, contrac
             got = NF.scaled_dot_product_attention(_on_nbx(q_np), _on_nbx(k_np), _on_nbx(v_np), contract_half=contract_half)
             # _math_attention casts its final output back to q.nbx_dtype (float16) while honouring contract_half on its inner bmm
             assert got.nbx_dtype == DType.float16, f"PR 191 sdpa: got {got.nbx_dtype}, expected float16"
-            tq, tk, tv = _on_torch(q_np), _on_torch(k_np), _on_torch(v_np)
-            rev = torch.arange(71, -1, -1, device=tq.device)
-            refs = [
-                torch.nn.functional.scaled_dot_product_attention(tq, tk, tv),
-                torch.nn.functional.scaled_dot_product_attention(tq[..., rev], tk[..., rev], tv),
-            ]
-            _assert_matches_torch_orders(got, refs, f"pr191_sdpa_ch{contract_half}")
+            operands = (q_np, k_np, v_np, 72 ** -0.5)
+            _assert_matches_orders(got, _attention(*operands), _attention_orders(*operands),
+                                   f"pr191_sdpa_ch{contract_half}", np.float16)
 
 
 # ===================================================================================================
@@ -951,18 +919,9 @@ def test_pr190_math_attention_raw_scores_never_overflow_fp16_and_match_torch(np_
     assert got.nbx_dtype == NBX_DTYPES[np_dtype]
     assert np.isfinite(got.numpy()).all(), "PR 190: raw scores overflowed fp16 and produced NaN/Inf"
 
-    tq, tk, tv = _on_torch(q_np), _on_torch(k_np), _on_torch(v_np)
-
-    def _torch_math_attn(q, k, v, split=False):
-        s = (_torch_split_k_matmul(q.float(), k.float().transpose(-2, -1)) if split
-             else torch.matmul(q.float(), k.float().transpose(-2, -1))) * scale
-        p = torch.softmax(s, dim=-1)
-        return torch.matmul(p, v.float()).to(q.dtype)
-
-    rev = torch.arange(D - 1, -1, -1, device=tq.device)
-    refs = [_torch_math_attn(tq, tk, tv), _torch_math_attn(tq[..., rev], tk[..., rev], tv),
-            _torch_math_attn(tq, tk, tv, split=True)]
-    _assert_matches_torch_orders(got, refs, f"pr190_{route}_attn_{np_dtype.__name__}")
+    operands = (q_np, k_np, v_np, scale)
+    _assert_matches_orders(got, _attention(*operands), _attention_orders(*operands),
+                           f"pr190_{route}_attn_{np_dtype.__name__}", np_dtype)
 
 
 # ===================================================================================================
@@ -971,7 +930,7 @@ def test_pr190_math_attention_raw_scores_never_overflow_fp16_and_match_torch(np_
 
 @pytest.mark.parametrize("window", [1, 65, 150])
 def test_pr196_paged_kv_decode_window_matches_torch(window):
-    """PR 196: PagedKVCache.decode and decode_rows honour sliding key window and match torch."""
+    """PR 196: PagedKVCache.decode and decode_rows honour the sliding key window."""
     HK, H, D, PT = 2, 8, 64, 64
     scale = D ** -0.5
     rng = np.random.default_rng(196 + window)
@@ -996,27 +955,15 @@ def test_pr196_paged_kv_decode_window_matches_torch(window):
     assert any("paged" in k.lower() for k in launches), f"PR 196: expected paged decode kernel, got {launches}"
     assert float(np.max(np.abs(got_rows.numpy().astype(np.float32) - got_unwindowed.numpy().astype(np.float32)))) > 1e-2
 
-    tq = _on_torch(q_np)
-    tk = _on_torch(k_np).repeat_interleave(H // HK, dim=1)
-    tv = _on_torch(v_np).repeat_interleave(H // HK, dim=1)
-    q_pos = torch.arange(t, t + extra, device=tq.device)[:, None]
-    k_pos = torch.arange(0, t + extra, device=tq.device)[None, :]
+    q_pos, k_pos = np.arange(t, t + extra)[:, None], np.arange(t + extra)[None, :]
     mask = (k_pos <= q_pos) & (k_pos > q_pos - window)
-
-    def _torch_win_attn(q, k, v):
-        s = torch.matmul(q.float(), k.float().transpose(-2, -1)) * scale
-        s = s.masked_fill(~mask[None, None], float("-inf"))
-        p = torch.softmax(s, dim=-1)
-        return torch.matmul(p, v.float()).to(q.dtype)
-
-    rev = torch.arange(D - 1, -1, -1, device=tq.device)
-    refs = [_torch_win_attn(tq, tk, tv), _torch_win_attn(tq[..., rev], tk[..., rev], tv),
-            torch.nn.functional.scaled_dot_product_attention(tq, tk, tv, attn_mask=mask[None, None], scale=scale)]
-    _assert_matches_torch_orders(got_rows, refs, f"pr196_paged_window_{window}")
+    operands = (q_np, k_np.repeat(H // HK, axis=1), v_np.repeat(H // HK, axis=1), scale, mask)
+    _assert_matches_orders(got_rows, _attention(*operands), _attention_orders(*operands),
+                           f"pr196_paged_window_{window}", np.float16)
 
 
 def test_pr196_paged_kv_chunk_attention_window_and_spans_match_torch():
-    """PR 196: chunk_attention honours both a sliding window and two-way spans, matching torch."""
+    """PR 196: chunk_attention honours both a sliding window and two-way spans."""
     HK, H, D, PT = 2, 8, 64, 64
     scale = D ** -0.5
     window = 16
@@ -1032,28 +979,16 @@ def test_pr196_paged_kv_chunk_attention_window_and_spans_match_torch():
     got = chunk_attention(cache, 0, _on_nbx(q_np), 0, H, scale, 0.0, {}, contract_half=True,
                           window=window, spans=spans)
 
-    tq = _on_torch(q_np)
-    tk = _on_torch(k_np).repeat_interleave(H // HK, dim=1)
-    tv = _on_torch(v_np).repeat_interleave(H // HK, dim=1)
-    q_pos = torch.arange(T_total, device=tq.device)[:, None]
-    k_pos = torch.arange(T_total, device=tq.device)[None, :]
+    q_pos, k_pos = np.arange(T_total)[:, None], np.arange(T_total)[None, :]
     ok = ((k_pos <= q_pos) & (k_pos > q_pos - window)) | ((q_pos >= 10) & (q_pos < 20) & (k_pos >= 10) & (k_pos < 20))
-
-    def _torch_span_attn(q, k, v):
-        s = torch.matmul(q.float(), k.float().transpose(-2, -1)) * scale
-        s = s.masked_fill(~ok[None, None], float("-inf"))
-        p = torch.softmax(s, dim=-1)
-        return torch.matmul(p, v.float()).to(q.dtype)
-
-    rev = torch.arange(D - 1, -1, -1, device=tq.device)
-    refs = [_torch_span_attn(tq, tk, tv), _torch_span_attn(tq[..., rev], tk[..., rev], tv),
-            torch.nn.functional.scaled_dot_product_attention(tq, tk, tv, attn_mask=ok[None, None], scale=scale)]
-    _assert_matches_torch_orders(got, refs, "pr196_chunk_window_and_spans")
+    operands = (q_np, k_np.repeat(H // HK, axis=1), v_np.repeat(H // HK, axis=1), scale, ok)
+    _assert_matches_orders(got, _attention(*operands), _attention_orders(*operands), "pr196_chunk_window_and_spans",
+                           np.float16)
 
 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
 def test_pr196_masked_first_key_tile_keeps_finite_row_and_matches_torch(np_dtype):
-    """PR 196: SDPA with its first 64 keys wholly masked returns finite values matching torch (not zeros/NaN)."""
+    """PR 196: SDPA with its first 64 keys wholly masked returns the finite values of the formula (not zeros/NaN)."""
     rng = np.random.default_rng(1960)
     B, H, Tq, Tk, D = 1, 4, 16, 128, 64
     q_np = (rng.standard_normal((B, H, Tq, D)) * 0.5).astype(np_dtype)
@@ -1066,35 +1001,20 @@ def test_pr196_masked_first_key_tile_keeps_finite_row_and_matches_torch(np_dtype
     got = NF.scaled_dot_product_attention(_on_nbx(q_np), _on_nbx(k_np), _on_nbx(v_np), attn_mask=_on_nbx(mask_np), contract_half=ch)
     assert np.isfinite(got.numpy()).all() and np.abs(got.numpy()).max() > 1e-3
 
-    tq, tk, tv, tm = _on_torch(q_np), _on_torch(k_np), _on_torch(v_np), _on_torch(mask_np)
-    rev = torch.arange(D - 1, -1, -1, device=tq.device)
-    s = (torch.matmul(tq.float(), tk.float().transpose(-2, -1)) * (D ** -0.5)).masked_fill(~tm, float("-inf"))
-    ref_math = torch.matmul(torch.softmax(s, dim=-1), tv.float()).to(tq.dtype)
-    s_split = (_torch_split_k_matmul(tq.float(), tk.float().transpose(-2, -1)) * (D ** -0.5)).masked_fill(~tm, float("-inf"))
-    ref_split = _torch_split_k_matmul(torch.softmax(s_split, dim=-1), tv.float()).to(tq.dtype)
-    p_lse = torch.exp(s - torch.logsumexp(s, dim=-1, keepdim=True))
-    ref_lse = torch.matmul(p_lse, tv.float()).to(tq.dtype)
-    refs = [
-        torch.nn.functional.scaled_dot_product_attention(tq, tk, tv, attn_mask=tm),
-        torch.nn.functional.scaled_dot_product_attention(tq[..., rev], tk[..., rev], tv, attn_mask=tm),
-        ref_math,
-        ref_split,
-        ref_lse,
-    ]
+    operands = (q_np, k_np, v_np, D ** -0.5, mask_np)
+    exact = _attention(*operands)
     if np_dtype is np.float32:
-        _assert_matches_torch_orders(got, refs, "pr196_masked_first_tile_float32")
+        _assert_matches_orders(got, exact, _attention_orders(*operands), "pr196_masked_first_tile_float32", np.float32)
         return
-    # torch's five orders all round one single-precision sum to fp16 and agree on nearly every element, so a value that
-    # falls on a rounding tie has no room in their spread. The bound is the arithmetic's: half an fp16 step of the exact
-    # value for the store, plus the single-precision error of the sums (D products a score, Tk products a value).
-    exact_s = (_fp64(tq) @ _fp64(tk).transpose(-2, -1) * D ** -0.5).masked_fill(~tm.cpu(), float("-inf"))
-    p = torch.softmax(exact_s, dim=-1)
-    exact = (p @ _fp64(tv)).numpy()
-    sums = (D + Tk) * float(np.finfo(np.float32).eps) * (p @ _fp64(tv).abs()).numpy()
-    if launch_keys.attention_weights_dtype(DType.float32, DType.float16) == DType.float16:
+    # The equivalent orders all sum in single precision and agree far below an fp16 step, and their spread is one number
+    # for every element. The bound is the arithmetic's: half an fp16 step of the exact value for the store, plus the
+    # single-precision error of the sums (D products a score, Tk products a value), each carried by |v|.
+    carried = _attention(q_np, k_np, np.abs(v_np), D ** -0.5, mask_np)
+    sums = (D + Tk) * float(np.finfo(np.float32).eps) * carried
+    if _half_weights():
         # the device rounds the weights to V's half before p.V (`precision.attention_weights: operand`): half an fp16
         # step of each weight, carried by |v|.
-        sums = sums + 0.5 * float(np.finfo(np.float16).eps) * (p @ _fp64(tv).abs()).numpy()
+        sums = sums + 0.5 * float(np.finfo(np.float16).eps) * carried
     half_step = 0.5 * np.spacing(np.abs(exact).astype(np.float16)).astype(np.float64)
     off = np.abs(got.contiguous().numpy().astype(np.float64) - exact)
     worst = (off / (half_step + sums)).max()
@@ -1153,48 +1073,37 @@ def _pinned_host(arr: np.ndarray) -> Tensor:
     return t
 
 
-def _torch_moe_ref(hidden: torch.Tensor, scores: torch.Tensor, gates: list[torch.Tensor], ups: list[torch.Tensor],
-                   downs: list[torch.Tensor], top_k: int, activation: str, mode: str = "direct") -> torch.Tensor:
-    """Reference routed gated MoE in torch on the same GPU (`direct`, `rev`, or `split`)."""
-    topk_w, topk_i = torch.topk(scores.float(), top_k, dim=-1)
-    out = torch.zeros_like(hidden, dtype=torch.float32)
-    K = hidden.shape[-1]
-    F_dim = gates[0].shape[0]
-    rk = torch.arange(K - 1, -1, -1, device=hidden.device)
-    rf = torch.arange(F_dim - 1, -1, -1, device=hidden.device)
-    for t in range(hidden.shape[0]):
-        x_t = hidden[t:t + 1]
-        for k_idx in range(top_k):
-            e = int(topk_i[t, k_idx].item())
-            w_e = topk_w[t, k_idx]
-            if mode == "rev":
-                g = torch.matmul(x_t[:, rk], gates[e][:, rk].t()).float()
-                u = torch.matmul(x_t[:, rk], ups[e][:, rk].t()).float()
-            elif mode == "split":
-                g = _torch_split_k_matmul(x_t, gates[e].t()).float()
-                u = _torch_split_k_matmul(x_t, ups[e].t()).float()
-            else:
-                g = torch.matmul(x_t, gates[e].t()).float()
-                u = torch.matmul(x_t, ups[e].t()).float()
-            if activation == "silu":
-                act = torch.nn.functional.silu(g)
-            elif activation == "gelu":
-                act = torch.nn.functional.gelu(g, approximate="none")
-            else:
-                act = torch.nn.functional.gelu(g, approximate="tanh")
-            mid = (act * u).to(hidden.dtype)
-            if mode == "rev":
-                d = torch.matmul(mid[:, rf], downs[e][:, rf].t()).float()
-            elif mode == "split":
-                d = _torch_split_k_matmul(mid, downs[e].t()).float()
-            else:
-                d = torch.matmul(mid, downs[e].t()).float()
-            out[t:t + 1] += w_e * d
-    return out.to(hidden.dtype)
+def _moe(hidden, scores, gates, ups, downs, top_k, activation, dtype=np.float64, order="forward",
+         every_stage=False):
+    """The routed gated experts, sum over the top_k scores of w * down(act(gate x) * up x). In single precision each
+    layer stores its answer in the operands' own fp16, as layers run one by one do; with `every_stage` the activation,
+    the scores and each expert's weighted share are stored too, as the grouped route does. In fp64 nothing is rounded.
+    """
+    stored = hidden.dtype if dtype is np.float32 else dtype
+    act = {"silu": _silu, "gelu": _gelu, "gelu_tanh": _gelu_tanh}[activation]
+
+    def layer(x, w):
+        return _product(x, w.T, dtype, order).astype(stored).astype(dtype)
+
+    def stage(x):
+        return x.astype(stored).astype(dtype) if every_stage else x
+
+    out = np.zeros(hidden.shape, dtype)
+    for t, chosen in enumerate(np.argsort(-scores, axis=-1, kind="stable")[:, :top_k]):
+        x = hidden[t:t + 1]
+        for e in chosen:
+            mid = (stage(act(layer(x, gates[e]))) * layer(x, ups[e])).astype(stored)
+            out[t:t + 1] += stage(stage(scores[t, e]) * layer(mid, downs[e]))
+    return out
+
+
+def _assert_moe_matches(got, operands, label):
+    orders = [*(_moe(*operands, np.float32, order) for order in ORDERS), _moe(*operands, np.float32, every_stage=True)]
+    _assert_matches_orders(got, _moe(*operands), orders, label, np.float16)
 
 
 def test_pr207_shared_moe_store_runs_same_kernel_and_matches_torch():
-    """PR 207: ExpertSlotStore (3 slots < 8 experts) runs the same grouped MoE kernel as whole layer and matches torch."""
+    """PR 207: ExpertSlotStore (3 slots < 8 experts) runs the same grouped MoE kernel as whole layer and matches the formula."""
     E, TOP_K, H, F_dim, T = 8, 2, 64, 32, 24
     rng = np.random.default_rng(207)
     hidden_np = (rng.standard_normal((T, H)) * 0.5).astype(np.float16)
@@ -1230,13 +1139,7 @@ def test_pr207_shared_moe_store_runs_same_kernel_and_matches_torch():
     )
     assert whole.numpy().tobytes() == shared.numpy().tobytes(), "PR 207: stored MoE bytes differ from whole layer"
 
-    th = _on_torch(hidden_np)
-    ts = _on_torch(scores_np)
-    tg = [_on_torch(w) for w in gates_np]
-    tu = [_on_torch(w) for w in ups_np]
-    td = [_on_torch(w) for w in downs_np]
-    refs = [_torch_moe_ref(th, ts, tg, tu, td, TOP_K, "silu", m) for m in ("direct", "rev", "split")]
-    _assert_matches_torch_orders(shared, refs, "pr207_shared_moe_fp16")
+    _assert_moe_matches(shared, (hidden_np, scores_np, gates_np, ups_np, downs_np, TOP_K, "silu"), "pr207_shared_moe_fp16")
 
 
 @pytest.mark.parametrize("activation", ["gelu", "gelu_tanh"])
@@ -1268,13 +1171,8 @@ def test_pr245_fused_moe_gelu_and_gelu_tanh_match_torch(activation, T):
         assert any("moe" in k.lower() for k in launches), f"PR 245 T=16: expected grouped MoE kernel, got {launches}"
     assert not np.array_equal(got.numpy(), got_silu.numpy()), f"PR 245: {activation} gave silu's bytes"
 
-    th = _on_torch(hidden_np)
-    ts = _on_torch(scores_np)
-    tg = [_on_torch(w) for w in gates_np]
-    tu = [_on_torch(w) for w in ups_np]
-    td = [_on_torch(w) for w in downs_np]
-    refs = [_torch_moe_ref(th, ts, tg, tu, td, TOP_K, activation, m) for m in ("direct", "rev", "split")]
-    _assert_matches_torch_orders(got, refs, f"pr245_moe_{activation}_T{T}")
+    _assert_moe_matches(got, (hidden_np, scores_np, gates_np, ups_np, downs_np, TOP_K, activation),
+                        f"pr245_moe_{activation}_T{T}")
 
 
 # ===================================================================================================
@@ -1284,7 +1182,7 @@ def test_pr245_fused_moe_gelu_and_gelu_tanh_match_torch(activation, T):
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
 @pytest.mark.parametrize("M", [57, 63, 64])
 def test_pr244_row_class_boundary_mm_and_addmm_match_torch(np_dtype, M):
-    """PR 244: row class 64 (rows 57, 63 vs 64) computes torch's answer on CUDA and Metal."""
+    """PR 244: row class 64 (rows 57, 63 vs 64) computes the product's value on CUDA and Metal."""
     K, N = 64, 48
     ch = np_dtype == np.float16
     rng = np.random.default_rng(244 + M)
@@ -1304,12 +1202,9 @@ def test_pr244_row_class_boundary_mm_and_addmm_match_torch(np_dtype, M):
     assert _kernel_launches(prof_mm), "PR 244: mm launched no kernel"
     assert _kernel_launches(prof_addmm), "PR 244: addmm launched no kernel"
 
-    ta, tb, tbias = _on_torch(a_np), _on_torch(b_np), _on_torch(bias_np)
-    _assert_matmul_matches_torch(got_mm, torch.mm(ta, tb), ta, tb, f"pr244_mm_M{M}_{np_dtype.__name__}")
-    _assert_matmul_matches_torch(
-        got_addmm, torch.addmm(tbias, ta, tb, beta=0.5, alpha=1.5), ta, tb,
-        f"pr244_addmm_M{M}_{np_dtype.__name__}", bias=tbias, alpha=1.5, beta=0.5,
-    )
+    _assert_matmul_matches(got_mm, a_np, b_np, f"pr244_mm_M{M}_{np_dtype.__name__}")
+    _assert_matmul_matches(got_addmm, a_np, b_np, f"pr244_addmm_M{M}_{np_dtype.__name__}", bias=bias_np, alpha=1.5,
+                           beta=0.5)
 
 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
@@ -1319,7 +1214,7 @@ def test_pr244_row_class_boundary_mm_and_addmm_match_torch(np_dtype, M):
     (64, ()), (64, (1,)), (64, (48,)),
 ])
 def test_pr244_addmm_broadcast_bias_never_reads_past_end_and_matches_torch(np_dtype, M, bias_shape):
-    """PR 244: addmm broadcasts scalar/1-col bias cut from a buffer holding 1e4 past its end, matching torch."""
+    """PR 244: addmm broadcasts scalar/1-col bias cut from a buffer holding 1e4 past its end."""
     K, N = 64, 48
     ch = np_dtype == np.float16
     rng = np.random.default_rng(2440 + M)
@@ -1338,10 +1233,6 @@ def test_pr244_addmm_broadcast_bias_never_reads_past_end_and_matches_torch(np_dt
         nbias = _on_nbx(held).narrow(1, 0, bias_shape[1])
 
     got = nbxtensor.addmm(nbias, _on_nbx(a_np), _on_nbx(b_np), beta=0.5, alpha=1.5, contract_half=ch)
-    ta, tb, tbias = _on_torch(a_np), _on_torch(b_np), _on_torch(want_bias)
-    if got.nbx_dtype == DType.float32 and np_dtype == np.float16:
-        ta, tb, tbias = ta.float(), tb.float(), tbias.float()
-    _assert_matmul_matches_torch(
-        got, torch.addmm(tbias, ta, tb, beta=0.5, alpha=1.5), ta, tb,
-        f"pr244_bias_M{M}_{bias_shape}_{np_dtype.__name__}", bias=tbias, alpha=1.5, beta=0.5,
-    )
+    wide = np.float32 if got.nbx_dtype == DType.float32 else np_dtype
+    _assert_matmul_matches(got, a_np.astype(wide), b_np.astype(wide), f"pr244_bias_M{M}_{bias_shape}_{np_dtype.__name__}",
+                           bias=want_bias.astype(wide), alpha=1.5, beta=0.5)

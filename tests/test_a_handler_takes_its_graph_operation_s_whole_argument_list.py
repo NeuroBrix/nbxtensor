@@ -18,14 +18,16 @@ three have no handler in the table and none here: `aten::nonzero`, `aten::polar`
 The byte and value cells need a card.
 
 Run: python -m pytest tests/test_a_handler_takes_its_graph_operation_s_whole_argument_list.py
-Rewrite the names after a torch upgrade: python tests/test_a_handler_takes_its_graph_operation_s_whole_argument_list.py
+The names are read from the operator list PyTorch publishes as text, `aten/src/ATen/native/native_functions.yaml` of its
+release: PyTorch itself is never imported. Rewrite them after an upgrade, then write the printed digest in
+`SCHEMAS_SHA256`: python tests/test_a_handler_takes_its_graph_operation_s_whole_argument_list.py native_functions.yaml
 """
 import ast
 import dis
-import importlib.util
+import hashlib
 import inspect
 import os
-import subprocess
+import re
 import sys
 import textwrap
 from pathlib import Path
@@ -39,7 +41,8 @@ from nbxtensor.tensor import Tensor
 from nbxtensor.tuning import resolve_op
 
 SCHEMAS = Path(__file__).with_name("aten_schemas.txt")
-SCHEMA_TORCH = "2.14"
+#: the digest of the names read from the operator list of PyTorch 2.14.0
+SCHEMAS_SHA256 = "96a9a345309403b609e71f6a793b841d17357606ca72bf9f3ebd6cbed9f4e8ed"
 
 #: the operations no graph names: the library's fused, sampling and tiled ones, and its short names of a cast
 OWN = set("""_scaled_dot_product_attention addmm_epilogue apply_token_bitmask bfloat16 bmm_epilogue conv_depthwise2d
@@ -82,20 +85,23 @@ WITHOUT_EFFECT = {"scale_grad_by_freq", "sparse", "padding_idx", "sparse_grad", 
                   "compute_log_sumexp", "return_debug_mask", "sorted", "stable", "N", "C", "HxW", "enable_gqa"}
 
 
-def _overloads():
-    """{overload: (its positional names, its keyword-only names)} as torch's dispatcher holds them."""
-    import torch
-    from nbxtensor._impl.ops.dispatch import list_kernels
-    ours, found = set(list_kernels()), {}
-    dispatched = {tuple(name.partition(".")[::2]) for name in torch._C._dispatch_get_all_op_names()}
-    for schema in torch._C._jit_get_all_schemas():
-        name = schema.name.removeprefix("aten::")
-        if name not in ours or (schema.name, schema.overload_name) not in dispatched or "Dimname" in str(schema):
+def _overloads(listing, ours):
+    """{overload: (its positional names, its keyword-only names)} of the operations `ours`, from the text of PyTorch's
+    operator list. An overload that writes into an `out` argument, or that names its dimensions, is no graph's; the
+    functional form PyTorch generates from an in-place operation (`autogen`) takes the in-place one's list."""
+    found = {}
+    for entry in re.split(r"^- func: ", listing, flags=re.M)[1:]:
+        overload, listed = re.match(r"([\w.]+)\((.*)\) -> ", entry).groups()
+        generated = re.search(r"^  autogen: (.*)$", entry, re.M)
+        positional, _, keywords = f", {listed},".partition(", *,")
+        if "Dimname" in listed:
             continue
-        if any(a.is_out for a in schema.arguments) or "Generator" in str(schema) and "generator" in schema.overload_name:
-            continue
-        found[f"{name}.{schema.overload_name}".rstrip(".")] = (
-            [a.name for a in schema.arguments if not a.kwarg_only], [a.name for a in schema.arguments if a.kwarg_only])
+        names = tuple(re.findall(r" (\w+)(?:=(?:\[[^\]]*\]|[^,\[]*))?(?=,)", part) for part in (positional + ",", keywords))
+        for said in (overload, *(generated.group(1).split(", ") if generated else ())):
+            name, _, kind = said.partition(".")
+            writes = "!)" in keywords or kind.split("_")[-1] == "out"
+            if name in ours and not writes and not ("generator" in kind and "Generator" in listed):
+                found[said] = names
     return found
 
 
@@ -158,16 +164,29 @@ def test_an_overload_told_apart_by_value_does_not_fit_and_exists():
         assert misread(name, resolve_op(name), *rows[op]) != [], f"{op} fits its handler: hold it to its schema"
 
 
+#: entries of PyTorch 2.14.0's operator list, one of each form it writes: a default that is a list, keyword-only
+#: arguments, an `out` overload, a generated functional form, named dimensions
+LISTING = """\
+- func: conv2d(Tensor input, Tensor weight, Tensor? bias=None, SymInt[2] stride=1, SymInt[2] padding=0, SymInt[2] dilation=1, SymInt groups=1) -> Tensor
+- func: uniform_(Tensor(a!) self, float from=0, float to=1, *, Generator? generator=None) -> Tensor(a!)
+  device_check: NoCheck   # TensorIterator
+  autogen: uniform, uniform.out
+- func: std.correction(Tensor self, int[1]? dim=None, *, Scalar? correction=None, bool keepdim=False) -> Tensor
+- func: std.names_dim(Tensor self, Dimname[1] dim, bool unbiased=True, bool keepdim=False) -> Tensor
+- func: max.dim_max(Tensor self, int dim, bool keepdim=False, *, Tensor(a!) max, Tensor(b!) max_values) -> (Tensor(a!) values, Tensor(b!) indices)
+- func: addmm(Tensor self, Tensor mat1, Tensor mat2, *, Scalar beta=1, Scalar alpha=1) -> Tensor
+"""
+
+
 def test_the_names_are_torch_s():
-    """Read in a child process: the suite's own process never holds torch."""
-    if importlib.util.find_spec("torch") is None:
-        pytest.skip("the schemas are torch's: not installed here")
-    child = subprocess.run([sys.executable, __file__, "--print"], capture_output=True, text=True, timeout=300)
-    assert child.returncode == 0, child.stderr[-2000:]
-    version, _, names = child.stdout.partition("\n")
-    if not version.startswith(SCHEMA_TORCH):
-        pytest.skip(f"the names are torch {SCHEMA_TORCH}'s, this is {version}")
-    assert SCHEMAS.read_text() == names
+    """The file is the text read from PyTorch's published operator list, to the byte; and the reader of that list gives
+    its rows back from the entries above."""
+    text = SCHEMAS.read_text()
+    assert hashlib.sha256(text.encode()).hexdigest() == SCHEMAS_SHA256
+    assert _written({op: (positional, keywords) for op, positional, keywords in ROWS}) == text
+    read = _overloads(LISTING, {"conv2d", "uniform", "std", "max", "addmm"})
+    assert sorted(read) == ["addmm", "conv2d", "std.correction", "uniform"]
+    assert set(_written(read).splitlines()) <= set(text.splitlines())
 
 
 def unread(handler):
@@ -681,8 +700,7 @@ def test_equal_keys_keep_their_order_when_sorted():
 
 
 if __name__ == "__main__":
-    names = _written(_overloads())
-    if "--print" in sys.argv:
-        print(sys.modules["torch"].__version__, names, sep="\n", end="")
-    else:
-        SCHEMAS.write_text(names)
+    from nbxtensor._impl.ops.dispatch import list_kernels
+    names = _written(_overloads(Path(sys.argv[1]).read_text(), set(list_kernels())))
+    SCHEMAS.write_text(names)
+    print(hashlib.sha256(names.encode()).hexdigest())
