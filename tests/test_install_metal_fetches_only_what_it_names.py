@@ -17,48 +17,48 @@ import pytest
 from nbxtensor.backend import install_metal as M
 
 #: the table as published - this file changes with it, by hand, from the files the release carries
-_R = "https://github.com/NeuroBrix/triton-ext/releases/download/apple-v0.1.0%2Btriton3.8.0/"
-_R14 = "https://github.com/NeuroBrix/triton-ext/releases/download/apple-v0.1.0%2Btriton3.8.0-macos14/"
+_R = "https://github.com/NeuroBrix/triton-ext/releases/download/apple-v0.1.1%2Btriton3.8.0/"
+_R14 = "https://github.com/NeuroBrix/triton-ext/releases/download/apple-v0.1.1%2Btriton3.8.0-macos14/"
 EXPECTED_METAL_WHEELS: dict = {
     "cp310": (
         (_R14 + "triton-3.8.0%2Bgit4a15f415.nbx1-cp310-cp310-macosx_14_0_arm64.whl",
          "77d9c1e43c77a490264ad810a0a624f15963b120eff96384bf2c921748352f8c"),
-        (_R14 + "nbx_triton_apple-0.1.0-cp310-cp310-macosx_14_0_arm64.whl",
-         "4ac872b376f113e40c15772aa81a3c95b2e83a412f4bbfb12211129cec03b284"),
+        (_R14 + "nbx_triton_apple-0.1.1-cp310-cp310-macosx_14_0_arm64.whl",
+         "5d66290f0411f7e4aaa13046db83a22e6a595907a78d16d4112adf915c2511fa"),
     ),
     "cp311": (
         (_R14 + "triton-3.8.0%2Bgit4a15f415.nbx1-cp311-cp311-macosx_14_0_arm64.whl",
          "8af8dbce2acb4d32de26b3e745696bd52fea6f54723fe96cb229c9feee70668c"),
-        (_R14 + "nbx_triton_apple-0.1.0-cp311-cp311-macosx_14_0_arm64.whl",
-         "fd6a9e309d0f37c719d33e921267dc6413edd406920055fed1563ad942062148"),
+        (_R14 + "nbx_triton_apple-0.1.1-cp311-cp311-macosx_14_0_arm64.whl",
+         "9ff1fea599d9d8d5b1b6d111ce5c35f66f9e83e70c386c5cb4fa89d2cebdf768"),
     ),
     "cp312": (
         (_R + "triton-3.8.0%2Bgit4a15f415.nbx1-cp312-cp312-macosx_15_0_arm64.whl",
          "b9084dc93ae7f1468062a03e713d49c9add9a1c9a609fae753a7b32a13b7a223"),
-        (_R + "nbx_triton_apple-0.1.0-cp312-cp312-macosx_15_0_arm64.whl",
-         "b9ed95c983b220b1fbf1300481b1e2f52a0435c10ee618ef7ccf60a132fe263c"),
+        (_R + "nbx_triton_apple-0.1.1-cp312-cp312-macosx_15_0_arm64.whl",
+         "49a10563304dc646f81e7820948edaa73a728ac465f5cfeca88fc1f2f277ebe9"),
         (_R14 + "triton-3.8.0%2Bgit4a15f415.nbx1-cp312-cp312-macosx_14_0_arm64.whl",
          "daad78ec3e8a8cfe28dc531f9372aaf7d5a16a347b59d2df2759866f78c7c78f"),
-        (_R14 + "nbx_triton_apple-0.1.0-cp312-cp312-macosx_14_0_arm64.whl",
-         "f09c969635255f67350a3ca4f9ef2fa416934193cea3dd5b2b930ff9d78c6bab"),
+        (_R14 + "nbx_triton_apple-0.1.1-cp312-cp312-macosx_14_0_arm64.whl",
+         "f4bb28c587a786fb7840cb5154ec6c0c7d164a7bc854a53321bb59b1022588b7"),
     ),
     "cp313": (
         (_R14 + "triton-3.8.0%2Bgit4a15f415.nbx1-cp313-cp313-macosx_14_0_arm64.whl",
          "4099a5199cc4b0114aae75a325a139acdc737b2d7ed56493c27a3ca4e7a5a703"),
-        (_R14 + "nbx_triton_apple-0.1.0-cp313-cp313-macosx_14_0_arm64.whl",
-         "21d96a90e3d74c6bd4a478610de4135a2fb71bed245f10684ba5eab7829528c7"),
+        (_R14 + "nbx_triton_apple-0.1.1-cp313-cp313-macosx_14_0_arm64.whl",
+         "aadc08d26091033ea2e1b6eeff839ad67432651f110b0f2e217716df6d6ec18f"),
     ),
     "cp314": (
         (_R14 + "triton-3.8.0%2Bgit4a15f415.nbx1-cp314-cp314-macosx_14_0_arm64.whl",
          "307178740f59059100e80a1d478c0408fa98d366bd24ee20b26ced5310c07d48"),
-        (_R14 + "nbx_triton_apple-0.1.0-cp314-cp314-macosx_14_0_arm64.whl",
-         "fc546ce668f71a8d9b2539c8f1983e7acfc31cd003bf2e86c0341f89c0c6d6ea"),
+        (_R14 + "nbx_triton_apple-0.1.1-cp314-cp314-macosx_14_0_arm64.whl",
+         "3bb3f4d4171b36ce0e8598bcd5fc0f6daeb23a7113bb7348b5ea131223193000"),
     ),
     "cp315": (
         (_R14 + "triton-3.8.0%2Bgit12d320ee.nbx1-cp315-cp315-macosx_14_0_arm64.whl",
          "ab5838504a1dc8e83599a8c4a31a733272a50c3c5d072e0d1abd9e6994b060ae"),
-        (_R14 + "nbx_triton_apple-0.1.0-cp315-cp315-macosx_14_0_arm64.whl",
-         "49c94c1e34671ecf7d92fe5041efd77d6e8f5f26df434485504df810baac6378"),
+        (_R14 + "nbx_triton_apple-0.1.1-cp315-cp315-macosx_14_0_arm64.whl",
+         "6c19ac0b6ea023a0fb5bb368a16590f63905089a046d861589ce09a736a9c660"),
     ),
 }
 
@@ -117,9 +117,9 @@ def test_a_python_the_table_does_not_cover_is_refused_by_name(monkeypatch):
 def test_a_covered_python_installs_by_url_and_hash_only(monkeypatch):
     _mac(monkeypatch)
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
-    base = M.RELEASES + "apple-v0.1.0+triton3.8.0/"
+    base = M.RELEASES + "apple-v0.1.1+triton3.8.0/"
     t = f"{base}triton-3.8.0-{tag}-{tag}-macosx_15_0_arm64.whl"
-    b = f"{base}nbx_triton_apple-0.1.0-{tag}-{tag}-macosx_15_0_arm64.whl"
+    b = f"{base}nbx_triton_apple-0.1.1-{tag}-{tag}-macosx_15_0_arm64.whl"
     monkeypatch.setattr(M, "METAL_WHEELS", {tag: ((t, "a" * 64), (b, "b" * 64))})
     seen = {}
 
@@ -156,7 +156,7 @@ def test_a_mac_older_than_the_wheels_tag_is_refused_by_name(monkeypatch):
     # the fork's first wheels were built for macOS 27 (macosx_27_0): pip refuses them on macOS 14-26 with no word of why
     _mac(monkeypatch, macos="15.4")
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
-    url = f"{M.RELEASES}apple-v0.1.0+triton3.8.0/triton-3.8.0-{tag}-{tag}-macosx_27_0_arm64.whl"
+    url = f"{M.RELEASES}apple-v0.1.1+triton3.8.0/triton-3.8.0-{tag}-{tag}-macosx_27_0_arm64.whl"
     monkeypatch.setattr(M, "METAL_WHEELS", {tag: ((url, "a" * 64),)})
     with pytest.raises(M.InstallMetalRefused, match=r"macOS 27\.0 required for now.*this Mac: macOS 15\.4"):
         M.wheels("0.0.4")
@@ -170,11 +170,11 @@ def test_a_tag_with_two_builds_installs_the_newest_one_its_macos_satisfies(monke
     build, a Mac on 14 the 14.0 build, a Mac on 13 is refused naming 14. Red if the table holds one build per tag only
     (macOS 14 refused) or if the 14.0 build is chosen on 15 (the published build no longer served where it runs)."""
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
-    base = M.RELEASES + "apple-v0.1.0+triton3.8.0/"
+    base = M.RELEASES + "apple-v0.1.1+triton3.8.0/"
     t15 = f"{base}triton-3.8.0-{tag}-{tag}-macosx_15_0_arm64.whl"
-    a15 = f"{base}nbx_triton_apple-0.1.0-{tag}-{tag}-macosx_15_0_arm64.whl"
+    a15 = f"{base}nbx_triton_apple-0.1.1-{tag}-{tag}-macosx_15_0_arm64.whl"
     t14 = f"{base}triton-3.8.0-{tag}-{tag}-macosx_14_0_arm64.whl"
-    a14 = f"{base}nbx_triton_apple-0.1.0-{tag}-{tag}-macosx_14_0_arm64.whl"
+    a14 = f"{base}nbx_triton_apple-0.1.1-{tag}-{tag}-macosx_14_0_arm64.whl"
     monkeypatch.setattr(M.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(M.platform, "machine", lambda: "arm64")
     monkeypatch.setattr(M, "METAL_WHEELS", {tag: ((t15, "a" * 64), (a15, "b" * 64), (t14, "c" * 64), (a14, "d" * 64))})
@@ -187,9 +187,9 @@ def test_a_tag_with_two_builds_installs_the_newest_one_its_macos_satisfies(monke
         M.wheels("0.0.8")
 
 
-@pytest.mark.parametrize("tag", ["cp310", "cp311", "cp312", "cp313"])
+@pytest.mark.parametrize("tag", ["cp310", "cp311", "cp312", "cp313", "cp314", "cp315"])
 def test_the_published_table_resolves_every_tag_on_macos_14_and_15(monkeypatch, tag):
-    """The published table, not a fake one: CPython 3.10-3.13 each resolve on macOS 14 to the -macos14 release's 14.0
+    """The published table, not a fake one: CPython 3.10-3.15 each resolve on macOS 14 to the -macos14 release's 14.0
     build; on macOS 15 CPython 3.12 resolves to the 15.0 build and the others stay on the 14.0 build; macOS 13 is refused
     naming 14. Red if a tag is missing (refused by name), if a tag resolves to a build its macOS cannot install, or if
     CPython 3.12 on macOS 15 loses the 15.0 build."""
@@ -198,7 +198,7 @@ def test_the_published_table_resolves_every_tag_on_macos_14_and_15(monkeypatch, 
     on14 = M.wheels("0.0.9")
     assert [M._min_macos(u) for u, _ in on14] == [(14, 0), (14, 0)]
     assert [u.rsplit("/", 1)[1].split("-")[0] for u, _ in on14] == ["triton", "nbx_triton_apple"]
-    assert all(u.startswith(M.RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/") and f"-{tag}-{tag}-" in u for u, _ in on14)
+    assert all(u.startswith(M.RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/") and f"-{tag}-{tag}-" in u for u, _ in on14)
     _mac(monkeypatch, macos="15.4")
     on15 = M.wheels("0.0.9")
     assert [M._min_macos(u) for u, _ in on15] == ([(15, 0), (15, 0)] if tag == "cp312" else [(14, 0), (14, 0)])
