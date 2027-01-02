@@ -566,6 +566,7 @@ class CudaDriver(ModuleDriver):
     CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT = 16
     CU_DEVICE_ATTRIBUTE_INTEGRATED = 18        # the device draws on the host's memory (CUdevice_attribute)
     CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE = 38     # the L2 in bytes (CUdevice_attribute, cuda.h)
+    CU_LIMIT_STACK_SIZE = 0                    # the stack of one GPU thread, in bytes (CUlimit, cuda.h)
 
     @classmethod
     def instance(cls) -> "CudaDriver":
@@ -604,6 +605,38 @@ class CudaDriver(ModuleDriver):
         # (function handle, argument kinds) -> the C cells and the pointer array reused at every
         # launch of that function: the buffer is written in place, never rebuilt (2026-09-08).
         self._arg_buffers: Dict[Tuple[int, tuple], tuple] = {}
+        # device -> its context's stack limit before this driver loaded anything there (`release_stack` goes back to it)
+        self._base_stack: Dict[int, int] = {}
+
+    def forget_device(self, device: int) -> None:
+        super().forget_device(device)
+        self._base_stack.pop(int(device), None)          # the next context states its own
+
+    def _stack_limit(self) -> int:
+        """The current context's stack limit, in bytes per GPU thread (`cuCtxGetLimit`)."""
+        out = ctypes.c_size_t()
+        self._check(self.lib.cuCtxGetLimit(ctypes.byref(out), ctypes.c_int(self.CU_LIMIT_STACK_SIZE)), "cuCtxGetLimit")
+        return int(out.value)
+
+    def release_stack(self, device: int) -> None:
+        """Lower `device`'s stack limit back to what its context had before the first kernel. A kernel that spills
+        raises it at its launch, and the driver keeps the memory (the limit times every thread the device can hold) for
+        the life of the context: 1024 to 4832 bytes is 596 MiB on a V100, given back at once by this call. The next
+        kernel that needs more raises it again. Called with the device's work waited for; nothing is launched from
+        here, and a device this driver loaded nothing on is left alone."""
+        device = int(device)
+        base = self._base_stack.get(device)
+        if base is None:
+            return
+        from nbxtensor.memory.allocator import DeviceAllocator
+        previous = DeviceAllocator.get_device()
+        DeviceAllocator.set_device(device)               # the limit is the current context's
+        try:
+            if self._stack_limit() > base:
+                self._check(self.lib.cuCtxSetLimit(ctypes.c_int(self.CU_LIMIT_STACK_SIZE), ctypes.c_size_t(base)),
+                            "cuCtxSetLimit")
+        finally:
+            DeviceAllocator.restore_device(previous)
 
     def version(self) -> str:
         """The driver's release as NVML names it (`process_memory.driver_release`, e.g. 535.309.01) and its CUDA API
@@ -697,6 +730,8 @@ class CudaDriver(ModuleDriver):
         key = (dev, binary)
         module = self._modules.get(key)
         if module is None:
+            if dev not in self._base_stack:              # before this driver's first launch there can raise it
+                self._base_stack[dev] = self._stack_limit()
             module = ctypes.c_void_p()
             buf = ctypes.create_string_buffer(binary, len(binary))
             self._check(self.lib.cuModuleLoadData(ctypes.byref(module), buf), "cuModuleLoadData")
@@ -1379,6 +1414,15 @@ def drop_device_buffers(device_idx: Optional[int] = None) -> None:
     the next call makes it again). No compiled kernel is touched (`reset_caches`)."""
     drop_bench_flush(device_idx)
     drop_op_plans()
+
+
+def release_stack(device: int) -> None:
+    """Give back the per-thread stack the driver grew on `device` for a kernel it launched and keeps for the next one
+    (`CudaDriver.release_stack`). Nothing when this process launched nothing, or on a driver that states no such limit
+    (the one installed may be a backend's own, outside this module: Metal's)."""
+    give = getattr(_DRIVER, "release_stack", None)
+    if give is not None:
+        give(int(device))
 
 
 def reset_caches() -> None:

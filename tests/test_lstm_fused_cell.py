@@ -142,7 +142,7 @@ def test_an_initial_state_of_another_batch_is_refused(monkeypatch):
 @pytest.mark.skipif(DeviceAllocator.device_count() == 0, reason="no accelerator on this machine")
 @pytest.mark.parametrize("dtype", [DType.float16, DType.bfloat16, DType.float32])
 @pytest.mark.parametrize("B", [1, 2, 8, 9, 33])
-@pytest.mark.parametrize("T", [0, 1, 7])
+@pytest.mark.parametrize("T", [1, 7])
 @pytest.mark.parametrize("bidirectional", [False, True])
 def test_the_repeated_product_gives_the_bits_of_a_product_per_step(monkeypatch, dtype, B, T, bidirectional):
     """`lstm_wrapper` against the same loop asking `mm` at every step: the GEMV (one row), the rows kernel (2 to 8) and
@@ -164,4 +164,22 @@ def test_the_repeated_product_gives_the_bits_of_a_product_per_step(monkeypatch, 
     once = run()
     monkeypatch.setattr(EW._la, "prepare_recurrent_mm", lambda w, *_a: lambda h: EW._la.matmul_wrapper(h, w))
     assert once == run()
-    assert T == 0 or any(once[0][1]), "the output holds values"
+    assert any(once[0][1]), "the output holds values"
+
+
+@pytest.mark.parametrize("dtype", [DType.float16, DType.bfloat16, DType.float32])
+@pytest.mark.parametrize("B", [0, 1, 9])
+@pytest.mark.parametrize("bidirectional", [False, True])
+def test_a_sequence_of_no_step_is_refused(dtype, B, bidirectional):
+    """No step, no last output: the refusal comes before any product, an empty batch's included, on any host."""
+    I, H = 24, 40
+    directions = 1 + bidirectional
+
+    def zeros(*shape):
+        return Tensor.from_numpy(np.zeros(shape, np.float32), device="cpu").to(dtype)
+
+    params = [p for _ in range(directions)
+              for p in (zeros(4 * H, I), zeros(4 * H, H), zeros(4 * H), zeros(4 * H))]
+    with pytest.raises(ValueError, match="a sequence of length 0 has no last output"):
+        EW.lstm_wrapper(zeros(B, 0, I), [zeros(directions, B, H), zeros(directions, B, H)], params,
+                        bidirectional=bidirectional, batch_first=True)

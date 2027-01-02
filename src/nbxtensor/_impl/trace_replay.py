@@ -119,12 +119,18 @@ def _the_trace(trace: Optional[str]) -> str:
 def _give_back(device: int) -> None:
     # every replay runs in a child sized at the recorded card: what THIS process caches on the device is given back
     # first, or the child finds the card short by it (a test process's pools after the kernels suite: 16 GB, the
-    # replay out of memory at chunk 0 - order-dependent, 2026-11-03)
+    # replay out of memory at chunk 0 - order-dependent, 2026-11-03). What it keeps beside the pool goes too: the
+    # operations' masks and tables (each holds a whole segment of the pool: 192 MiB), an idle proof worker's context,
+    # and the stack the driver grew for a kernel that spills (596 MiB) - after every door's test the 16 GB V100 was
+    # short by them, 2027-01-02.
+    from nbxtensor.backend import launcher
     from nbxtensor.memory.allocator import DeviceAllocator as DA
-    DA.device_synchronize(device)
-    if DA._range_vmm(device) is not None:
-        DA._range_reclaim(device, None)
-    DA._pool_flush(device)
+    from nbxtensor.memory.device_context import release_operation_caches
+    if launcher._RECORDER is None:                      # a plan being recorded reads the operations' tables by address
+        release_operation_caches(device)
+    DA.reclaim_idle(device)
+    DA.return_to_driver(device)
+    launcher.release_stack(device)
 
 
 def vmm_granularity(device: int) -> Optional[int]:

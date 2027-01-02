@@ -76,8 +76,6 @@ CONTEXT_BYTES = 300 * 1024 * 1024
 MIN_PROOF_FREE_BYTES = 512 * 1024 * 1024
 #: the file of a job's directory that says the device bytes the worker holds at once for it (`write_job`)
 _ROOM = "room"
-_CU_LIMIT_STACK_SIZE = 0
-_BASE_STACK_LIMIT: List[Any] = [None]       # [int] once read from the CUDA context in this worker
 
 
 class _ProofOutOfMemory(ProofCouldNotRun):
@@ -85,42 +83,16 @@ class _ProofOutOfMemory(ProofCouldNotRun):
     oom = True
 
 
-def _cuda_driver_lib():
-    """The CUDA driver library (`libcuda`) in a CUDA worker, or None on any other backend / cardless host."""
-    try:
-        from nbxtensor.backend import runtime as _rt
-        if _rt.gpu_backend() != "cuda":
-            return None
-        from nbxtensor.backend.launcher import CudaDriver
-        return CudaDriver.instance().lib
-    except Exception:
-        return None
-
-
-def _capture_base_stack_limit() -> None:
-    """Read this CUDA context's initial `CU_LIMIT_STACK_SIZE` once, before any kernel launch raises it."""
-    if _BASE_STACK_LIMIT[0] is not None:
-        return
-    lib = _cuda_driver_lib()
-    if lib is None or not hasattr(lib, "cuCtxGetLimit"):
-        return
-    val = ctypes.c_size_t()
-    if lib.cuCtxGetLimit(ctypes.byref(val), ctypes.c_int(_CU_LIMIT_STACK_SIZE)) == 0:
-        _BASE_STACK_LIMIT[0] = int(val.value)
-
-
 def _reset_stack_limit() -> None:
-    """Lower `CU_LIMIT_STACK_SIZE` back to the context base when a candidate raised it, so the CUDA driver
-    immediately returns the per-thread local stack slab before the next candidate launches."""
-    base = _BASE_STACK_LIMIT[0]
-    if base is None:
-        return
-    lib = _cuda_driver_lib()
-    if lib is None or not hasattr(lib, "cuCtxGetLimit") or not hasattr(lib, "cuCtxSetLimit"):
-        return
-    cur = ctypes.c_size_t()
-    if lib.cuCtxGetLimit(ctypes.byref(cur), ctypes.c_int(_CU_LIMIT_STACK_SIZE)) == 0 and int(cur.value) > base:
-        lib.cuCtxSetLimit(ctypes.c_int(_CU_LIMIT_STACK_SIZE), ctypes.c_size_t(base))
+    """Give back the per-thread stack a candidate that spills made the driver grow (`launcher.release_stack`), before the
+    next candidate launches. A driver that refuses (a context a candidate's fault left dead) is left to the candidate's
+    own report: this runs while that exception is on its way up."""
+    from nbxtensor.backend import launcher
+    from nbxtensor.memory.allocator import DeviceAllocator
+    try:
+        launcher.release_stack(DeviceAllocator.get_device())
+    except RuntimeError:                       # `faults.DeviceStatusError`, or the runtime's refusal to select the card
+        pass
 
 
 def _is_device_oom(exc: BaseException) -> bool:
@@ -696,7 +668,6 @@ def _candidate(where: str, spec: dict, kernel, blobs, cand, i: int) -> List[str]
     for li, ln in enumerate(spec["launches"]):
         held = _guarded(spec["guard"], ln["bufs"], blobs[li])
         try:
-            _capture_base_stack_limit()
             kw = _kwargs(ln, held, block)
             _launch_waited(kernel, tuple(ln["grids"][i]), kw, spec, warps, stages)
             _raise_reported(spec["guard"], spec["name"], ln, cand)

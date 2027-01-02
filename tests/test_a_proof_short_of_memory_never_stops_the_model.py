@@ -89,6 +89,8 @@ def _patch_synthetic(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 def test_candidate_resets_cuda_stack_limit_back_to_base_after_launch(monkeypatch, tmp_path):
     """If a candidate raises `CU_LIMIT_STACK_SIZE` above its initial base, `_candidate` lowers it back in `finally:`."""
+    import nbxtensor.backend.launcher as L
+    from nbxtensor.memory.allocator import DeviceAllocator as DA
     state = {"limit": 1024, "set_calls": []}
 
     class _FakeLib:
@@ -103,8 +105,12 @@ def test_candidate_resets_cuda_stack_limit_back_to_base_after_launch(monkeypatch
             state["limit"] = int(value.value)
             return 0
 
-    monkeypatch.setattr(C, "_BASE_STACK_LIMIT", [None])
-    monkeypatch.setattr(C, "_cuda_driver_lib", lambda: _FakeLib())
+    driver = L.CudaDriver.__new__(L.CudaDriver)
+    driver.lib, driver._base_stack = _FakeLib(), {0: 1024}        # what `load` reads before the first kernel
+    monkeypatch.setattr(L, "_DRIVER", driver)
+    monkeypatch.setattr(DA, "get_device", staticmethod(lambda: 0))
+    monkeypatch.setattr(DA, "set_device", staticmethod(lambda device: None))
+    monkeypatch.setattr(DA, "restore_device", staticmethod(lambda previous: None))
 
     class _FakeGuard:
         address = 4096
@@ -116,7 +122,6 @@ def test_candidate_resets_cuda_stack_limit_back_to_base_after_launch(monkeypatch
     monkeypatch.setattr(C, "_guarded", lambda kind, bufs, blobs: [_FakeGuard()])
     monkeypatch.setattr(C, "_kwargs", lambda ln, held, block: {})
     monkeypatch.setattr(C, "_raise_reported", lambda *a, **k: None)
-    import nbxtensor.backend.launcher as L
     monkeypatch.setattr(L, "_snapshot_ranges", lambda addr, ranges: b"\x00\x00\x00\x00")
 
     def fake_launch(kernel, grid, kw, spec, warps, stages):
