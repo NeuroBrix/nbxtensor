@@ -311,7 +311,7 @@ def scatter_reduce_amin_kernel(
 # ═══════════════════════════════════════════════════════════════════════════════
 
 #: The modes of `scatter_owner_kernel`, its MODE constexpr.
-OWNER_MODES = {"sum": 0, "add": 0, "amax": 1, "amin": 2}
+OWNER_MODES = {"sum": 0, "add": 0, "amax": 1, "amin": 2, "prod": 3}
 
 #: The dtypes the scatter accumulations reduce by `scatter_owner_kernel`: 64-bit integers. A device without 64-bit
 #: atomics cannot compile the atomic kernels for them (Metal: no 64-bit atomic add, "PassManager::run failed"), and an
@@ -327,7 +327,7 @@ OWNER_EXTREMUM_DTYPES = ("float16", "bfloat16")
 
 def reduced_by_owner(mode: str, dtype: str) -> bool:
     """Whether a scatter that reduces `dtype` (its library name) by `mode` runs one owner per output cell."""
-    return dtype in OWNER_DTYPES or (OWNER_MODES[mode] != OWNER_MODES["sum"] and dtype in OWNER_EXTREMUM_DTYPES)
+    return mode == "prod" or dtype in OWNER_DTYPES or (OWNER_MODES[mode] != OWNER_MODES["sum"] and dtype in OWNER_EXTREMUM_DTYPES)
 
 
 def _scatter_owner_recipe(S):
@@ -428,7 +428,9 @@ def scatter_owner_kernel(
             r = acc + v
         elif MODE == 1:
             r = tl.maximum(acc, v, tl.PropagateNan.ALL)
-        else:
+        elif MODE == 2:
             r = tl.minimum(acc, v, tl.PropagateNan.ALL)
+        else:
+            r = acc * v
         acc = tl.where(hit, r.to(acc.dtype), acc)          # Triton's extremum of two bf16 is an fp32
     tl.store(out + out_at, acc, mask=live)

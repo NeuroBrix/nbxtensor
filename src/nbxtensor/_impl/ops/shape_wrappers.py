@@ -355,9 +355,11 @@ def _planes(x, out, size: int):
 
 def triu_wrapper(x, diagonal: int = 0) :
     """Upper triangular. Wrapper from FlagGems."""
+    assert x.ndim >= 2
+    if x.numel() == 0:
+        return x.clone()
     x = x.contiguous()
     out = _nt.empty_like(x)
-    assert x.ndim >= 2
     M, N = x.shape[-2:]
 
     if _by_plane(x, M, N):
@@ -383,9 +385,11 @@ def triu_wrapper(x, diagonal: int = 0) :
 
 def tril_wrapper(x, diagonal: int = 0) :
     """Lower triangular. Adapted from FlagGems triu."""
+    assert x.ndim >= 2
+    if x.numel() == 0:
+        return x.clone()
     x = x.contiguous()
     out = _nt.empty_like(x)
-    assert x.ndim >= 2
     M, N = x.shape[-2:]
 
     if _by_plane(x, M, N):
@@ -422,6 +426,8 @@ def roll_wrapper(x, shifts, dims=None):
     Swin-attention models (Swin2SR / SwinIR / HAT) for the cyclic
     window shift.
     """
+    if x.numel() == 0:
+        return x.clone()
     # Normalise shifts/dims to parallel lists (each an int or
     # tuple for both; dims=None means roll over the flattened tensor).
     if dims is None:

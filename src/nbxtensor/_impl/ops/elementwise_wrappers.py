@@ -1984,7 +1984,11 @@ def sort_wrapper(x, dim: int = -1,
 
     if dim < 0:
         dim = dim + x.ndim
-    assert dim == x.ndim - 1, "sort currently supports last dim only"
+    if x.numel() == 0:
+        return x.clone(), _nt.empty(x.shape, device=x.device, dtype=DType.int64)
+    if dim != x.ndim - 1:
+        vals, idxs = sort_wrapper(x.movedim(dim, -1).contiguous(), -1, descending=descending)
+        return vals.movedim(-1, dim).contiguous(), idxs.movedim(-1, dim).contiguous()
 
     n = x.shape[dim]
     m = x.numel() // n
@@ -2169,7 +2173,9 @@ def topk_wrapper(x, k: int, dim: int = -1,
 
     if dim < 0:
         dim = dim + x.ndim
-    assert dim == x.ndim - 1, "topk currently supports last dim only"
+    if dim != x.ndim - 1:
+        vals, idxs = topk_wrapper(x.movedim(dim, -1).contiguous(), k, -1, largest=largest)
+        return vals.movedim(-1, dim).contiguous(), idxs.movedim(-1, dim).contiguous()
 
     topk_n = x.shape[dim]
     if k < 0 or k > topk_n:
@@ -2241,6 +2247,8 @@ def trace_wrapper(x) :
     assert x.ndim >= 2
     n = min(x.shape[-2], x.shape[-1])
     carried = _core._sum_accumulator(x)
+    if n == 0:
+        return _nt.zeros((), dtype=x.nbx_dtype if x.is_floating_point() else carried, device=x.device)
     out = _nt.empty(1, dtype=carried, device=x.device)
     set_device(x.contiguous())
     trace_kernel[(1,)](

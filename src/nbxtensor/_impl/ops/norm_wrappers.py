@@ -398,6 +398,9 @@ def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None):
     _core._refuse_whole_numbers("norm", x)
     if x.numel() == 0:
         return _red.reduction_of_nothing("norm", x, dim, keepdim, _red.real_dtype_of(x), 0)
+    if x.nbx_dtype in (DType.float16, DType.bfloat16):
+        x32 = x.to(DType.float32)
+        return _ew.sqrt_wrapper(_red.sum_wrapper(_ew.mul(x32, x32), dim=dim, keepdim=keepdim)).to(x.nbx_dtype)
     return _ew.sqrt_wrapper(_red.sum_wrapper(_ew.mul(x, x), dim=dim, keepdim=keepdim))
 
 
