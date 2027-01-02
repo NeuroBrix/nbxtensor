@@ -327,7 +327,9 @@ def _addresses(device):
             assert row.storage_address() == t.storage_address(), regime
         address, kind, index, dt, shape, strides = t.memory_layout()
         assert (address, shape, strides) == (t.data_ptr(), a.shape, t.stride()) and dt == t.nbx_dtype, regime
-        assert (kind, index) == ((t.device.kind, t.device.index) if device is not None else (kind, index)), regime
+        assert (kind, index) == (t.device.kind, t.device.index), regime
+    host = nt.Tensor.from_numpy(values((3,), "float32"), device="cpu")
+    assert host.memory_layout()[1:3] == ("cpu", 0)
 
 
 def _sharing(device):
@@ -407,7 +409,7 @@ def _from_numpy(device):
     with pytest.raises(ValueError, match="bytes per element"):
         nt.Tensor.from_numpy(np.ones(3, np.float32), dtype="float16", device=_where(device))
     with pytest.raises(TypeError, match="no NBX"):
-        nt.Tensor.from_numpy(np.ones(3, np.longdouble), device=_where(device))
+        nt.Tensor.from_numpy(np.array(["ab", "cd"], "S4"), device=_where(device))
 
 
 def _from_numpy_as(device):

@@ -1911,7 +1911,8 @@ class Tensor(_TensorBase):
 
     def memory_layout(self) -> tuple:
         """(address of the first element, device kind, device index, dtype, shape, strides): what a kernel reads."""
-        return (self.data_ptr(), self._device, self._device_idx, self._dtype, tuple(self._shape), tuple(self._strides))
+        where = self.device                 # the kind the public device names ("metal", "cuda", "cpu"), not the internal word
+        return (self.data_ptr(), where.kind, where.index, self._dtype, tuple(self._shape), tuple(self._strides))
 
     def bits(self) -> 'Tensor':
         """The same bytes read as an integer of the element's width (uint8, int16, int32, int64), a bool tensor as
@@ -1931,7 +1932,7 @@ class Tensor(_TensorBase):
         bit (a NaN equals the same NaN; +0.0 differs from -0.0). Compared on the device by the library's kernels. A
         dtype with no integer of its width is never the same (False: the caller evaluates again)."""
         if (tuple(self._shape) != tuple(other.shape) or self._dtype != other.nbx_dtype
-                or self.memory_layout()[2] != other.memory_layout()[2]):
+                or self.memory_layout()[1:3] != other.memory_layout()[1:3]):
             return False
         if self._numel == 0:
             return True
