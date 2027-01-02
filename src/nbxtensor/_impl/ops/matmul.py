@@ -27,7 +27,7 @@ from nbxtensor._impl.ops._configs import arch_smem_budget, configs_within_smem_b
 import triton.language as tl
 
 from nbxtensor._impl.ops._autotune_policy import maybe_pin_single, is_matmul_pinned
-from nbxtensor._impl.ops._common import sigmoid, tanh_fn
+from nbxtensor._impl.ops.matmul_epilogue import matmul_epilogue
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 # Vertical-fusion epilogue codes (fusion_vertical pass, EXACT gate).
@@ -262,26 +262,9 @@ def matmul_kernel(
     c_ptrs = c_ptr + stride_cm * offs_cm[:, None].to(tl.int64) + stride_cn * offs_cn[None, :].to(tl.int64)
     c_mask = (offs_cm[:, None] < M) & (offs_cn[None, :] < N)
     if EPILOGUE != 0:
-        # Per-stage rounding emulation: `c` already carries round 1 (the
-        # unfused mm's store cast); .to(fp32) is the standalone epilogue
-        # kernel's lossless load upcast. Formulas are copied VERBATIM
-        # from ops/silu.py / ops/gelu.py; the store's implicit downcast
-        # mirrors the standalone kernel's tl.store.
-        x_fp32 = c.to(tl.float32)
-        if EPILOGUE == 1:
-            out = x_fp32 * sigmoid(x_fp32)
-        elif EPILOGUE == 2:
-            cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x_fp32))
-            out = cdf * x_fp32
-        elif EPILOGUE == 3:
-            cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x_fp32 * (1.0 + 0.044715 * x_fp32 * x_fp32)))
-            out = cdf * x_fp32
-        elif EPILOGUE == 4:
-            out = tl.maximum(x_fp32, 0.0)
-        elif EPILOGUE == 5:
-            out = tanh_fn(x_fp32)
-        else:
-            out = sigmoid(x_fp32)
+        # `c` carries the rounding of the unfused product's store; the activation's own function then runs on it
+        # and the store rounds its result, as the two kernels do one after the other.
+        out = matmul_epilogue(c, EPILOGUE)
         tl.store(c_ptrs, out, mask=c_mask)
     else:
         tl.store(c_ptrs, c, mask=c_mask)
@@ -375,26 +358,8 @@ def addmm_kernel(
 
     c_ptrs = c_ptr + stride_cm * offs_cm[:, None].to(tl.int64) + stride_cn * offs_cn[None, :].to(tl.int64)
     if EPILOGUE != 0:
-        # Per-stage rounding emulation (see matmul_kernel): the unfused
-        # addmm stores the fp32 accumulator with tl.store's implicit
-        # downcast (round 1); the standalone epilogue kernel loads and
-        # upcasts to fp32. Reproduce both in-register, then apply the
-        # VERBATIM standalone formulas.
-        x_fp32 = accumulator.to(c_ptr.dtype.element_ty).to(tl.float32)
-        if EPILOGUE == 1:
-            out = x_fp32 * sigmoid(x_fp32)
-        elif EPILOGUE == 2:
-            cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * x_fp32))
-            out = cdf * x_fp32
-        elif EPILOGUE == 3:
-            cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * x_fp32 * (1.0 + 0.044715 * x_fp32 * x_fp32)))
-            out = cdf * x_fp32
-        elif EPILOGUE == 4:
-            out = tl.maximum(x_fp32, 0.0)
-        elif EPILOGUE == 5:
-            out = tanh_fn(x_fp32)
-        else:
-            out = sigmoid(x_fp32)
+        # the product rounded to its output dtype, then the activation (see matmul_kernel)
+        out = matmul_epilogue(accumulator.to(c_ptr.dtype.element_ty), EPILOGUE)
         tl.store(c_ptrs, out, mask=c_mask)
     else:
         tl.store(c_ptrs, accumulator, mask=c_mask)
