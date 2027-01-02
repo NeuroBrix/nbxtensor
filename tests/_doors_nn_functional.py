@@ -9,7 +9,7 @@ import pytest
 
 import nbxtensor as nt
 import nbxtensor.nn.functional as F
-from nbxtensor import device as devices
+from nbxtensor.backend.capabilities import backend_loads_pointers_from_memory
 from nbxtensor.dtype.nbx_dtype import DType
 
 from _door_core import AsDtype, DoorInfo, DoorSample, values
@@ -744,7 +744,9 @@ def _attention_ref(q, k, v, attn_mask=None, is_causal=False, scale=None, enable_
 
 
 def _attention_sample(dtype, q, k, v, mask=None, **more):
-    """A boolean mask (True attends) is read as 0 where it attends and minus infinity where it hides."""
+    """A boolean mask (True attends) is read as 0 where it attends and minus infinity where it hides. The roundoff of a
+    score grows with the scale: past 1 / sqrt(head size) the tolerance grows by the same ratio."""
+    steeper = max(1.0, (more.get("scale") or 0.0) * math.sqrt(getattr(q, "shape", q)[-1]))
     def reference(q, k, v, attn_mask=None, **kwargs):
         if attn_mask is not None:
             attn_mask = np.where(attn_mask, 0.0, -np.inf) if attn_mask.dtype == bool else _wide(attn_mask)
@@ -752,7 +754,7 @@ def _attention_sample(dtype, q, k, v, mask=None, **more):
     if mask is not None:
         more["attn_mask"] = mask
     return DoorSample((_operand(q, dtype), _operand(k, dtype, 7), _operand(v, dtype, 19)), more, reference,
-                      rtol=max(2e-5, 4 * _ROUNDOFF[dtype]), atol=max(1e-5, 8 * _ROUNDOFF[dtype]))
+                      rtol=max(2e-5, 4 * _ROUNDOFF[dtype]), atol=steeper * max(1e-5, 8 * _ROUNDOFF[dtype]))
 
 
 def _attention(regime, dtype):
@@ -1100,7 +1102,6 @@ def _fused_moe(device):
     """The routed sum against its definition; a backend that reads no pointer out of a tensor refuses by name."""
     def on(a, dtype):
         return nt.Tensor.from_numpy(a.astype(dtype), device=device)
-    reads = devices.device_label(device).startswith(("cuda", "hip", "rocm"))
     for tokens, width, inner in ((1, 8, 4), (5, 8, 4), (33, 64, 32), (4_099, 256, 32)):
         scores = values((tokens, 4), "float32", 0.05, 1)
         hidden = values((tokens, width), "float32", -1, 1)
@@ -1108,7 +1109,7 @@ def _fused_moe(device):
                    for i, s in enumerate(((inner, width), (inner, width), (width, inner)))]
         for dtype, rtol in (("float16", 2e-2), ("float32", 1e-4)):
             args = (on(scores, "float32"), on(hidden, dtype), *([on(w, dtype) for w in part] for part in experts), 2, 4)
-            if not reads:
+            if not backend_loads_pointers_from_memory():
                 with pytest.raises(RuntimeError, match="pointer loaded"):
                     F.fused_moe(*args)
                 return
