@@ -982,8 +982,8 @@ FloatLimits = FInfo
 def kind(dtype: "Any") -> "str"
     # The class of `dtype`: float, int, uint, bool or complex (the table's `kind`).
 def canonical_name(dtype: "Any") -> "str"
-    # The table's name for `dtype` (not checked against the table: `itemsize` refuses) `dtype` is a name, a `torch.`
-    # spelling, a Triton dtype or a DType member; an alias ("half") is returned
+    # The table's name for `dtype` (not checked against the table: `itemsize` refuses). `dtype` is a name, a name
+    # with its module's prefix, a Triton dtype or a DType member; an alias ("half") is returned
     # as written and a numpy dtype is a TypeError (`parse_dtype` reads both).
 def known_dtypes() -> "Tuple[str, ...]"
     # Every dense dtype the table carries, sorted.
@@ -1078,8 +1078,8 @@ def active() -> bool
 def next_seed() -> int
     # Next per-draw kernel seed: splitmix64 of (run_seed, counter), 31-bit.
 def next_normal(shape, dtype='float32')
-    # The run stream's next standard normals as a `dtype` numpy array of `shape` (torch's CPU `randn` for the
-    # run's seed, continued; bfloat16 as its `uint16` patterns): the draw of every seeded random op of either engine.
+    # The run stream's next standard normals as a `dtype` numpy array of `shape` (the host generator's normal draw
+    # for the run's seed, continued; bfloat16 as its `uint16` patterns): the draw of every seeded random op of either engine.
 def next_uniform(shape)
     # The run stream's next [0, 1) uniforms as a float32 numpy array of `shape` (torch's CPU `rand`, continued).
 def init_draw(shape, dtype='float32')
@@ -4122,7 +4122,7 @@ def pinned_uniform(shape)   # Uniform [0,1) float32 array of the given shape.
 ```python
 def active() -> bool   # the run stream is armed (set_run_seed with a seed): a seeded run's draws are its next values
 def init_draw(shape, dtype='float32')   # The run's next initial-noise draw as a `dtype` numpy array of `shape` - the vendor's CPU draw for the run's seed; refused when none is armed
-def next_normal(shape, dtype='float32')   # The run stream's next standard normals as a `dtype` numpy array of `shape` (torch's CPU `randn` for the run's seed, continued)
+def next_normal(shape, dtype='float32')   # The run stream's next standard normals as a `dtype` numpy array of `shape` (the host generator's normal draw for the run's seed, continued)
 def next_seed() -> int   # Next per-draw kernel seed: splitmix64 of (run_seed, counter), 31-bit.
 def next_uniform(shape)   # The run stream's next [0, 1) uniforms as a float32 numpy array of `shape` (torch's CPU `rand`, continued).
 def set_run_seed(seed)   # Arm (or disarm with None) the run stream; resets the draw counter and the init-draw generator.
