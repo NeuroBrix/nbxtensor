@@ -16,9 +16,13 @@ and never shutting up.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
+from nbxtensor import terminal
 from nbxtensor._impl.ops import _configs
+from nbxtensor.ops import autotune_cache
 
 
 class _FakeAutotuner:
@@ -42,27 +46,42 @@ def _reset_announced():
     _configs._SWEEP_ANNOUNCED[0] = False
 
 
-def test_a_cache_miss_is_announced(library_log):
+@pytest.fixture(autouse=True)
+def _a_store_of_its_own(tmp_path, monkeypatch):
+    """A sweep is recorded in this test's own folder, never in the user's store."""
+    monkeypatch.setenv("NEUROBRIX_REPLAY_CACHE", str(tmp_path / "replay"))
+
+
+@pytest.fixture
+def user_notice_log(caplog):
+    """What a user reads with no option given: the library's lines at the default level of `terminal.resolve`."""
+    level = terminal.resolve(environ={})[0]
+    caplog.set_level(level, logger="nbxtensor")
+    return lambda: "\n".join(r.getMessage() for r in caplog.records
+                             if r.name.startswith("nbxtensor") and r.levelno >= level)
+
+
+def test_a_cache_miss_is_announced(user_notice_log):
     tuned = _configs._announce_first_sweep(_FakeAutotuner())
     tuned.run("shape-a", miss=True)
-    assert "measuring kernel configurations" in library_log()
+    assert "measuring kernel configurations" in user_notice_log()
 
 
-def test_a_cache_hit_says_nothing(library_log):
+def test_a_cache_hit_says_nothing(user_notice_log):
     """The warm path is the overwhelming majority of launches. A notice there
     would be noise on every single run."""
     tuned = _configs._announce_first_sweep(_FakeAutotuner())
     tuned.run("shape-a", miss=False)
-    assert library_log() == ""
+    assert user_notice_log() == ""
 
 
-def test_it_is_said_once_not_once_per_kernel(library_log):
+def test_it_is_said_once_not_once_per_kernel(user_notice_log):
     """There are hundreds of autotuned kernels. One notice, not hundreds."""
     first, second = (_configs._announce_first_sweep(_FakeAutotuner())
                      for _ in range(2))
     first.run("a", miss=True)
     second.run("b", miss=True)
-    err = library_log()
+    err = user_notice_log()
     assert err.count("measuring kernel configurations") == 1
 
 
@@ -81,16 +100,32 @@ def test_the_wrapper_stays_and_announces_once():
     assert "run" in tuned.__dict__, "the override persists the sweeps; it must stay"
 
 
-def test_the_notice_names_the_cost_and_where_it_goes(library_log):
+def test_the_notice_names_the_cost_and_where_it_goes(user_notice_log):
     """A message that says 'please wait' without saying how long, whether it
     recurs, or where the result is kept, does not answer the question the user
     actually has."""
     tuned = _configs._announce_first_sweep(_FakeAutotuner())
     tuned.run("a", miss=True)
-    err = library_log()
+    err = user_notice_log()
     assert len(err.splitlines()) == 1, "one line, not a page"
     assert "once" in err, "must say it does not recur"
     assert "kept for later runs, which skip it" in err, "must say the result is kept and later runs skip it"
+
+
+def test_a_choice_made_without_measurement_adds_no_line_for_the_user(caplog, monkeypatch):
+    """The sweep's record also tells how many choices were not persisted for want of a measurement: a trace
+    for who debugs, at DEBUG. At the user's level the notice would be two lines, the second about nothing to act on."""
+    other, key = _FakeAutotuner(), ("shape-unmeasured",)
+    other.cache[key] = "config"
+    autotune_cache.mark_unmeasured(other, key)
+    monkeypatch.setattr(autotune_cache, "_autotuners", lambda: iter([("other_kernel", other)]))
+    caplog.set_level("DEBUG", logger="nbxtensor")
+    _configs._announce_first_sweep(_FakeAutotuner()).run("a", miss=True)
+    lines = [(r.levelno, r.getMessage()) for r in caplog.records if r.name.startswith("nbxtensor")]
+    default = terminal.resolve(environ={})[0]
+    assert [text for level, text in lines if level >= default] == [_configs._SWEEP_NOTICE]
+    traces = [level for level, text in lines if "[AUTOTUNE_CACHE]" in text and "NOT persisted" in text]
+    assert traces == [logging.DEBUG]
 
 
 def test_a_non_autotuner_is_returned_untouched():

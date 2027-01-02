@@ -11,14 +11,10 @@ from typing import Optional
 
 import numpy as np
 
-import triton
-import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
-import triton.language as tl
-
 from nbxtensor.tensor import Tensor
 from nbxtensor.memory.allocator import DeviceAllocator
 from nbxtensor.backend.runtime import gpu_backend
-from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor.quant.quantized_tensor import QuantizedTensor, STORAGE_LEAVES
 
 
 # ============================================================================
@@ -41,10 +37,19 @@ _PTR_CACHE_MAXSIZE = 256
 _ptr_cache: "OrderedDict[int, PtrTables]" = OrderedDict()
 
 
+def _leaves(weight) -> tuple:
+    """The buffers the kernels read of one expert's projection, each through a table of its own: the packed words, the
+    scales and the minimums of an int4 weight, or the one dense tensor."""
+    if isinstance(weight, QuantizedTensor):
+        return tuple([getattr(weight, leaf) for leaf in STORAGE_LEAVES])
+    return (weight,)
+
+
 def _ptr_cache_fingerprint(
     gate_weights, up_weights, down_weights, num_experts: int
 ) -> int:
-    """Stable hash over every expert's data_ptr for all three projections.
+    """Stable hash over every expert's data_ptr for all three projections,
+    the scales' and minimums' of an int4 expert with its packed words'.
 
     Any weight swap (H2D, D2D, free-and-remalloc at the same address)
     changes at least one data_ptr - and in the rare adversarial case
@@ -55,9 +60,11 @@ def _ptr_cache_fingerprint(
     vals = []
     vals.append(num_experts)
     for i in range(num_experts):
-        vals.append(gate_weights[i].data_ptr())
-        vals.append(up_weights[i].data_ptr())
-        vals.append(down_weights[i].data_ptr())
+        for w in (gate_weights[i], up_weights[i], down_weights[i]):
+            vals.append(w.data_ptr())                   # an int4 weight's: its packed words'
+            if isinstance(w, QuantizedTensor):
+                vals.append(w.scales.data_ptr())
+                vals.append(w.qmins.data_ptr())
     return hash(tuple(vals))
 
 
@@ -239,20 +246,6 @@ class PtrTables:
         self.pins = []
 
 
-@kernel_identity("pointer_tables.addr_capture")
-@triton.jit
-def _addr_capture_kernel(src_ptr, table_ptr, idx):
-    """Store the DEVICE address of src_ptr into table[idx].
-
-    The bitcast is the whole point: the launcher hands the kernel the address
-    a shader dereferences, and capturing it ON DEVICE is the one spelling that
-    is correct on every backend (verified bit-equal to the driver's own
-    address on triton_ext, #130, 2026-09-19). A host-side data_ptr() is the
-    CPU mapping on Metal, and a table of those reads as silent zeros.
-    """
-    tl.store(table_ptr + idx, tl.cast(src_ptr, tl.int64, bitcast=True))
-
-
 def _at_layer_numbers(num_experts: int, expert_ids, addresses) -> np.ndarray:
     """One card's pointer table at the LAYER's length: each of its experts' address at the expert's number, 0 where
     another card holds the expert (never read: a card is only handed the pairs routed to its own experts). The kernel
@@ -266,41 +259,40 @@ def _at_layer_numbers(num_experts: int, expert_ids, addresses) -> np.ndarray:
 def build_ptr_tables(gate_weights, up_weights, down_weights):
     """Build per-projection absolute pointer tables.
 
-    Stores each expert's data_ptr() as int64 in a GPU tensor. No offset math.
-    Total GPU allocation: 3 × E × 8 bytes per device (~3KB for 128 experts).
+    Stores each expert's device address as int64 in a GPU tensor. No offset
+    math. Total GPU allocation: 3 × E × 8 bytes per device (~3KB for 128
+    experts), three times that for int4 experts: one table each for the
+    packed words, the scales and the minimums.
 
-    On Metal the tables are built by DEVICE CAPTURE under a pinned scope
-    instead: the addresses a shader dereferences, kept alive for the table's
-    whole cache lifetime (PtrTables.pins, released on LRU eviction).
+    On Metal a buffer's data_ptr() is its CPU mapping: the tables hold the
+    address a shader dereferences, computed from the pinned allocation's own,
+    and the pin lives as long as the table (PtrTables.pins, released on LRU
+    eviction).
     """
-    from nbxtensor.quant.quantized_tensor import QuantizedTensor
-
     num_experts = len(gate_weights)
+    projections = (("gate", gate_weights), ("up", up_weights), ("down", down_weights))
     tables = PtrTables()
     tables.quantized = isinstance(gate_weights[0], QuantizedTensor)
-    if tables.quantized:
+    for name, ws in projections:
         # Uniformity contract: mixed dense/quantized expert lists are a
         # broken build - refuse loudly (ZERO FALLBACK).
-        for proj_name, ws in (("gate", gate_weights), ("up", up_weights),
-                              ("down", down_weights)):
-            if not all(isinstance(x, QuantizedTensor) for x in ws):
-                raise RuntimeError(
-                    f"ZERO FALLBACK: mixed dense/quantized experts in "
-                    f"'{proj_name}' projection - re-build the variant.")
-    else:
-        # The kernel takes ONE (stride_bk, stride_bn) pair per projection, read
+        if any(isinstance(w, QuantizedTensor) != tables.quantized for w in ws):
+            raise RuntimeError(
+                f"ZERO FALLBACK: mixed dense/quantized experts in "
+                f"'{name}' projection - re-build the variant.")
+        # The kernel takes ONE stride pair per projection and buffer, read
         # from the first expert: every expert of a projection must share it. A
         # stacked slab's views do by construction (one slab, one geometry); a
         # list mixing layouts would be read through the wrong strides in
         # silence - refuse it by name.
-        for proj_name, ws in (("gate", gate_weights), ("up", up_weights),
-                              ("down", down_weights)):
-            s0 = (tuple(ws[0].shape), ws[0].stride(0), ws[0].stride(1))
-            for eid in range(1, num_experts):
-                se = (tuple(ws[eid].shape), ws[eid].stride(0), ws[eid].stride(1))
+        labels = [f" {leaf}" for leaf in STORAGE_LEAVES] if tables.quantized else [""]
+        first = [(tuple(t.shape), t.stride(0), t.stride(1)) for t in _leaves(ws[0])]
+        for eid in range(1, num_experts):
+            for label, t, s0 in zip(labels, _leaves(ws[eid]), first):
+                se = (tuple(t.shape), t.stride(0), t.stride(1))
                 if se != s0:
                     raise RuntimeError(
-                        f"ZERO FALLBACK: MoE '{proj_name}' expert {eid} has "
+                        f"ZERO FALLBACK: MoE '{name}' expert {eid}{label} has "
                         f"(shape, strides) {se}, expert 0 {s0} - the grouped "
                         "GEMM reads every expert through one stride pair.")
 
@@ -309,101 +301,46 @@ def build_ptr_tables(gate_weights, up_weights, down_weights):
         by_device[gate_weights[i]._device_idx].append(i)
     tables.device_experts = dict(by_device)
 
+    _addr = int
     _metal = gpu_backend() == "metal"
-    if _metal and tables.quantized:
-        raise RuntimeError(
-            "ZERO FALLBACK: quantized (int4) expert tables are not proven on "
-            "Metal - the pinned-table contract was measured for the dense "
-            "bf16 grouped GEMM only. Adding the quantized path is proving "
-            "its triplet tables the same way, not assuming them.")
+    if _metal:
+        from nbxtensor.backend.triton_ext_driver import pinned_addresses, pinned_gpu_address
+        # The pin's whole-allocation kept wrap is the ONE address
+        # authority: every MTLBuffer has its own GPU VA, so an address
+        # captured through a transient launch wrap dies with that wrap
+        # (zeros, nothing raised - measured 2026-09-21), and per-expert
+        # kept wraps blow Metal's alias budget (declined at ~480,
+        # granite layer 15). Host-side arithmetic on the pinned wrap's
+        # gpu_address needs no launch and one wrap per allocation.
+        _addr = pinned_gpu_address
+
+    def _build_proj(weights, expert_ids):
+        """One table per buffer of the projection on one card, and the first expert's buffers."""
+        held = [_leaves(weights[eid]) for eid in expert_ids]
+        return [Tensor.from_numpy(_at_layer_numbers(num_experts, expert_ids, [_addr(t.data_ptr()) for t in leaf]))
+                for leaf in zip(*held)], held[0]
 
     for dev, expert_ids in by_device.items():
         DeviceAllocator.set_device(dev)
 
         if _metal:
-            # Pin FIRST - the capture launches below store their wraps under
-            # the pin, which is what keeps the captured addresses mapped.
+            # Pin FIRST: an address is read from a pinned allocation only.
             # Released when this table leaves the cache, never per call.
-            from nbxtensor.backend.triton_ext_driver import pinned_addresses
             pin = pinned_addresses(*(
-                ws[eid]
-                for ws in (gate_weights, up_weights, down_weights)
-                for eid in expert_ids))
+                leaf for _, ws in projections for eid in expert_ids for leaf in _leaves(ws[eid])))
             pin.__enter__()
             tables.pins.append(pin)
 
-            # The pin's whole-allocation kept wrap is the ONE address
-            # authority: every MTLBuffer has its own GPU VA, so an address
-            # captured through a transient launch wrap dies with that wrap
-            # (zeros, nothing raised - measured 2026-09-21), and per-expert
-            # kept wraps blow Metal's alias budget (declined at ~480,
-            # granite layer 15). Host-side arithmetic on the pinned wrap's
-            # gpu_address needs no launch and one wrap per allocation.
-            from nbxtensor.backend.triton_ext_driver import pinned_gpu_address
-
-            def _capture_proj(weights):
-                ptrs = _at_layer_numbers(num_experts, expert_ids,
-                                         [pinned_gpu_address(weights[eid].data_ptr()) for eid in expert_ids])
-                tab = Tensor.from_numpy(ptrs)
-                base = weights[expert_ids[0]]
-                return tab, base.stride(1), base.stride(0)
-
-            gp, gbk, gbn = _capture_proj(gate_weights)
-            tables.gate_ptrs[dev] = gp
-            tables.gate_stride_bk[dev] = gbk
-            tables.gate_stride_bn[dev] = gbn
-            up, ubk, ubn = _capture_proj(up_weights)
-            tables.up_ptrs[dev] = up
-            tables.up_stride_bk[dev] = ubk
-            tables.up_stride_bn[dev] = ubn
-            dp, dbk, dbn = _capture_proj(down_weights)
-            tables.down_ptrs[dev] = dp
-            tables.down_stride_bk[dev] = dbk
-            tables.down_stride_bn[dev] = dbn
-            continue
-
-        def _build_proj(weights):
-            # Absolute pointers as int64
+        for name, ws in projections:
+            built, base = _build_proj(ws, expert_ids)
+            k_dim, n_dim = (0, 1) if tables.quantized else (1, 0)     # packed [K//8, N], dense [N, K]
+            getattr(tables, f"{name}_ptrs")[dev] = built[0]
+            getattr(tables, f"{name}_stride_bk")[dev] = base[0].stride(k_dim)
+            getattr(tables, f"{name}_stride_bn")[dev] = base[0].stride(n_dim)
             if tables.quantized:
-                qw = _at_layer_numbers(num_experts, expert_ids, [weights[eid].qweight.data_ptr() for eid in expert_ids])
-                sc = _at_layer_numbers(num_experts, expert_ids, [weights[eid].scales.data_ptr() for eid in expert_ids])
-                mn = _at_layer_numbers(num_experts, expert_ids, [weights[eid].qmins.data_ptr() for eid in expert_ids])
-                base = weights[expert_ids[0]]
-                return ((Tensor.from_numpy(qw),
-                         Tensor.from_numpy(sc),
-                         Tensor.from_numpy(mn)),
-                        base.qweight.stride(0), base.qweight.stride(1),
-                        base.scales.stride(0), base.scales.stride(1))
-            ptrs = _at_layer_numbers(num_experts, expert_ids, [weights[eid].data_ptr() for eid in expert_ids])
-            ptr_table = Tensor.from_numpy(ptrs)
-            base = weights[expert_ids[0]]
-            return ptr_table, base.stride(1), base.stride(0)
-
-        if tables.quantized:
-            for name, ws in (("gate", gate_weights), ("up", up_weights),
-                             ("down", down_weights)):
-                (qw_t, sc_t, mn_t), qk, qn, sg, sn = _build_proj(ws)
-                getattr(tables, f"{name}_ptrs")[dev] = qw_t
-                getattr(tables, f"{name}_stride_bk")[dev] = qk
-                getattr(tables, f"{name}_stride_bn")[dev] = qn
+                scales = base[1]
                 tables.q_tables.setdefault(name, {})[dev] = (
-                    sc_t, mn_t, sg, sn)
-            continue
-
-        gp, gbk, gbn = _build_proj(gate_weights)
-        tables.gate_ptrs[dev] = gp
-        tables.gate_stride_bk[dev] = gbk
-        tables.gate_stride_bn[dev] = gbn
-
-        up, ubk, ubn = _build_proj(up_weights)
-        tables.up_ptrs[dev] = up
-        tables.up_stride_bk[dev] = ubk
-        tables.up_stride_bn[dev] = ubn
-
-        dp, dbk, dbn = _build_proj(down_weights)
-        tables.down_ptrs[dev] = dp
-        tables.down_stride_bk[dev] = dbk
-        tables.down_stride_bn[dev] = dbn
+                    built[1], built[2], scales.stride(0), scales.stride(1))
 
     return tables
 
