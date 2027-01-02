@@ -2314,8 +2314,8 @@ def last_position_row(t) -> np.ndarray | None
 def digest(t, algorithm: str, nbytes: int | None = None, **params) -> str
     # hashlib.new(algorithm, bytes, **params).hexdigest() over the elements in row-major order, the first nbytes
 def values_at(t, positions) -> list[float]
-    # the values at row-major flat positions, each element read alone after a device synchronisation;
-    # a position outside the tensor is refused (IndexError)
+    # the values at row-major flat positions, each element read alone, after a device synchronisation when t is on a
+    # card (a host tensor needs no card); a position outside the tensor is refused (IndexError)
 def label(t) -> str
     # shape, dtype, device and the object's id, for a diagnostic line ("-" for None): never the tensor's address
 ```

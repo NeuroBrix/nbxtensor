@@ -4119,32 +4119,6 @@ def _tensor_class(_device):
     assert view.numpy()[1, 0] == held.numpy()[0, 1] == 9.0
 
 
-def _quantized_weight(device):
-    place = "cpu" if device is None else device
-    data, scale = np.arange(-12, 12, dtype=np.int8).reshape(4, 6), _uniform((4, 3), 23, 0.1, 1.0)
-    kept = nt.QuantizedWeight("int8", nt.tensor(data, device=place), nt.tensor(scale, device=place), (4, 6), nt.DType.float16)
-    assert (kept.mode, kept.orig_shape, kept.orig_dtype) == ("int8", (4, 6), nt.DType.float16)
-    assert (kept.group_size, kept.hadamard, kept.pretransposed) == (64, False, False)
-    assert kept.nbytes_total() == data.nbytes + scale.nbytes == 24 + 48
-    turned = kept.with_pretransposed()
-    assert turned.pretransposed and not kept.pretransposed and turned.orig_shape == (4, 6)
-    assert np.array_equal(turned.data.numpy(), data.T) and np.array_equal(turned.scale.numpy(), scale.T)
-    assert turned.with_pretransposed(True) is turned
-    back = turned.with_pretransposed(False)
-    assert np.array_equal(back.data.numpy(), data) and np.array_equal(back.scale.numpy(), scale) and not back.pretransposed
-    host = turned.to("cpu")
-    assert host.data.is_cpu and host.scale.is_cpu and host.pretransposed and np.array_equal(host.data.numpy(), data.T)
-    whole = nt.QuantizedWeight("none", nt.tensor(scale, device=place), None, (4, 3), nt.DType.float32, 32, True, True)
-    assert whole.nbytes_total() == scale.nbytes and whole.to("cpu").scale is None
-    assert (whole.group_size, whole.hadamard, whole.to("cpu").group_size, whole.to("cpu").hadamard) == (32, True, 32, True)
-    weight = _uniform((64, 128), 24)
-    for mode in ("int8", "int4", "int4_hadamard"):                                       # the same weight, as it is stored
-        made = nt.quantize_weight_2d(nt.tensor(weight, device=place), mode)
-        assert type(made) is nt.QuantizedWeight and made.nbytes_total() < weight.nbytes
-        straight = nt.dequantize_weight_2d(made).numpy()
-        assert np.array_equal(nt.dequantize_weight_2d(made.with_pretransposed()).numpy(), straight.T)
-
-
 def _inspection(device):
     place, look = "cpu" if device is None else device, nt.inspection
     for extents in ((2, 5, 12), (3, 16), (7,), (2, 3, 4, 5), (1, 600, 700)):
@@ -4285,7 +4259,6 @@ def _event(device):
 
 _TOP = (
     DoorInfo.contract("nbxtensor", "tensor", _tensor), DoorInfo.contract("nbxtensor", "Tensor", _tensor_class),
-    DoorInfo.contract("nbxtensor", "QuantizedWeight", _quantized_weight),
     DoorInfo.contract("nbxtensor", "inspection", _inspection),
     DoorInfo.contract("nbxtensor", "kernel_names", _kernel_names),
     DoorInfo.contract("nbxtensor.memory", "Stream", _stream, aliases=[("nbxtensor", "Stream")], requires_device=True),

@@ -90,14 +90,16 @@ def digest(t, algorithm: str, nbytes: Optional[int] = None, **params) -> str:
 
 def values_at(t, positions) -> list:
     """The values of `t` at the row-major flat `positions`, as Python floats, each element read alone (the tensor is
-    never copied whole: a sample of a large output stays cheap). The device is synchronised first, so a kernel still
-    writing `t` is waited for. A position outside the tensor is refused (IndexError)."""
+    never copied whole: a sample of a large output stays cheap). The card of a device tensor is synchronised first, so
+    a kernel still writing `t` is waited for; a host tensor asks nothing of a card, and is read on a machine without
+    one. A position outside the tensor is refused (IndexError)."""
     from nbxtensor.memory.allocator import DeviceAllocator
     shape, positions = list(t.shape), list(positions)
     outside = [p for p in positions if not 0 <= p < t.numel()]
     if outside:
         raise IndexError(f"values_at: positions {outside} are outside a tensor of {t.numel()} elements")
-    DeviceAllocator.sync_device()
+    if not t.is_cpu:
+        DeviceAllocator.sync_device()
     out = []
     for p in positions:
         coords = []
