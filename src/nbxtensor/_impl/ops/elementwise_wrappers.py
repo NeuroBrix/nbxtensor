@@ -1493,11 +1493,18 @@ def bf16_to_fp16_gpu(src: Tensor, out: "Tensor | None" = None, saturate: bool = 
 
 def glu_wrapper(x, dim: int = -1, act_func: str = 'sigmoid') :
     """Gated Linear Unit: out = x1 * act(x2) where x is split on dim."""
+    _refuse_all_but_floats("glu", x)
+    if not -x.ndim <= dim < x.ndim:
+        raise IndexError(f"glu: dim {dim} is not an axis of a tensor of shape {tuple(x.shape)}")
     dim = dim % x.ndim
+    if x.shape[dim] % 2:
+        raise ValueError(f"glu: axis {dim} holds {x.shape[dim]} entries; its two halves take an even number")
     half_size = x.shape[dim] // 2
     x1, x2 = x.narrow(dim, 0, half_size), x.narrow(dim, half_size, half_size)
     x1, x2 = x1.contiguous(), x2.contiguous()
     output = _nt.empty_like(x1)
+    if x1.numel() == 0:
+        return output
     set_device(x1)
     glu_forward_kernel[_1d_grid(x1.numel())](
         x1, x2, output, x1.numel(), act_func,
@@ -2545,8 +2552,6 @@ def _lstm_run_direction(x, w_ih_t, w_hh_t, b_ih, b_hh, h, c, hidden, reverse):
     elif b_hh is not None:
         Wx = add(Wx, b_hh)
     out = _nt.empty((B, T, H), device=Wx.device, dtype=Wx.nbx_dtype)
-    if T == 0:
-        return out, h, c
     _core.refuse_apart("lstm", w_hh=w_hh_t, h=h)
     if tuple(h.shape) != (B, H):
         raise ValueError(f"lstm: the initial state h is {tuple(h.shape)}, the input asks for ({B}, {H})")
@@ -2607,8 +2612,14 @@ def lstm_wrapper(input_, hx, params, has_biases=True, num_layers=1,
     if x.ndim == 2:
         x = x.unsqueeze(0)                                # [T,I] -> [1,T,I]
     cdt = x.nbx_dtype
+    if x.shape[1] == 0:
+        raise ValueError("lstm: a sequence of length 0 has no last output")
 
     h0_all, c0_all = hx[0], hx[1]                          # [layers*dir, B, H]
+    if x.shape[0] == 0:
+        H = params[1].shape[1]
+        out = _nt.empty((0, x.shape[1], num_dir * H), device=x.device, dtype=cdt)
+        return out, h0_all.to(cdt).clone(), c0_all.to(cdt).clone()
     h_parts, c_parts = [], []
     layer_in = x
     for layer in range(int(num_layers)):
@@ -2635,7 +2646,7 @@ def lstm_wrapper(input_, hx, params, has_biases=True, num_layers=1,
                     if num_dir == 2 else dir_outs[0])
     h_n = _nt.cat(h_parts, dim=0)                    # [layers*dir, B, H]
     c_n = _nt.cat(c_parts, dim=0)
-    return layer_in, h_n, c_n
+    return layer_in.to(cdt), h_n.to(cdt), c_n.to(cdt)       # the recurrence ran wide: the results are the input's
 
 
 lstm_wrapper.self_manages_dtype = True

@@ -38,7 +38,8 @@ def vmm_granularity(device: int) -> Optional[int]:
 
 
 def first_vmm_replay(device: int):
-    """Return the `(replay_s, child_s)` timing pair for `device`'s initial chunk probe."""
+    """Return the `(replay_s, child_s)` timing pair for `device`'s initial chunk probe. Refused by name (`RuntimeError`) on a runtime with
+    no variable hiding its devices (Apple's): the measure is a child process shown this device alone."""
     from nbxtensor._impl.trace_replay import first_replay
     return first_replay(device)
 
@@ -50,7 +51,8 @@ def measure_vmm_chunk(
     reps: int,
     off_first: Optional[float] = None,
 ):
-    """Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`."""
+    """Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`. Refused by name as
+    `first_vmm_replay` is, where no variable hides a device from a child process."""
     from nbxtensor._impl.trace_replay import chunk_by_replay
     return chunk_by_replay(device, granularity, ks, reps, off_first=off_first)
 
@@ -110,10 +112,11 @@ def allocation_bytes(obj) -> int:
     raise KeyError(f"no recorded allocation for {type(obj).__name__} at {ptr:#x}")
 
 
-def host_values(tensor, *args, **kwargs):
-    """Read a tensor's values onto the host as a NumPy array for diagnostics."""
+def host_values(tensor) -> "np.ndarray":
+    """Every value of `tensor` as one flat float32 host array, for diagnostics (`nbxtensor.inspection.host_values`); a
+    complex tensor as its interleaved real and imaginary parts."""
     from nbxtensor.inspection import host_values as _host_values
-    return _host_values(tensor, *args, **kwargs)
+    return _host_values(tensor)
 
 
 def __getattr__(name: str):

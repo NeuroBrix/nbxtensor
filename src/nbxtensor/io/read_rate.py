@@ -151,8 +151,11 @@ def measure(files: Sequence[str], max_bytes: int, max_workers: int, within: floa
 
 def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> float:
     """Seconds this storage takes to read `nbytes`, at the rate one read of up to `sample` bytes of the weight files
-    under `directory` measures now (one worker, the page cache bypassed)."""
-    ps, _total = pieces(sorted(str(f) for f in Path(directory).rglob("*.safetensors")), sample)
+    under `directory` measures now (one worker, the page cache bypassed). A directory that holds no byte of a weight
+    file has no rate to measure: `FileNotFoundError` naming it."""
+    ps, total = pieces(sorted(str(f) for f in Path(directory).rglob("*.safetensors")), sample)
+    if total <= 0:
+        raise FileNotFoundError(f"read_seconds: no *.safetensors file with bytes to read under {directory}")
     return nbytes / trial(ps, 1)
 
 

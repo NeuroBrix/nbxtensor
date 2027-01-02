@@ -696,9 +696,11 @@ def _normalize_op(x, p: float = 2.0, dim: int = 1, eps: float = 1e-12):
     if isinstance(x, np.ndarray) and p == 2.0 and dim == -1:
         from nbxtensor._impl.ops.embedding_pool import l2_normalize
         return l2_normalize(x)
+    from nbxtensor.dtype.nbx_dtype import DType
     from nbxtensor._impl.ops.norm_wrappers import vector_norm_wrapper
-    norm = vector_norm_wrapper(x, ord=p, dim=dim, keepdim=True)
-    return dispatch("div")(x, dispatch("clamp")(norm, min_val=eps))
+    wide = x.float() if x.nbx_dtype in (DType.float16, DType.bfloat16) else x     # float16 rounds eps = 1e-12 to 0
+    norm = vector_norm_wrapper(wide, ord=p, dim=dim, keepdim=True)
+    return dispatch("div")(wide, dispatch("clamp")(norm, min_val=eps)).to(x.nbx_dtype)
 
 
 def _build_recurrent_ops():

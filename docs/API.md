@@ -531,6 +531,9 @@ def randn_like(input, *, dtype=None, device=None, out=None)
     # Draw standard normal random values with the shape of `input` (op `randn_like`).
 
 class QuantizedWeight             # quantized 2D weight container (mode, data, scale, orig_shape, orig_dtype, group_size, hadamard, pretransposed)
+    # nbytes_total() -> int (data plus scale); to(device) -> QuantizedWeight; with_pretransposed(flag=True) ->
+    # QuantizedWeight: `data` and a 2D `scale` held transposed, the layout of a weight its model multiplies as `x @ W`;
+    # `dequantize_weight_2d` gives the weight as it is held, so [K, N] when pretransposed
 nbxtensor.weight_quant.VALID_WEIGHT_QUANT_MODES: tuple = ("none", "int8", "int4", "int4_hadamard")   # a weight's mode
 def parse_weight_quant_mode(mode) -> tuple[str, bool]   # validate and parse "none" | "int8" | "int4" | "int4_hadamard" (refuses 2-bit/int2)
 def quantize_weight_2d(tensor, mode="int8", *, group_size=64, hadamard=False) -> QuantizedWeight
@@ -609,13 +612,13 @@ nt.empty_like(a).shape
 
 ```python
 def adaptive_avg_pool2d(input, output_size)
-    # The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`).
+    # The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`). An entry None of `output_size` keeps the input's extent; an input of another rank is a ValueError.
 def avg_pool1d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True)
-    # The mean over each `kernel_size` window of [N, C, L] or [C, L] (op `avg_pool1d`).
+    # The mean over each `kernel_size` window of [N, C, L] or [C, L] (op `avg_pool1d`). `ceil_mode` keeps a last window that starts inside the input or its left padding. A window that fits nowhere is a ValueError.
 def avg_pool2d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True, divisor_override=None)
-    # The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`).
+    # The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`). `ceil_mode` keeps a last window that starts inside the input or its left padding. A window that fits nowhere is a ValueError. `count_include_pad` counts the padded entries of a window, never those past the padding.
 def batch_norm(input, running_mean, running_var, weight=None, bias=None, training=False, momentum=0.1, eps=1e-05)
-    # `input` [N, C, *] normalised per channel by the running statistics (by the batch's own, and the running ones updated, when `training`), then scaled and shifted (op `batch_norm`).
+    # `input` [N, C, *] normalised per channel by the running statistics (by the batch's own, and the running ones updated, when `training`), then scaled and shifted (op `batch_norm`). No element gives no element; under `training` it is a ValueError.
 def celu(input, alpha=1.0, inplace=False)
     # max(0, input) + min(0, alpha * (exp(input / alpha) - 1)) (op `celu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
@@ -630,7 +633,7 @@ def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_paddi
 def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`).
 def dropout(input, p=0.5, training=True, inplace=False)
-    # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`).
+    # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`). `p` outside [0, 1] is a ValueError.
 def elu(input, alpha=1.0, inplace=False)
     # input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, scale_grad_by_freq=False, sparse=False)
@@ -638,35 +641,35 @@ def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, sca
 def gelu(input, approximate="none")
     # The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def glu(input, dim=-1)
-    # The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`).
+    # The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`). Takes a real floating tensor; an integer or bool one is a TypeError, an axis of odd length a ValueError, an axis out of range an IndexError.
 def group_norm(input, num_groups, weight=None, bias=None, eps=1e-05)
-    # `input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted per channel (op `group_norm`).
+    # `input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted per channel (op `group_norm`). Channels `num_groups` does not divide are a ValueError.
 def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corners=None, recompute_scale_factor=None, antialias=False)
-    # `input` resampled to `size` or by `scale_factor`, whole or fractional, in `mode`: "nearest" and "nearest-exact" ([N, C, L], [N, C, H, W], [N, C, D, H, W]), "linear" ([N, C, L]), "bilinear" ([N, C, H, W]) (op `interpolate`); `recompute_scale_factor` and `antialias` are refused.
+    # `input` resampled to `size` or by `scale_factor`, whole or fractional, in `mode`: "nearest" and "nearest-exact" ([N, C, L], [N, C, H, W], [N, C, D, H, W]), "linear" ([N, C, L]), "bilinear" ([N, C, H, W]) (op `interpolate`); the source position of each output entry is an exact fraction of the sizes, rounded once as a weight; `recompute_scale_factor` and `antialias` are refused.
 def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05)
-    # `input` normalised over its last axes `normalized_shape` (zero mean, unit variance), then scaled by `weight` and shifted by `bias` (op `layer_norm`).
+    # `input` normalised over its last axes `normalized_shape` (an int or a sequence; zero mean, unit variance), then scaled by `weight` and shifted by `bias` (op `layer_norm`).
 def leaky_relu(input, negative_slope=0.01, inplace=False)
-    # input where positive, negative_slope * input elsewhere (op `leaky_relu`). Takes a real floating tensor; an integer or bool one is a TypeError.
+    # input where positive, negative_slope * input elsewhere (op `leaky_relu`); NaN stays NaN and -0.0 stays -0.0. Takes a real floating tensor; an integer or bool one is a TypeError.
 def prelu(input, weight)
     # input where positive, weight * input elsewhere, `weight` one slope or one for each channel (op `prelu`).
 def linear(input, weight, bias=None, *, contract_half: bool=False)
-    # input @ weight.T + bias (op `linear`).
+    # input @ weight.T + bias (op `linear`). A half-precision product of at most 4 rows, none included, is stored at float32; `contract_half=True` asks for the input's own type on a taller one.
 def log_softmax(input, dim=None, _stacklevel=3, dtype=None)
     # log(softmax(input)) along `dim`, computed stably, the input cast to `dtype` first when given (op `log_softmax`).
 def max_pool2d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
-    # The largest entry of each window of [N, C, H, W], with the flat index of each when `return_indices` (ops `max_pool2d` / `max_pool2d_with_indices`).
+    # The largest entry of each window of [N, C, H, W], with the flat index of each when `return_indices` (ops `max_pool2d` / `max_pool2d_with_indices`). `ceil_mode` keeps a last window that starts inside the input or its left padding. A window that fits nowhere is a ValueError.
 def max_pool3d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
-    # The largest entry of each window of [N, C, D, H, W], with the flat index of each when `return_indices` (ops `max_pool3d` / `max_pool3d_with_indices`).
+    # The largest entry of each window of [N, C, D, H, W], with the flat index of each when `return_indices` (ops `max_pool3d` / `max_pool3d_with_indices`). `ceil_mode` keeps a last window that starts inside the input or its left padding. A window that fits nowhere is a ValueError.
 def mish(input, inplace=False)
     # input * tanh(softplus(input)) (op `mish`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None)
     # The squared difference of `input` and `target`, averaged, summed or per entry by `reduction` (op `mse_loss`); `weight` is refused. The two are real floating tensors (an integer or bool one is a TypeError) whose shapes broadcast (a ValueError otherwise); the answer is in `input`'s dtype. Over no element: an empty tensor of the broadcast shape ("none"), 0.0 ("sum"), NaN ("mean").
 def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, reduce=None, reduction="mean")
-    # The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`).
+    # The negative log-likelihood of the classes `target` under the log-probabilities `input`, [C], [N, C] or [N, C, *], `target` the same shape without C (a ValueError otherwise) (op `nll_loss`). Targets equal to `ignore_index` count for nothing; "none" answers in the shape of `target`. Over no element: an empty tensor ("none"), 0.0 ("sum"), NaN ("mean").
 def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=None)
-    # Normalize `input` along `dim` with Lp norm clamped below by `eps`.
+    # Normalize `input` along `dim` with Lp norm clamped below by `eps`; a float16 or bfloat16 input is divided in float32 and answered in its own dtype.
 def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropout: float = 0.0, train: bool = False, bidirectional: bool = False, batch_first: bool = False)
-    # Run an LSTM layer sequence through the backend seam.
+    # Run an LSTM layer sequence: (output, h_n, c_n), all in `input`'s dtype. A batch of 0 gives empty results; a sequence of length 0, or `dropout` under `train`, is a ValueError.
 def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, *, activation: str = "silu", **kwargs)
     # Run a routed gated mixture-of-experts layer through the backend seam (`activation`: "silu", "gelu", "gelu_tanh").
 def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor, *, contract_half: bool=False)
@@ -700,9 +703,9 @@ def softplus(input, beta=1.0, threshold=20.0)
 def tanh(input)
     # The hyperbolic tangent (op `tanh`). An integer or bool tensor is read in float32.
 def threshold(input, threshold, value, inplace=False)
-    # input where input > threshold, `value` elsewhere (op `threshold`).
+    # `value` where input <= threshold, input elsewhere, so a NaN stays NaN (op `threshold`).
 def unfold(input, kernel_size, dilation=1, padding=0, stride=1)
-    # The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`).
+    # The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`). A block that fits nowhere is a ValueError.
 def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1)
     # Combine an array of sliding local blocks into a large containing tensor (op `fold`).
 ```
@@ -816,7 +819,8 @@ def weight_bytes(*tables) -> int
     # The bytes the tables hold, each allocation once: a tie 0 while its source is loaded, the arenas it keeps
     # once the source is released (`tied.weight_bytes`).
 def pool_enabled() -> bool
-    # Whether the allocator parks freed blocks (`pool.parks_freed_blocks`).
+    # Whether the allocator parks a freed block in its pool: what it does now, so False inside
+    # `inspect.without_pool`; before its first allocation, what `NBX_ALLOC_POOL` asks.
 def pool_parked_cap_bytes(vendor: str, architecture: str, total_bytes: float) -> int
     # The bytes the pool may keep parked on such a device, 0 unbounded (`pool.parked_cap_bytes`).
 def pool_fit_slack(vendor: str, architecture: str) -> float
@@ -833,7 +837,8 @@ def pool_cached_bytes(device_idx=None) -> int
     # Bytes the pool keeps parked in free blocks on `device_idx` (None: every device); counted in `bytes_in_use`.
 def pool_stats() -> dict
     # A copy of the pool's counters since the process began: hits (`exact`, `fit`), `miss`, `flushes`,
-    # `evictions` and the bytes they returned.
+    # `evictions` and the bytes they returned. An operation's own blocks are counted as
+    # an allocation's are.
 def blocks_in_use(device_idx=None) -> dict
     # {address: bytes} of every block a tensor holds on `device_idx` (None: every device), the pool's free
     # blocks not in it.
@@ -871,7 +876,7 @@ def stats(device=None) -> AllocatorStats
     # `host_pinned_allocated` and the pinned peak answer one by one.
 def return_to_driver(dev: int) -> None
     # After a card's work ends, its cached free memory back to the driver (the expandable range's free chunks
-    # and the pool's free blocks).
+    # and the pool's wholly free segments; a free block beside a live one in its segment stays parked).
 def release_operation_caches(device=None) -> int
     # Between two requests: what the operations keep on `device` (a `Device` or the runtime's ordinal; None: every card
     # this process holds memory on) from one call to the next, given back to the driver with the pool's free blocks;
@@ -980,7 +985,9 @@ FloatLimits = FInfo
 def kind(dtype: "Any") -> "str"
     # The class of `dtype`: float, int, uint, bool or complex (the table's `kind`).
 def canonical_name(dtype: "Any") -> "str"
-    # The table's name for `dtype` (not checked against the table: `itemsize` refuses).
+    # The table's name for `dtype` (not checked against the table: `itemsize` refuses). `dtype` is a name, a name
+    # with its module's prefix, a Triton dtype or a DType member; an alias ("half") is returned
+    # as written and a numpy dtype is a TypeError (`parse_dtype` reads both).
 def known_dtypes() -> "Tuple[str, ...]"
     # Every dense dtype the table carries, sorted.
 def promoted(dtypes: "Sequence[str]") -> "Optional[str]"
@@ -1020,11 +1027,14 @@ def has_native_bf16() -> "bool"
     # `Compute.native_bf16`: whether the device computes bfloat16 natively.
 def set_compute_dtype(dt) -> None
     # Set the active compute dtype policy.
-def get_compute_dtype() -> "str"
-    # Return the active compute dtype policy name.
+def get_compute_dtype() -> "Optional[str]"
+    # `Compute.dtype`: the component's compute dtype by name, None when none is set.
 def attention_operand_alignment(profile: dict)
+    # How the profile aligns attention operands of different dtypes (`precision.attention_operands`: "narrowest" or
+    # "widest"); a profile without it is refused.
 def attention_weights_precision(profile: dict)
-    # How the profile aligns attention operands of different dtypes (`precision.attention_operands`); none is refused.
+    # The precision the attention weights are kept in (`precision.attention_weights`: "single" or "operand"); a profile
+    # without it is refused, an empty one (no device file in force) takes the library's generic entry.
 def contraction_accumulator_dtype(dtype: str)
     # The dtype the partial results of a split contraction are summed in: float32 for a half, else `dtype` itself.
 def saturate_scalar(value: "float", dtype)
@@ -1045,7 +1055,7 @@ def built_output_is_complex(record: Optional[Dict[str, Any]]) -> "bool"
 from nbxtensor import dtype
 dtype.parse_dtype("bfloat16") is dtype.DType.bfloat16, dtype.dtype_size(dtype.DType.float16)   # True, 2
 dtype.finfo("float16").eps, dtype.kind("int8"), dtype.canonical_name("float32"), dtype.known_dtypes()
-dtype.promoted(["float16", "bfloat16"]), dtype.binary_result("int32", "float16")   # 'float32', 'float16'
+dtype.promoted(["float16", "bfloat16"]), dtype.binary_result("int32", "float16")   # None (half floats alone stay), 'float16'
 dtype.scalar_result("float16", 2.5), dtype.float_math_input("int64")               # 'float16', 'float32'
 policy = dtype.get_policy("params=float32,compute=bfloat16,output=float32")        # a Policy
 dtype.set_compute(dtype="bfloat16"); dtype.compute().dtype; dtype.has_native_bf16()   # Compute is its record
@@ -1071,13 +1081,14 @@ def active() -> bool
 def next_seed() -> int
     # Next per-draw kernel seed: splitmix64 of (run_seed, counter), 31-bit.
 def next_normal(shape, dtype='float32')
-    # The run stream's next standard normals as a float32 numpy array of `shape` (torch's CPU `randn` for the
-    # run's seed, continued): the draw of every seeded random op of either engine.
+    # The run stream's next standard normals as a `dtype` numpy array of `shape` (the host generator's normal draw
+    # for the run's seed, continued; bfloat16 as its `uint16` patterns): the draw of every seeded random op of either engine.
 def next_uniform(shape)
     # The run stream's next [0, 1) uniforms as a float32 numpy array of `shape` (torch's CPU `rand`, continued).
 def init_draw(shape, dtype='float32')
-    # The run's next initial-noise draw as a float32 numpy array of `shape`: the vendor's CPU draw for the
-    # run's seed (`nbxtensor/random/mt19937.MT19937`), the same bytes in both engines.
+    # The run's next initial-noise draw as a `dtype` numpy array of `shape`: the vendor's CPU draw for the
+    # run's seed (`nbxtensor/random/mt19937.MT19937`), the same bytes in both engines; refused (RuntimeError) when no
+    # run seed is armed.
 ```
 
 ```python
@@ -1117,7 +1128,8 @@ def read_pickled_tensors(path) -> "Dict[str, StoredConstant]"
     # the name "": a file that names anything but a tensor is refused by that name, and nothing it says is ever run.
 # nbxtensor.io (files)
 def read_seconds(directory, nbytes: "int", sample: "int" = 256 << 20) -> "float"
-    # Measure parallel read throughput and estimate seconds to read `nbytes`.
+    # Seconds to read `nbytes` at the rate one worker reads up to `sample` bytes of the `*.safetensors` files under
+    # `directory` now, the page cache bypassed; `FileNotFoundError` when it holds none.
 def read_safetensors(path, keys=None, device="cpu", *, reader, chunk_bytes: "int", slots: "int", hold_as=None) ->
         "Dict[str, Tensor]"
     # The tensors of a safetensors file read by positioned reads, never a mapping: on the host as views of their
@@ -1177,7 +1189,7 @@ interop.host_bytes(t); interop.copy_to_address(t, address)   # host bytes; a cop
 #### `nbxtensor.tuning`
 
 ```python
-def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None, head_dim_ok=True, contract_half: bool=False, unit=None, weights=None)
+def math_attention_cost(q, k, v, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, weights=None)
     # Estimate memory and compute cost for unfused math attention.
 def chunked_math_attention_cost(q, k, v, chunk_rows, mask=None, is_causal=False, native_bf16=None, force_accum=None, contract_half: bool=False, unit=None, weights=None)
     # Estimate memory and compute cost for row-chunked math attention.
@@ -1210,7 +1222,8 @@ def certifying(on: "Optional[bool]" = None) -> "bool"
 def oracles()
     # Return the float64 reference oracle module used for kernel verification.
 def read_seconds(directory, nbytes: int, sample: int = 256 << 20) -> "float"
-    # Measure parallel read throughput and estimate seconds to read `nbytes`.
+    # Seconds to read `nbytes` at the rate one worker reads up to `sample` bytes of the `*.safetensors` files under
+    # `directory` now, the page cache bypassed; `FileNotFoundError` when it holds none.
 def reset_run_caches() -> "None"
     # Clear per-run op and dtype widening caches at request start.
 def resolve_op(op_name: str)
@@ -1257,8 +1270,8 @@ def store(acc, dtype)                   # the sum stored once in the output's dt
 
 ```python
 def gpu_backend() -> "str"                     # Return the active GPU backend kind name.
-def set_cpu_threads(threads: "int") -> "None"  # Set the worker thread count for the CPU backend pool.
-def host_values(tensor, *args, **kwargs)       # Read a tensor's values onto the host as a NumPy array for diagnostics.
+def set_cpu_threads(threads: Optional[int]) -> None  # The CPU backend pool's worker threads (1 or more); None restores the library's measurement
+def host_values(tensor) -> np.ndarray         # Every value of a tensor as one flat float32 host array (complex: interleaved real and imaginary parts)
 ```
 
 #### `nbxtensor.tuning`, `nn.functional`, `random`, `dtype`, `memory` engine doors
@@ -1437,7 +1450,7 @@ class UnreadableKey(RuntimeError)           # A certificate key could not be par
 class KeyNotCertified(RuntimeError)         # No certified entry serves this key.
 class TileUnproven(RuntimeError)            # Candidate tile failed numerical or runtime verification.
 class NotSynthesisable(RuntimeError)        # Kernel inputs cannot be synthesized for screening.
-class WideNotProvable(RuntimeError)         # Reference float64 verification could not be proved.
+class WideNotProvable(NotSynthesisable)     # A variant whose 64-bit scalar (past 2^31) the kernel dereferences.
 class ProofCouldNotRun(RuntimeError)        # Verification harness could not execute the candidate.
 class DeviceFault(RuntimeError)             # Kernel or device execution raised a hardware fault.
 class ShapeRefused(ValueError)              # Tensor shape violates an op's contract.
@@ -1546,7 +1559,7 @@ current device); "cpu" and a backend other than the one in force are refused (`D
 def tensor(data, dtype=None, device=None) -> Tensor       # (`nbxtensor.tensor` is also the submodule holding
     # Tensor: the module is callable, its call is this function) a copy of a scalar, nested list or NumPy array; Python
     # data takes torch's dtype (bool, int64, float32, complex64); bfloat16 / float8 reached from float32 by the cast
-def from_numpy(arr, device=None, dtype=None) -> Tensor    # wrap/copy NumPy array; device="cpu" shares contiguous host memory without a GPU runtime
+def from_numpy(arr, device=None, dtype=None) -> Tensor    # wrap/copy NumPy array; device="cpu" shares contiguous host memory without a GPU runtime; a NumPy scalar gives shape ()
 def zeros(*size, dtype=None, device=None) -> Tensor       # op `zeros` (float32 unless dtype)
 def ones(*size, dtype=None, device=None) -> Tensor        # op `ones`
 def empty(*size, dtype=None, device=None) -> Tensor       # op `empty`: values are whatever the memory held
@@ -1656,8 +1669,9 @@ class Event(*, enable_timing: bool = False, handle: Optional[int] = None)
     def close(self) -> None                        # the handle destroyed when owned (idempotent)
 def copy_async(src, dst, *, stream=None, non_blocking=True) -> Tensor
     # the raw bytes of one Tensor into another of the same byte size (host to device, device to host, device to
-    # device, host to host); `dst` must span one dense window (else ValueError), a strided `src` is made contiguous
-    # first; queued on `stream` (a Stream or a handle) when non_blocking or a stream is given, else a synchronous
+    # device, host to host); `dst` is contiguous or laid out exactly as `src` (same shape and strides; else
+    # ValueError), a `src` laid out otherwise (strided, transposed) is made contiguous first and its copy is finished
+    # before the return; queued on `stream` (a Stream or a handle) when non_blocking or a stream is given, else a synchronous
     # copy; returns `dst`
 ```
 
@@ -2119,9 +2133,11 @@ class DevicesVisible(RuntimeError)
 def vmm_granularity(device: int) -> Optional[int]
     # The device's VMM granularity in bytes, or None when it has no VMM
 def first_vmm_replay(device: int) -> Tuple[float, float]
-    # The chunk probe's initial replay timing `(replay_s, child_s)`
+    # The chunk probe's initial replay timing `(replay_s, child_s)`, taken in a child process shown this device alone:
+    # RuntimeError, by name, on a runtime with no variable hiding its devices (Apple's)
 def measure_vmm_chunk(device: int, granularity: int, ks: Sequence[int], reps: int, off_first: Optional[float] = None) -> Tuple[Optional[int], Dict[int, List[float]]]
-    # Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`
+    # Replay recorded allocations across candidate chunk multiples and return `(chunk, times)`; refused as
+    # `first_vmm_replay` is
 def without_pool() -> Iterator[None]
     # Temporarily disable the device allocator block pool for the current scope
 def shadowed_card(*, device: int = 0, live_bytes: Optional[Dict[int, int]] = None, cached_bytes: Optional[Dict[int, int]] = None, vmm_chunk_bytes: Optional[int] = None, vmm_range_bytes: int = 1024 << 20) -> Iterator[int]
@@ -2208,7 +2224,8 @@ def unmeasured()
 class StepStabilizer(state, label)
     # one per sequence on the slab interceptor `state`; tick(dev_idx) at each run's start: runs 1-2 pass through,
     # run 3 measures the bytes the step carves (banked at the next tick of any sequence), runs 4+ carve from its
-    # recycled StepSlab (StepSlab.for_carved), put in force as state.stab_slab; runs, total, slab
+    # recycled StepSlab (StepSlab.for_carved), put in force as state.stab_slab; runs, total, slab.
+    # Of `state` it reads and writes stab_slab, measuring, live, high_water, measured, total_measured, measure_owner
 ```
 
 ### `nbxtensor.ops.tiling_sizes`: the sizes the tiled and chunked paths cut by (the tiling table in force: `ops.tiling_policy`)
@@ -2287,7 +2304,8 @@ PAGED_DECODE_TILE_CANDIDATES: tuple
 def host_values(t) -> np.ndarray
     # every value as one flat float32 array (cast on the device); a complex tensor as its interleaved real/imag parts
 def non_finite(t) -> str | None
-    # "NaN" when a value is NaN, else "Inf" when one is infinite, else None
+    # "NaN" when a value is NaN, else "Inf" when one is infinite, else None (a float64 value past float32's range is
+    # finite)
 def value_stats(t) -> dict
     # shape, dtype, is_complex, head10 (first row), last_pos10 (last position's row, None below rank 2),
     # l2_norm (float64 accumulation), batch_norms (per batch item when the batch is 2 or 3)
@@ -2296,7 +2314,8 @@ def last_position_row(t) -> np.ndarray | None
 def digest(t, algorithm: str, nbytes: int | None = None, **params) -> str
     # hashlib.new(algorithm, bytes, **params).hexdigest() over the elements in row-major order, the first nbytes
 def values_at(t, positions) -> list[float]
-    # the values at row-major flat positions, each element read alone after a device synchronisation
+    # the values at row-major flat positions, each element read alone, after a device synchronisation when t is on a
+    # card (a host tensor needs no card); a position outside the tensor is refused (IndexError)
 def label(t) -> str
     # shape, dtype, device and the object's id, for a diagnostic line ("-" for None): never the tensor's address
 ```
@@ -2537,6 +2556,10 @@ def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: in
 SOFTMAX_FUSED_MAX_FEAT: int = 16384
     # The longest row the single-program softmax holds (a row's padded length in registers); a longer one runs the
     # looped kernel (`softmax_forward_looped_kernel`, one tile at a time, keyed as the single-program one)
+ROW_NORM_MAX_FEAT: int = 32768
+    # The longest row the layer norm and the RMS norm hold in registers, padded to a power of two. Past it the layer
+    # norm's launches are `group_norm_launches(rows, feat, 1, 1, ...)` and `rms_norm_launches` answers []; compare a
+    # row length with it to know which form runs: `feat > launch_keys.ROW_NORM_MAX_FEAT`
 def residual_rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, residual: DType, w: Optional[DType],
         out: DType) -> List[Launch]
     # `fused_ops.fused_residual_rms_norm` over rows of `feat` (the last dim): `rms_norm(x + residual)` and the sum in
@@ -2885,9 +2908,10 @@ The operands come from `numpy.random.default_rng(0)`: two machines time the same
 ```python
 def ranked_call(fn, path=None, out=print)       # fn() inside a session, its table to `out` (and `path` as JSON)
 def kernel_times() -> ContextManager[KernelTimes]
-    # a profiling session around the caller's work (Metal; another backend refused by name; one per process): every
-    # launch and every copy runs alone and is timed on the GPU at its own boundaries: the table RANKS kernels, it is
-    # not the production step's time (the batching changes)
+    # a profiling session around the caller's work (Metal and CUDA; another backend refused by name; one per process).
+    # Metal: every launch and every copy runs alone and is timed on the GPU at its own boundaries: the table RANKS
+    # kernels, it is not the production step's time (the batching changes). CUDA: each sits between two timing events
+    # on its stream, at the run's own cadence
 class KernelTimes
     # rows: {kernel name: [launches, total ms, max ms]} ('blit' for the copies); wall_s, gpu_ms, unsampled;
     # ranked() -> [(name, launches, total ms, max ms)] heaviest first; format(top=25) -> the printed table; as_dict();
@@ -2915,7 +2939,7 @@ def paused()                  # a context manager: no launch inside it is sample
 PIECE = 16 << 20                                   # the loaders' read piece
 def pieces(files, max_bytes) -> (list, int)        # (path, offset, bytes) pieces over `files`, and their total
 def trial(pieces, workers) -> float                # bytes/s reading them with `workers` threads, the cache evicted first
-def read_seconds(directory, nbytes, sample=256 << 20) -> float   # seconds to read nbytes at one worker's rate on the weight files under directory, measured now
+def read_seconds(directory, nbytes, sample=256 << 20) -> float   # seconds to read nbytes at one worker's rate on the weight files under directory, measured now; none there: FileNotFoundError
 def can_bypass_the_cache() -> bool                 # the system lets a measure read past its page cache (macOS, Linux; not Windows)
 def choose(rates, within) -> int                   # the smallest count within `within` of the best rate
 def measure(files, max_bytes, max_workers, within=0.05) -> dict
@@ -3148,10 +3172,11 @@ Pure functions operating on integer shapes and strides.
 ```python
 def numel(shape) -> int                                   # total number of elements in shape
 def contiguous_strides(shape) -> tuple[int, ...]          # row-major contiguous strides in elements
-def is_contiguous(shape, strides) -> bool                 # True when dense row-major (extent-1 dims carry any stride)
-def view_strides(old_shape: Sequence[int], old_strides: Sequence[int], new_shape) -> tuple[int, ...] | None   # reshaped view strides (ATen computeStride)
-def broadcast_shapes(*shapes) -> tuple[int, ...]          # broadcast output shape; refuses incompatible shapes by name
-def broadcast_strides(shape, strides, target) -> tuple[int, ...]        # the rule `expand` applies, as a function
+def is_contiguous(shape, strides) -> bool                 # True when dense row-major (extent-1 dims carry any stride) or empty
+def view_strides(old_shape: Sequence[int], old_strides: Sequence[int], new_shape) -> list[int] | None   # reshaped view strides (ATen computeStride)
+def broadcast_shapes(*shapes) -> tuple[int, ...]          # broadcast output shape; others refused (`ShapeRefused`)
+def broadcast_strides(shape, strides, target) -> tuple[tuple[int, ...], tuple[int, ...]]
+    # the expanded (shape, strides): the rule `expand` applies, as a function
 def slice_bounds(start: int | None, stop: int | None, size: int, step: Optional[int]=None) -> tuple[int, int]   # both bounds clamped to the axis; another step is refused
 def max_linear_offset(shape, strides) -> int              # maximum linear element offset reached by shape and strides
 ```
@@ -3278,7 +3303,7 @@ class DeviceProperties:   # device: Device; target: str (target_name); facts {fa
 def cpu_blas()   # Return the CPU BLAS backend helper module
 def host_measure()   # Return the host memory/bandwidth measurement module
 def frozen_plan()   # Return the frozen device-plan replay module
-def install_launcher(*args, **kwargs)   # Install the active backend kernel launcher hooks
+def install_launcher(force: Optional[bool] = None) -> bool   # Route kernel launches through the library's launcher: True once in place, False without Triton
 ```
 
 **Querying a device without opening a driver.** Two doors serve an application that derives what a run would launch
@@ -4057,7 +4082,7 @@ def representation_bytes(dtype: Any, numel: int, split: bool=False) -> int
 ### `nbxtensor.dtype.nbx_dtype`
 
 ```python
-def dtype_size(dtype: DType) -> int   # 
+def dtype_size(dtype: DType) -> int   # Bytes per element of a `DType` member.
 ```
 
 ### `nbxtensor.host`
@@ -4080,6 +4105,7 @@ def mt_randn(seed: int, shape: Iterable[int], dtype: Any = "float32") -> np.ndar
 
 ```python
 def device_rng_state(device=None) -> Tensor   # Return the persistent `int64[2]` device-resident `[seed, offset]` tensor for `device`.
+    # `device`: None (the current card), a card's index, "cuda:1" or a Device; the same for `manual_seed`.
 def manual_seed(seed: int, device=None) -> None   # Seed the device-resident RNG state [seed mod 2^31, 0] in place (device state only, not run stream/pin).
 def is_rng_graph_capturable() -> bool   # Return True when device RNG draws use the persistent device state without host run-stream or pin overrides.
 def drop_device_state(device_idx: Optional[int]) -> None
@@ -4104,8 +4130,8 @@ def pinned_uniform(shape)   # Uniform [0,1) float32 array of the given shape.
 
 ```python
 def active() -> bool   # the run stream is armed (set_run_seed with a seed): a seeded run's draws are its next values
-def init_draw(shape, dtype='float32')   # The run's next initial-noise draw as a float32 numpy array of `shape` - the vendor's CPU draw for
-def next_normal(shape, dtype='float32')   # The run stream's next standard normals as a float32 numpy array of `shape` (torch's CPU `randn` for the
+def init_draw(shape, dtype='float32')   # The run's next initial-noise draw as a `dtype` numpy array of `shape` - the vendor's CPU draw for the run's seed; refused when none is armed
+def next_normal(shape, dtype='float32')   # The run stream's next standard normals as a `dtype` numpy array of `shape` (the host generator's normal draw for the run's seed, continued)
 def next_seed() -> int   # Next per-draw kernel seed: splitmix64 of (run_seed, counter), 31-bit.
 def next_uniform(shape)   # The run stream's next [0, 1) uniforms as a float32 numpy array of `shape` (torch's CPU `rand`, continued).
 def set_run_seed(seed)   # Arm (or disarm with None) the run stream; resets the draw counter and the init-draw generator.
@@ -4132,7 +4158,7 @@ MAX_NDIM = ...   # (constant)
 def view_shape(count: int, shape: Sequence[int]) -> Tuple[int, ...]
     # The shape a view or reshape of `count` elements to `shape` takes: one entry of -1 is inferred from the others,
     # as ATen's `infer_size` does; a shape that does not hold exactly `count` elements, or more than one -1, or a -1
-    # the others do not divide, is refused by name (`ShapeRefused`)
+    # the others do not divide, or another negative extent, is refused by name (`ShapeRefused`)
 ```
 
 ### `nbxtensor.backend.device_names`: the names a device is known by
@@ -4584,7 +4610,7 @@ def traits(name: str) -> KernelTraits
 class KernelTraits   # What a kernel's declaration says about its launch key, for whoever certifies its settings
 def renames() -> Dict[str, str]
     # {a name data recorded a kernel under: its stable name}: for every declared kernel, its function's name and
-    # module path, and the attribute and path of every tuner that holds it
+    # module path (as the records hold it, `nbxtensor.ops.<module>.<function>`), and the attribute and path of every tuner that holds it
 def rename_records(directory: Union[str, os.PathLike], apply: bool=False) -> Dict[str, List]
     # Plan, and with `apply` make, the move of every record under `directory` to the stable names (`renames`), at the
     # positions each record format declares as a kernel name and nowhere else:
@@ -4723,7 +4749,7 @@ def rejoin(held: dict, joined: dict) -> dict
 def set_launch_observer(observer: Optional[Any]) -> None
     # Install `observer` (an object with `active()`, `record(tuned, key)` and `shadow_run(*args, **kwargs)`), or
     # remove it (None)
-def launch_observer()   # The observer in force (the no-observer when none is installed)
+def launch_observer()   # The observer in force (the no-observer when none is installed; dry in a shadow of devices)
 ```
 
 ### `nbxtensor.ops.oracles.delta_rule_rows`: the chunked gated delta rule's references, by row windows

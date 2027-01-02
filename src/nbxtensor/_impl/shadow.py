@@ -143,6 +143,7 @@ def install_shadow(
     devices = int(devices)
     from nbxtensor.errors import DeviceQueryFailed
     from nbxtensor.backend import launcher as _launcher
+    from nbxtensor.ops.launch_observer import _dry_without_observer
     try:
         visible = DA.device_count()
     except DeviceQueryFailed:
@@ -154,6 +155,7 @@ def install_shadow(
     _INSTALLED[0] = True
     _shadow_allocator(DA, devices)
     _launcher.launch = lambda kernel, grid, *a, **k: None       # every launch is skipped
+    _dry_without_observer(shadow_launch)                        # and no autotuned kernel is measured
     _shadow_values()
 
 
@@ -256,6 +258,9 @@ def _shadow_allocator(
         _set("_range_bases", [])
         _set("_VMM", {int(device): _shadow_vmm(vmm_chunk_bytes, vmm_range_bytes)})
         _set("_POOL", SegmentPool(on_block=DA._block_reported))
+        # The pool states its expandable ranges from the start (none mapped yet): every native fast path stands aside
+        # of a pool that has them, so no block the process parked for the real card is served inside the shadow.
+        DA._POOL.ranges[int(device)] = []
         _set("_pool_enabled", True)
         _set("_pool_enabled_init", True)
         _set("_stashed_hardware_profile", staticmethod(lambda: None))

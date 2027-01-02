@@ -65,7 +65,12 @@ def avg_pool2d_forward_kernel(
     if divisor_override != 0:
         divisor = tl.full((BLOCK_H, BLOCK_W), divisor_override, dtype=tl.float32)
     elif COUNT_INCLUDE_PAD:
-        divisor = tl.full((BLOCK_H, BLOCK_W), kernel_h * kernel_w, dtype=tl.float32)
+        # the window's places inside the padded input: a rounded up last window runs past it
+        h_start = h_out_offsets * stride_h - padding_h
+        w_start = w_out_offsets * stride_w - padding_w
+        h_span = tl.minimum(h_start + kernel_h, in_h + padding_h) - h_start
+        w_span = tl.minimum(w_start + kernel_w, in_w + padding_w) - w_start
+        divisor = (h_span[:, None] * w_span[None, :]).to(tl.float32)
     else:
         divisor = count_acc.to(tl.float32)
 

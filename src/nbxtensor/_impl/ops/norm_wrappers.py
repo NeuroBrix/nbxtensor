@@ -217,6 +217,7 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
     Returns (output, mean, rstd): the two statistics hold one value per row, at the shape of `x` with every normalized
     axis of size 1.
     """
+    normalized_shape = (normalized_shape,) if isinstance(normalized_shape, int) else tuple(normalized_shape)
     _core.refuse_apart("layer_norm", input=x, weight=weight, bias=bias)
     stats_shape = (*x.shape[:x.ndim - len(normalized_shape)], *([1] * len(normalized_shape)))
     if x.numel() == 0:                                 # no row, or rows of nothing, whose mean is not a number
@@ -229,6 +230,10 @@ def native_layer_norm(x, normalized_shape, weight, bias, eps=1e-5):
     batch_dim = x.numel() // feat_dim
 
     x_2d = x.contiguous().view(batch_dim, feat_dim)
+    if feat_dim > _lk.ROW_NORM_MAX_FEAT:               # one group whose channels are the row, walked in chunks
+        flat = [t if t is None else t.contiguous().view(-1) for t in (weight, bias)]
+        y, mean, rstd = group_norm_wrapper(x_2d, 1, *flat, eps)
+        return y.view_as(x), mean.view(stats_shape), rstd.view(stats_shape)
     output_2d = _nt.empty_like(x_2d)
     mean = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
     inv_std = _nt.empty(batch_dim, dtype=DType.float32, device=x.device)
@@ -311,8 +316,12 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
     if epsilon is not None:
         eps = epsilon
     _core.refuse_apart("rms_norm", input=x, weight=weight)
+    if x.numel() == 0:
+        return _nt.empty(tuple(x.shape), dtype=x.nbx_dtype if out_dtype is None else out_dtype, device=x.device)
     set_device(x)
     feat_dim = x.shape[-1]
+    if feat_dim > _lk.ROW_NORM_MAX_FEAT:
+        return _rms_norm_of_long_rows(x, weight, eps, out_dtype, weight_dtype)
     batch_dim = x.numel() // feat_dim
 
     x_contig = x.contiguous()
@@ -344,6 +353,20 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
         WEIGHT_ROUND=w_round,
     )
     return output_2d.view_as(x)
+
+
+def _rms_norm_of_long_rows(x, weight, eps, out_dtype, weight_dtype):
+    """`rms_norm` of rows no program holds in registers (`launch_keys.ROW_NORM_MAX_FEAT`): the squares are summed in
+    chunks, then each element follows the kernel's own steps, the row rounded to the weight's declared dtype."""
+    rows = x.contiguous().view(-1, x.shape[-1])
+    _, squares, count = group_norm_partial_sums(rows, 1)
+    y = _ew.mul(rows.to(DType.float32), _ew.rsqrt(_ew.add(_ew.div(squares, float(count)), float(eps))))
+    if weight is not None:
+        declared = weight.nbx_dtype if weight_dtype is None else weight_dtype
+        if _rms_weight_round_code(declared):
+            y = y.to(declared).to(DType.float32)
+        y = _ew.mul(y, weight.contiguous().view(-1).to(DType.float32))
+    return y.to(x.nbx_dtype if out_dtype is None else out_dtype).view(*x.shape)
 
 
 # NOT `_nbx_widens_on_load`: the kernel widening an fp16 INPUT on load is another
@@ -390,9 +413,14 @@ def group_norm_wrapper(x, num_groups: int, weight, bias, eps=1e-5):
     `native_group_norm_wrapper` below for the adapter.
     """
     _core.refuse_apart("group_norm", input=x, weight=weight, bias=bias)
+    N, C = x.shape[0], x.shape[1]
+    if C % num_groups:
+        raise ValueError(f"group_norm: {C} channels in {num_groups} groups")
+    if x.numel() == 0:                                 # no row, or groups of nothing, whose mean is not a number
+        nothing = [_nt.empty((N, num_groups), dtype=DType.float32, device=x.device).fill_(float("nan"))
+                   for _ in range(2)]
+        return (_nt.empty_like(x), *nothing)
     x = x.contiguous()
-    N = x.shape[0]
-    C = x.shape[1]
     HxW = x.numel() // (N * C)
     group_size = C // num_groups
 
@@ -465,6 +493,11 @@ def batch_norm_wrapper(
         )
     _core.refuse_apart("batch_norm", input=x, weight=weight, bias=bias,
                        running_mean=running_mean, running_var=running_var)
+    if 0 in x.shape:
+        if training:
+            raise ValueError(f"batch_norm: training=True takes its statistics from the input, and an input of shape "
+                             f"{tuple(x.shape)} holds no element")
+        return _nt.empty_like(x)
     orig_shape = x.shape
     if x.ndim == 2:
         x = x.unsqueeze(-1)
@@ -655,6 +688,10 @@ def group_norm_statistics(x, num_groups: int, eps: float):
     N, C = int(x.shape[0]), int(x.shape[1])
     if C % int(num_groups):
         raise ValueError(f"tiled group norm: {C} channels in {num_groups} groups")
+    if x.numel() == 0:
+        if N:
+            raise ValueError(f"group_norm_statistics: a group of an input of shape {tuple(x.shape)} holds no element")
+        return tuple(_nt.empty((0, int(num_groups)), dtype=DType.float32, device=x.device) for _ in range(2))
     HW = x.numel() // (N * C)
     mean = _nt.empty((N, int(num_groups)), dtype=DType.float32, device=x.device)
     rstd = _nt.empty((N, int(num_groups)), dtype=DType.float32, device=x.device)
@@ -675,7 +712,8 @@ def group_norm_partial_sums(x_slice, num_groups: int):
         raise ValueError(f"tiled group norm: {C} channels in {G} groups")
     if x_slice.numel() == 0:
         return (_nt.zeros((N, G), dtype=DType.float32, device=x_slice.device),
-                _nt.zeros((N, G), dtype=DType.float32, device=x_slice.device), 0)
+                _nt.zeros((N, G), dtype=DType.float32, device=x_slice.device),
+                (C // G) * math.prod(x_slice.shape[2:]))
     x = x_slice.contiguous()
     HW = x.numel() // (N * C)
     total = _nt.empty((N, G), dtype=DType.float32, device=x.device)
@@ -719,6 +757,10 @@ def group_norm_apply(x, weight, bias, num_groups: int, mean, rstd):
     from nbxtensor._impl.ops.group_norm_tiled import group_norm_apply_kernel, TILED_NORM_BLOCK, TILED_NORM_WARPS
     x = x.contiguous()
     N, C = int(x.shape[0]), int(x.shape[1])
+    if C % int(num_groups):
+        raise ValueError(f"tiled group norm: {C} channels in {num_groups} groups")
+    if x.numel() == 0:
+        return _nt.empty_like(x), mean, rstd
     HW = x.numel() // (N * C)
     if mean._device == "cpu" or getattr(mean, "_device_idx", None) != getattr(x, "_device_idx", None):
         mean, rstd = mean.to_device(x._device_idx), rstd.to_device(x._device_idx)

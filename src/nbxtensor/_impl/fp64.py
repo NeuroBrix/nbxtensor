@@ -39,9 +39,9 @@ REFUSES = frozenset("""
     grid_sampler.cc2 grid_sampler.rank2 group_norm_tiled.apply
     group_norm_tiled.compensated_total group_norm_tiled.from_sums group_norm_tiled.group_sums
     group_norm_tiled.partial_sums group_norm_tiled.stats groupnorm.forward histc
-    layernorm.forward lstm.cell_step matmul matmul.addmm matmul_m8n8k4 matmul_m8n8k4.bcast_cols
-    matmul_m8n8k4.bcast_rows matmul_m8n8k4.hi_lo matmul_m8n8k4.pow2 matmul_m8n8k4.sigmoid
-    matmul_m8n8k4.split_exponent matmul_m8n8k4.stage_split matmul_m8n8k4.tanh mma_m8n8k4.acc_rows_cols
+    layernorm.forward lstm.cell_step matmul matmul.addmm matmul.epilogue matmul_m8n8k4 matmul_m8n8k4.bcast_cols
+    matmul_m8n8k4.bcast_rows matmul_m8n8k4.hi_lo matmul_m8n8k4.pow2
+    matmul_m8n8k4.split_exponent matmul_m8n8k4.stage_split mma_m8n8k4.acc_rows_cols
     mma_m8n8k4.bcast_rows mma_m8n8k4.k4 mma_m8n8k4.row_layout_rows mma_m8n8k4.row_max mma_m8n8k4.row_sum
     mma_m8n8k4.stage_k_inner mma_m8n8k4.stage_k_outer modulate.adaln moe_decode_vec.down_combine_vec
     moe_decode_vec.down_split_vec moe_decode_vec.down_split_vec_half moe_decode_vec.gateup_vec

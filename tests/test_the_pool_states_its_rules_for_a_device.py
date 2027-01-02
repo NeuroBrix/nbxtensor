@@ -47,6 +47,12 @@ def test_the_shipped_files_answer_as_the_planner_read_them():
 
 def test_the_application_s_door_answers_the_same(described, monkeypatch):
     import nbxtensor.memory as memory
+    from nbxtensor.memory.allocator import DeviceAllocator
+    monkeypatch.setattr(DeviceAllocator, "_pool_enabled_init", False)
     monkeypatch.setenv("NBX_ALLOC_POOL", "0")
-    assert memory.pool_enabled() is False
+    assert memory.pool_enabled() is False                     # before the allocator's first block: what is asked
+    monkeypatch.setattr(DeviceAllocator, "_pool_enabled_init", True)
+    for parks in (True, False):                               # then what the allocator does, whatever is asked since
+        monkeypatch.setattr(DeviceAllocator, "_pool_enabled", parks)
+        assert memory.pool_enabled() is parks
     assert memory.pool_parked_cap_bytes("v", "capped", 8 << 30) == 2 << 30 and memory.pool_fit_slack("v", "capped") == 1.0

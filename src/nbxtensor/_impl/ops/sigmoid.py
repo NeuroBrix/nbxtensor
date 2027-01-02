@@ -9,6 +9,14 @@ from nbxtensor._impl.kernel_identity import kernel_identity
 from nbxtensor._impl.ops.exp import _exp
 
 
+@kernel_identity("sigmoid.single")
+@triton.jit
+def _sigmoid_single(x):
+    """1 / (1 + exp(-x)) in fp32, from the exponential under 1 on either side: 1 / (1 + e) or e / (1 + e)."""
+    small = _exp(-tl.abs(x))
+    return tl.math.div_rn(tl.where(x < 0.0, small, 1.0), 1.0 + small)
+
+
 @tile_independent
 @kernel_identity("sigmoid.forward")
 @triton.jit
@@ -25,7 +33,5 @@ def sigmoid_forward_kernel(
     if x.dtype == tl.float64:
         out = 1.0 / (1.0 + tl.exp(-x))
     else:
-        x = x.to(tl.float32)
-        small = _exp(-tl.abs(x))                                 # under 1 on either side: 1 / (1 + e) or e / (1 + e)
-        out = tl.math.div_rn(tl.where(x < 0.0, small, 1.0), 1.0 + small)
+        out = _sigmoid_single(x.to(tl.float32))
     tl.store(output_ptr + offset, out, mask=mask)

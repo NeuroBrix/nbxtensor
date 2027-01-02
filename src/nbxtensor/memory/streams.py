@@ -201,6 +201,9 @@ def copy_async(
     Enqueues an asynchronous DMA transfer on ``stream`` when ``non_blocking=True``
     or ``stream`` is provided; otherwise runs a synchronous ``memcpy``.
 
+    ``dst`` is contiguous, or laid out exactly as ``src`` (same shape and strides). A ``src`` laid out otherwise is
+    made contiguous first, and its copy is finished before this returns: the temporary dies here.
+
     Returns ``dst``.
     """
     if src._nbytes != dst._nbytes:
@@ -212,7 +215,12 @@ def copy_async(
     if not dst.spans_densely():
         raise ValueError("copy_async destination tensor must span a single dense memory window")
 
-    src_dense = src if src.spans_densely() else src.contiguous()
+    alike = src._shape == dst._shape and src._strides == dst._strides
+    if not (alike or dst.is_contiguous()):
+        raise ValueError(f"copy_async destination tensor of shape {dst._shape} and strides {dst._strides} must be "
+                         f"contiguous, or laid out as its source of shape {src._shape} and strides {src._strides}")
+
+    src_dense = src if alike or src.is_contiguous() else src.contiguous()
     if src_dense._nbytes == 0:
         return dst
 
@@ -229,13 +237,18 @@ def copy_async(
 
     ops = _ops if _ops is not None else _default_ops()
     if non_blocking or stream is not None:
+        handle = _stream_handle(stream)
+        if src_dense is not src and handle:
+            ops.stream_synchronize(0)     # the kernel that made it contiguous runs on the default stream
         ops.memcpy_async(
             dst.data_ptr(),
             src_dense.data_ptr(),
             src_dense._nbytes,
             kind=kind,
-            stream=_stream_handle(stream),
+            stream=handle,
         )
+        if src_dense is not src:
+            ops.stream_synchronize(handle)
     else:
         ops.memcpy(
             dst.data_ptr(),

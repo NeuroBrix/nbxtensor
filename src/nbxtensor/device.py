@@ -259,7 +259,7 @@ def properties(index: Optional[int] = None) -> DeviceProperties:
 
 def target_name() -> str:
     """The name of what this process compiles for, as its measured and certified settings are keyed: the backend and
-    the architecture, `<backend>-<arch>` ("cuda-70", "hip-gfx90a", "metal-apple-m4-pro"), read from the launcher's
+    the architecture, `<backend>-<arch>` ("cuda-70", "hip-gfx90a", "mps-apple-m4-pro"), read from the launcher's
     compile target (`backend.launcher.target`, `arch_name`). A driver that cannot answer raises its own error."""
     from nbxtensor.backend.launcher import arch_name, target
     t = target()
@@ -299,16 +299,17 @@ def gpu_backend() -> str:
     return _gpu_backend()
 
 
-def set_cpu_threads(threads: int) -> None:
-    """Set the worker thread count for the CPU backend pool."""
+def set_cpu_threads(threads: Optional[int]) -> None:
+    """Set the worker thread count of the CPU backend's pool (an int of 1 or more, else `ValueError`); None restores the
+    library's own measurement. The running pool is replaced, and OpenBLAS follows the pool's size."""
     from nbxtensor.backend.cpu.pool import set_threads
-    set_threads(int(threads))
+    set_threads(threads)
 
 
 def set_fp64_support(supported: bool) -> None:
-    """Declare whether active device kernels carry float64 support."""
+    """Declare whether the active device's kernels carry float64 (a bool, else `TypeError`)."""
     from nbxtensor.backend.capabilities import set_backend_has_fp64
-    set_backend_has_fp64(bool(supported))
+    set_backend_has_fp64(supported)
 
 
 def backend_kernels_read_data_ptr() -> bool:
@@ -349,10 +350,11 @@ def cpu_backend_installed() -> bool:
     return bool(triton_cpu_installed())
 
 
-def prewarm_compiler(*args, **kwargs) -> None:
-    """Prewarm the kernel compiler toolchain for the active target."""
+def prewarm_compiler() -> None:
+    """Compute in a daemon thread what the process's first compile pays before it can read Triton's disk cache
+    (`triton_key()`), while the caller loads its weights."""
     from nbxtensor.backend.launcher import prewarm_compiler as _prewarm
-    _prewarm(*args, **kwargs)
+    _prewarm()
 
 
 def device_facts():
@@ -451,7 +453,8 @@ def launcher():
     return _mod
 
 
-def install_launcher(*args, **kwargs):
-    """Install the active backend kernel launcher hooks."""
+def install_launcher(force: Optional[bool] = None) -> bool:
+    """Route the process's kernel launches through the library's launcher; True once it is in place, False without
+    Triton. `NBX_LAUNCHER=triton` keeps Triton's own launcher unless `force` is given."""
     from nbxtensor.backend.launcher import install as _install
-    return _install(*args, **kwargs)
+    return _install(force)

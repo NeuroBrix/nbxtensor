@@ -18,6 +18,9 @@ pub struct PoolState {
     peak_free: u64,
     /// The blocks in use, address to bytes, whichever path took them: the count the allocator's figures are read from.
     served: HashMap<u64, u64>,
+    /// The blocks served since the pool began, whichever path took them: those of exactly the size asked for, and those
+    /// split from a larger one.
+    hits: (u64, u64),
     /// The device context or runtime that issued these addresses is gone: nothing is given back to this pool again.
     retired: bool,
 }
@@ -37,6 +40,7 @@ impl PoolState {
             free_bytes: 0,
             peak_free: 0,
             served: HashMap::new(),
+            hits: (0, 0),
             retired: false,
         }
     }
@@ -83,6 +87,9 @@ impl PoolState {
         let rem = found_size - size;
         if rem > 0 {
             self.insert_block(ptr + size, rem);
+            self.hits.1 += 1;
+        } else {
+            self.hits.0 += 1;
         }
         self.free_bytes -= size;
         self.served.insert(ptr, size);
@@ -307,6 +314,12 @@ impl NativeSegmentPool {
         self.state().lock().unwrap().free_bytes
     }
 
+    /// The blocks the pool served since it began: (of exactly the size asked for, split from a larger one).
+    #[getter]
+    pub fn hits(&self) -> (u64, u64) {
+        self.state().lock().unwrap().hits
+    }
+
     /// The most bytes blocks given back ever left free in the pool.
     #[getter]
     pub fn peak_free_bytes(&self) -> u64 {
@@ -434,6 +447,24 @@ mod tests {
         pool.take_raw(0x400).unwrap();
         pool.clear();
         assert_eq!((pool.served(), pool.peak_free_bytes()), (vec![], 0));
+    }
+
+    #[test]
+    fn a_hit_is_counted_by_the_pool_whichever_path_takes_it() {
+        let dev = 97;
+        let handle = NativeSegmentPool::py_new(dev);
+        assert!(pool_take_aligned(dev, 0x400).is_none());
+        assert_eq!(handle.hits(), (0, 0));
+        handle.register_segment(0x4000, 0x1000);
+        handle.release(0x4000, 0x1000).unwrap();
+        let (pool, ptr, size) = pool_take_aligned(dev, 0x400).unwrap();
+        assert_eq!(handle.hits(), (0, 1));
+        assert!(pool_release_aligned(&pool, ptr, size));
+        handle.take(0x1000).unwrap();
+        assert_eq!(handle.hits(), (1, 1));
+        retire_device_pool(dev);
+        assert_eq!(handle.hits(), (0, 0));
+        retire_device_pool(dev);
     }
 
     #[test]

@@ -28,5 +28,5 @@ def threshold_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    out = tl.where(x > threshold_val, x, value)
+    out = tl.where(x <= threshold_val, value, x)           # a NaN is not below the threshold: it stays
     tl.store(output_ptr + offset, out, mask=mask)

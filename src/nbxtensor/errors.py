@@ -144,6 +144,12 @@ class KeyTooLargeForClass(RuntimeError):
         self.usable = int(usable) if usable is not None else self.card
         super().__init__(f"the key's operands and output ask {self.asked} bytes of the {self.usable} bytes a "
                          f"{self.card}-byte card plans against ({what})")
+        self._what = what
+
+    def __reduce__(self):
+        """Rebuilt from its own arguments: a certification's worker process hands the refusal to its parent, and the
+        default rebuilds an exception from its message alone."""
+        return type(self), (self.asked, self.card, self._what, self.usable)
 
 
 class UnreadableKey(RuntimeError):

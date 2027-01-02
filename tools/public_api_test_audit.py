@@ -20,10 +20,12 @@ one is written), executed by `tests/test_public_doors.py`, whose JUnit reports a
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib
 import importlib.util
 import inspect
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -56,6 +58,10 @@ FAMILY_OF_MODULE = {"nbxtensor.functional.pointwise": "pointwise",
 # Modules of the last family whose functions compute on tensors.
 OP_MODULES = frozenset(FAMILY_OF_MODULE) | {"nbxtensor.audio", "nbxtensor.vision", "nbxtensor.weight_quant",
                                             "nbxtensor.fused_ops"}
+
+# The calls that take an attribute's name as text.
+_NAMES_AN_ATTRIBUTE = frozenset({"getattr", "setattr", "delattr", "hasattr", "getattr_static", "attrgetter",
+                                 "methodcaller", "object", "__getattribute__", "__getattr__", "__setattr__"})
 
 Door = Tuple[str, str]
 
@@ -129,7 +135,7 @@ def grouped(doors: Mapping[Door, Any]) -> List[List[Door]]:
 # ---- the records ---------------------------------------------------------------------------------------------------
 
 def door_files(root: Path = ROOT) -> List[Path]:
-    """The files both guards are run on: the core, the tables and the runner."""
+    """The files the guards are run on: the core, the tables and the runner."""
     tests = Path(root) / "tests"
     return [tests / "_door_core.py", *sorted(tests.glob("_doors_*.py")), tests / f"{RUNNER}.py"]
 
@@ -148,6 +154,82 @@ def import_problems(files: Iterable[Path], root: Path = ROOT) -> List[str]:
         report = checker.check_engine_imports(folder)
     return [f"{kind}: {json.dumps(use, ensure_ascii=False)}" for kind in
             ("private", "missing_all", "missing_attr", "missing_doc", "unresolved") for use in report[kind]]
+
+
+def _private(name: str) -> bool:
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+
+
+def access_problems(files: Iterable[Path], root: Path = ROOT) -> List[str]:
+    """What `import_problems` cannot tell, because it follows modules and not objects: a private attribute read on
+    anything (`t._data`, `X(a)._ptr()`, `getattr(x, "_data")`), and a module of the library that is neither a
+    namespace of `SPACES` nor a name one of them publishes, however it is reached (an import, an attribute, a path in a
+    string)."""
+    core = _core(Path(root))
+    spaces = {s: importlib.import_module(s) for s in sorted(CONTAINERS)}
+    public = CONTAINERS | {f"{s}.{name}" for s, live in spaces.items() for name in getattr(live, "__all__", ())}
+
+    def inner_module(path: str) -> str:
+        """The first part of `path` that is a module of the library and no public path; "" when there is none."""
+        parts = path.split(".")
+        for end in range(2, len(parts) + 1):
+            part = ".".join(parts[:end])
+            if part in public:
+                continue
+            try:
+                found = core.resolve(part)
+            except AttributeError:
+                try:
+                    found = importlib.import_module(part)
+                except ImportError:
+                    return ""
+            return part if inspect.ismodule(found) else ""
+        return ""
+
+    problems = []
+    for file in files:
+        tree = ast.parse(file.read_text(encoding="utf-8"), str(file))
+        nodes = list(ast.walk(tree))
+        bound: Dict[str, str] = {}                      # a name of the file -> the library path an import gives it
+        reached: List[Tuple[int, str]] = []             # every library path the file writes
+        for node in nodes:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    bound[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else \
+                        alias.name.split(".")[0]
+                    reached.append((node.lineno, alias.name))
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                for alias in node.names:
+                    path = node.module if alias.name == "*" else f"{node.module}.{alias.name}"
+                    bound[alias.asname or alias.name] = path
+                    reached.append((node.lineno, path))
+        for node in nodes:
+            if isinstance(node, ast.Attribute):
+                if _private(node.attr):
+                    problems.append(f"private attribute: {file.name}:{node.lineno}: .{node.attr}")
+                links, at = [node.attr], node.value
+                while isinstance(at, ast.Attribute):
+                    links.append(at.attr)
+                    at = at.value
+                if isinstance(at, ast.Name) and at.id in bound:
+                    reached.append((node.lineno, ".".join([bound[at.id], *reversed(links)])))
+            elif isinstance(node, ast.Call):
+                called = getattr(node.func, "attr", getattr(node.func, "id", ""))
+                if called in _NAMES_AN_ATTRIBUTE:
+                    given = [*node.args, *(k.value for k in node.keywords)]
+                    owner = node.args[0] if node.args else None
+                    if isinstance(owner, ast.Name) and owner.id in bound:
+                        reached += [(node.lineno, f"{bound[owner.id]}.{a.value}") for a in node.args[1:2]
+                                    if isinstance(a, ast.Constant)]
+                    problems += [f"private attribute: {file.name}:{node.lineno}: {called}(..., {a.value!r})"
+                                 for a in given if isinstance(a, ast.Constant) and isinstance(a.value, str)
+                                 and any(map(_private, a.value.split(".")))]
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                    and re.fullmatch(r"nbxtensor(\.\w+)+", node.value):
+                reached.append((node.lineno, node.value))
+        found = {(line, inner_module(path)) for line, path in reached if path.split(".")[0] == "nbxtensor"}
+        problems += [f"internal module: {file.name}:{line}: {path}" for line, path in sorted(found) if path]
+    return problems
 
 
 def foreign_problems(files: Iterable[Path]) -> List[str]:
@@ -187,7 +269,7 @@ def record_problems(infos: Sequence[Any], doors: Mapping[Door, Any], root: Path 
                 if not samples:
                     problems.append(f"{path}: regime {regime} ({dtype}) has no sample and no `na_reasons`")
                 for i, sample in enumerate(samples):
-                    computed += sample.expected_error is None
+                    computed += isinstance(sample, core.DoorSample) and sample.expected_error is None
                     problems += [f"{path}: regime {regime} ({dtype}), sample {i}: {what}"
                                  for what in _sample_problems(core, regime, sample)]
         if not computed:
@@ -310,7 +392,7 @@ def audit(root: Path = ROOT, infos: Optional[Sequence[Any]] = None, files: Optio
     junit = {k: v for k, v in (junit or {}).items() if v}
     doors = discover_all_public_doors(root)
     files = door_files(root) if files is None else list(files)
-    gaps = foreign_problems(files) + import_problems(files, root)
+    gaps = foreign_problems(files) + import_problems(files, root) + access_problems(files, root)
     if infos is None:
         if gaps:                    # a table that fails a guard is not executed
             return gaps, {}

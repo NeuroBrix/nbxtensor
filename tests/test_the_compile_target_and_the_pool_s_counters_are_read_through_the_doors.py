@@ -39,9 +39,27 @@ def test_a_driver_that_cannot_answer_reaches_the_caller(monkeypatch):
 def test_the_pool_s_counters_are_a_copy_of_the_allocator_s(monkeypatch):
     from nbxtensor import memory
     from nbxtensor.memory.allocator import DeviceAllocator
-    held = {"exact": 3, "fit": 1, "miss": 2, "flushes": 1, "evictions": 0}
-    monkeypatch.setattr(DeviceAllocator, "_POOL", SimpleNamespace(stats=held))
+    from nbxtensor.memory.pool import SegmentPool
+    pool = SegmentPool()
+    pool.stats.update(exact=3, fit=1, miss=2, flushes=1)
+    held = dict(pool.stats)
+    monkeypatch.setattr(DeviceAllocator, "_POOL", pool)
     got = memory.pool_stats()
-    assert got == held and got is not held
+    assert got == held and got is not pool.stats
     got["flushes"] = 99
-    assert held["flushes"] == 1
+    assert pool.stats["flushes"] == 1
+
+
+def test_the_hits_a_native_pool_served_are_in_the_counters(monkeypatch):
+    """A compiled path takes its blocks from the native pool with no call on this side: its hits are added, once."""
+    from nbxtensor import memory
+    from nbxtensor.memory.allocator import DeviceAllocator
+    from nbxtensor.memory.pool import SegmentPool
+    pool = SegmentPool()
+    pool.stats.update(exact=3, fit=1)
+    pool._native.update({0: SimpleNamespace(hits=(5, 2)), 1: SimpleNamespace(hits=(1, 0))})
+    monkeypatch.setattr(DeviceAllocator, "_POOL", pool)
+    for _ in range(2):
+        got = memory.pool_stats()
+        assert (got["exact"], got["fit"]) == (9, 3)
+    assert (pool.stats["exact"], pool.stats["fit"]) == (3, 1)

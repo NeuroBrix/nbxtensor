@@ -25,5 +25,5 @@ def leaky_relu_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    out = tl.maximum(0, x) + negative_slope * tl.minimum(0, x)
+    out = tl.where(x > 0, x, negative_slope * x)           # a NaN and the sign of a zero pass through
     tl.store(output_ptr + offset, out, mask=mask)

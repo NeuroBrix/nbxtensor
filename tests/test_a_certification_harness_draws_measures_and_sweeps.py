@@ -107,8 +107,8 @@ _BY_ROWS = [
     ("sum.forward", lambda r, n: LK.row_reduce_launches("sum", r, n, F32), (3, 1 << 31), 16, 4),
     ("softmax.forward_looped", lambda r, n: LK.softmax_launches(r, n, False, F32, F32), (1, 1 << 30), 16, 8),
     ("layernorm.forward", lambda r, n: LK.layer_norm_launches(r, n, True, True, F32, F32, F32, F32),
-     (1, 1 << 30), 16, 8),
-    ("rmsnorm.forward", lambda r, n: LK.rms_norm_launches(r, n, True, F32, F32, F32), (1, 1 << 30), 16, 8),
+     (1, LK.ROW_NORM_MAX_FEAT), 16, 8),
+    ("rmsnorm.forward", lambda r, n: LK.rms_norm_launches(r, n, True, F32, F32, F32), (1, LK.ROW_NORM_MAX_FEAT), 16, 8),
     ("rmsnorm.residual_fused", lambda r, n: LK.residual_rms_norm_launches(r, n, True, F16, F32, F32, F32),
      (1, 1 << 30), 16, 14),
     ("groupnorm.forward", lambda r, n: LK.group_norm_launches(1, r, n, r, True, True, F32, F32, F32),
@@ -125,13 +125,25 @@ def test_a_long_row_key_is_drawn_at_its_fewest_rows_and_forms_itself_again(monke
     _volta_profile(monkeypatch)
     ((kernel, key),) = launches(*real)
     assert kernel == qual and key[0] > 1
-    rows, feat = _drawn(monkeypatch, qual, key, H.Room(card=gib << 30))
-    assert (rows, feat) == (1, key[1] // 2 + 1) and rows * feat * per + 8 <= gib << 30
+    card = min(gib << 30, key[0] * (key[1] // 2 + 1) * per - 1)       # a short row's top would fit in the whole card
+    rows, feat = _drawn(monkeypatch, qual, key, H.Room(card=card))
+    assert (rows, feat) == (1, key[1] // 2 + 1) and rows * feat * per + 8 <= card
     assert launches(rows, feat) == [(kernel, key)]
     assert _drawn(monkeypatch, qual, key, H.Room(card=1 << 50)) == _drawn(monkeypatch, qual, key, H.Room()) == key[:2]
     with pytest.raises(_errors.KeyTooLargeForClass):
-        H.synthesize(qual, None, key, None, room=H.Room(card=1 << 20), values=False,
+        H.synthesize(qual, None, key, None, room=H.Room(card=min(1 << 20, feat * per - 1)), values=False,
                      out_dt=key[-1] if "group" not in qual else "fp32")
+
+
+def test_a_row_no_program_holds_leaves_the_layer_and_rms_norm_kernels():
+    """Past `ROW_NORM_MAX_FEAT` the layer norm launches the group norm of one group whose channels are the row; the
+    RMS norm sums its squares in chunks and launches no certified kernel."""
+    top = LK.ROW_NORM_MAX_FEAT
+    assert LK.layer_norm_launches(3, top, True, True, F32, F32, F32, F32)[0][0] == "layernorm.forward"
+    assert LK.layer_norm_launches(3, top + 1, True, True, F32, F32, F32, F32) == LK.group_norm_launches(
+        3, top + 1, 1, 1, True, True, F32, F32, F32)
+    assert LK.rms_norm_launches(3, top, True, F32, F32, F32)[0][0] == "rmsnorm.forward"
+    assert LK.rms_norm_launches(3, top + 1, True, F32, F32, F32) == []
 
 
 def test_the_long_fp64_key_keeps_its_top_on_the_card_that_holds_it(monkeypatch):

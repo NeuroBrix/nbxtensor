@@ -11,10 +11,10 @@ from nbxtensor.dtype.nbx_dtype import DType
 from nbxtensor.ops import launch_keys as LK
 
 
-def _has_cuda() -> bool:
+def _has_card() -> bool:
     try:
         from nbxtensor.memory.allocator import DeviceAllocator
-        return nt.device.gpu_backend() == "cuda" and DeviceAllocator.device_count() > 0
+        return DeviceAllocator.device_count() > 0
     except Exception:
         return False
 
@@ -185,7 +185,7 @@ def test_matmul_epilogue_codes_and_validation(monkeypatch):
         nt.bmm_epilogue(None, None, out=object())
 
 
-@pytest.mark.skipif(not _has_cuda(), reason="requires CUDA device")
+@pytest.mark.skipif(not _has_card(), reason="needs a card")
 @pytest.mark.parametrize(
     "stride,padding,output_padding,groups,dilation,use_bias",
     [
@@ -218,7 +218,7 @@ def test_conv_transpose1d_wrapper_matches_float64_oracle_on_device(
     np.testing.assert_allclose(out, expected.astype(np.float32), atol=1e-4, rtol=1e-4)
 
 
-@pytest.mark.skipif(not _has_cuda(), reason="requires CUDA device")
+@pytest.mark.skipif(not _has_card(), reason="needs a card")
 @pytest.mark.parametrize("M", [2, 16])  # M <= 4 exercises decode fallback + _apply_matmul_epilogue
 def test_matmul_epilogues_match_unfused_on_device(M):
     from nbxtensor._impl.ops import elementwise_wrappers as ew
@@ -256,6 +256,38 @@ def test_matmul_epilogues_match_unfused_on_device(M):
     for epi, fn in (("add", ew.add), ("mul", ew.mul)):
         np.testing.assert_array_equal(nt.bmm_epilogue(ba, bb, epilogue=epi, other=bres).numpy(),
                                       fn(nt.bmm(ba, bb), bres).numpy())
+
+
+@pytest.mark.skipif(not _has_card(), reason="needs a card")
+@pytest.mark.parametrize("M", [2, 16])
+@pytest.mark.parametrize("dtype", ["float16", "bfloat16", "float32"])
+def test_a_fused_activation_gives_the_bits_of_the_activation_alone(dtype, M):
+    """Every activation a product fuses, on every product kernel, against the product then the activation, bit for bit:
+    small and large arguments, both zeros, subnormals, infinities and a NaN."""
+    from nbxtensor._impl.ops import elementwise_wrappers as ew
+
+    edge = [0.0, -0.0, 1e-7, -1e-7, 6e-39, -6e-39, 3e-4, -3e-4, 0.624, 0.626, -0.624, -0.626, 9.9, 10.1, -9.9, -10.1,
+            90.0, -90.0, 120.0, -120.0, np.inf, -np.inf, np.nan]
+    values = np.concatenate([edge, np.linspace(-12.0, 12.0, 489)]).astype(np.float32)
+    kind = getattr(nt.DType, dtype)
+    a = nt.tensor(np.ones((M, 1), np.float32)).to(kind)           # each row of the product is `values`, exactly
+    b = nt.tensor(values[None]).to(kind)
+    bias = nt.tensor(np.zeros(values.size, np.float32)).to(kind)
+    ba, bb = nt.tensor(np.ones((2, M, 1), np.float32)).to(kind), nt.tensor(np.stack([values[None]] * 2)).to(kind)
+    products = (("mm", (a, b)), ("addmm", (bias, a, b)), ("bmm", (ba, bb)))
+    activations = (("silu", {}, ew.silu), ("gelu", {"approximate": "none"}, lambda c: ew.gelu(c, approximate="none")),
+                   ("gelu", {"approximate": "tanh"}, lambda c: ew.gelu(c, approximate="tanh")),
+                   ("relu", {}, ew.relu), ("tanh", {}, ew.tanh_wrapper), ("sigmoid", {}, ew.sigmoid_wrapper))
+    for name, operands in products:
+        for epilogue, options, alone in activations:
+            fused = getattr(nt, f"{name}_epilogue")(*operands, epilogue=epilogue, **options)
+            apart = alone(getattr(nt, name)(*operands))
+            assert fused.nbx_dtype == apart.nbx_dtype
+            fused, apart = fused.to(nt.DType.float32).numpy(), apart.to(nt.DType.float32).numpy()
+            number = ~np.isnan(apart)
+            np.testing.assert_array_equal(number, ~np.isnan(fused), err_msg=f"{name} {epilogue} {options}")
+            np.testing.assert_array_equal(fused[number].view(np.int32), apart[number].view(np.int32),
+                                          err_msg=f"{name} {epilogue} {options}")
 
 
 def test_screen_oracle_apply_epilogue_f64_covers_codes_0_to_6_and_refuses_unknown():

@@ -69,34 +69,11 @@ class TritonBackend:
         except ModuleNotFoundError as exc:
             raise NotImplementedError("nbxtensor._impl.backend: no _impl.ops.dispatch module available") from exc
 
-    def _special_op(self, op_name: str) -> Optional[Callable[..., Any]]:
-        if op_name == "fused_moe":
-            return importlib.import_module("nbxtensor._impl.ops.moe_fused").fused_moe
-        if op_name == "tiled_conv2d":
-            return importlib.import_module("nbxtensor._impl.ops.fused_upsample_conv").tiled_conv2d
-        if op_name == "tiled_upsample_conv2d":
-            return importlib.import_module("nbxtensor._impl.ops.fused_upsample_conv").tiled_upsample_conv2d
-        if op_name == "normalize":
-            def _normalize(x, p: float = 2.0, dim: int = 1, eps: float = 1e-12):
-                import numpy as np
-                if isinstance(x, np.ndarray):
-                    if p == 2.0 and dim == -1:
-                        return importlib.import_module("nbxtensor._impl.ops.embedding_pool").l2_normalize(x)
-                norm = importlib.import_module("nbxtensor._impl.ops.norm_wrappers").vector_norm_wrapper(
-                    x, ord=p, dim=dim, keepdim=True
-                )
-                denom = self.execute("clamp", norm, min_val=eps)
-                return self.execute("div", x, denom)
-            return _normalize
-        return None
-
     def resolve(self, op_name: str) -> Optional[Callable[..., Any]]:
         """Resolve `op_name` from the active op dispatch table."""
         if op_name in self._resolved:
             return self._resolved[op_name]
         fn = self._dispatch_fn()(op_name)
-        if fn is None:
-            fn = self._special_op(op_name)
         self._resolved[op_name] = fn
         return fn
 
