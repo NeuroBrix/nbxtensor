@@ -138,9 +138,6 @@ UNIT_CONTRACT_OR_FAKE_CARD_FILES: dict[str, str] = {
     "tests/test_the_lstm_recurrence_is_outside_the_contract.py": (
         "unit test using _Operand / SimpleNamespace fake tensors"
     ),
-    "tests/test_the_shortcuts_of_the_library_answer_what_torch_answers.py": (
-        "PyTorch oracle selector returning cuda:0 only when torch.cuda.is_available(), else mps"
-    ),
     "tests/test_topk_stage2_merge.py": (
         "unit test using _FakeTensor double"
     ),
