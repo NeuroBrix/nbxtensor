@@ -982,9 +982,9 @@ class Tensor(_TensorBase):
 
     @property
     def imag(self) -> 'Tensor':
-        """Imaginary part (strided view, stride 2) of a complex tensor."""
+        """Imaginary part (strided view, stride 2) of a complex tensor; zeros of its own dtype, where it lies, if real."""
         if not self.is_complex():
-            return zeros(self._shape, dtype=self._dtype, device=self._device)
+            return zeros(self._shape, dtype=self._dtype, device=self.device)
         vr = self.view_as_real()
         return vr.select(vr.ndim - 1, 1)
 

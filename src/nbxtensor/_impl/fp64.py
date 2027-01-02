@@ -12,16 +12,17 @@ two halves of each element as two numbers. There every launch over fp64 elements
 from __future__ import annotations
 
 COMPUTES = frozenset("""
-    add.scalar_dev argmin atan2 atan2.atan atan2.unit binary_strided.elements_strided_nd celu.forward
-    clamp.forward copy count_nonzero count_nonzero.dim cummax.scan_part_max cummin.scan_part_min
-    cumsum.scan_part_sum cumsum.scan_part_sum_abc div.scalar_dev elu.forward eq.forward eq.scalar erf.forward
-    floor.of_subnormals floor.round_forward floor.round_half_even floor.whole_above floor.whole_below
-    floor_divide.of_floats floor_divide.scalar ge.forward ge.scalar gelu.forward glu.forward gt.forward
-    gt.scalar le.forward le.scalar log10.forward log_sigmoid.forward lt.forward lt.scalar max_reduce
-    maximum.forward maximum.of_floats min_reduce minimum.forward mish.forward mul.scalar_dev ne.forward ne.scalar
-    nonzero.rank1 pow.forward relu.forward remainder.forward remainder.of_floats remainder.scalar
-    remainder.signed_zero rsqrt.forward selu.forward softplus.forward std.dim strided_copy.nd tan.forward
-    tanh.forward trace trunc_divide.scalar
+    abs.complex abs.magnitude add.scalar_dev argmin atan2 atan2.single binary_strided.elements_strided_nd
+    celu.forward clamp.forward common.real copy count_nonzero count_nonzero.dim cummax.scan_part_max
+    cummin.scan_part_min cumsum.scan_part_sum cumsum.scan_part_sum_abc div.scalar_dev elu.forward eq.forward
+    eq.scalar erf.forward exp.forward exp.reduced exp2.forward floor.of_subnormals floor.round_forward
+    floor.round_half_even floor.whole_above floor.whole_below floor_divide.of_floats floor_divide.scalar ge.forward
+    ge.scalar gelu.forward glu.forward gt.forward gt.scalar le.forward le.scalar log.in_base log.parts log10.forward
+    log_sigmoid.forward logical.truth lt.forward lt.scalar max_reduce maximum.forward maximum.of_floats min_reduce
+    minimum.forward mish.forward mul.scalar_dev ne.forward ne.scalar neg.negative nonzero.rank1 pow.forward
+    pow.normal pow.single pow.two_product pow.two_sum relu.forward remainder.forward remainder.of_floats
+    remainder.scalar remainder.signed_zero rsqrt.forward rsqrt.single selu.forward sigmoid.forward softplus.forward
+    sqrt.parts std.dim strided_copy.nd tan.forward tan.single tanh.forward tanh.single trace trunc_divide.scalar
 """.split())
 
 REFUSES = frozenset("""

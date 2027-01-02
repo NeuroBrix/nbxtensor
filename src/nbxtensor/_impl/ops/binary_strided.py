@@ -22,10 +22,13 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  (ops/ew_synthetic.py: the recipe of the tile proof)
 from nbxtensor._impl.ops.ew_synthetic import strided_nd  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
-from nbxtensor._impl.ops.eq import _is_number, _order
+from nbxtensor._impl.ops._common import real
+from nbxtensor._impl.ops.div import _quotient
+from nbxtensor._impl.ops.eq import _compared
+from nbxtensor._impl.ops.logical_not import _truth
 from nbxtensor._impl.ops.maximum import _larger
 from nbxtensor._impl.ops.minimum import _smaller
-from nbxtensor._impl.ops.pow import _integer_power
+from nbxtensor._impl.ops.pow import _integer_power, _power
 from nbxtensor._impl.ops.remainder import _float_floor_divide, _float_remainder
 from triton.language.extra import libdevice
 
@@ -167,7 +170,7 @@ def div_strided_nd_kernel(
         y_off = y_off + idx * ys
     x = tl.load(x_ptr + x_off, mask=mask)
     y = tl.load(y_ptr + y_off, mask=mask)
-    tl.store(output_ptr + offsets, x / y, mask=mask)
+    tl.store(output_ptr + offsets, _quotient(x, y), mask=mask)
 
 
 @synthetic(strided_nd("n_elements", "shape_ptr", {"x_ptr": "x_stride_ptr"},
@@ -265,42 +268,14 @@ def elements_strided_nd_kernel(
         y_off = y_off + idx * ys
     x = tl.load(x_ptr + x_off, mask=mask, other=0)
     y = tl.load(y_ptr + y_off, mask=mask, other=1)             # a lane past the end divides by one
-    if OP == "eq":
-        if x.dtype == tl.float32:
-            out = ((_order(x) == _order(y)) & _is_number(x) & _is_number(y)).to(tl.int1)
-        else:
-            out = (x == y).to(tl.int1)
-    elif OP == "ne":
-        if x.dtype == tl.float32:
-            out = ((_order(x) != _order(y)) | ~(_is_number(x) & _is_number(y))).to(tl.int1)
-        else:
-            out = (x != y).to(tl.int1)
-    elif OP == "lt":
-        if x.dtype == tl.float32:
-            out = ((_order(x) < _order(y)) & _is_number(x) & _is_number(y)).to(tl.int1)
-        else:
-            out = (x < y).to(tl.int1)
-    elif OP == "le":
-        if x.dtype == tl.float32:
-            out = ((_order(x) <= _order(y)) & _is_number(x) & _is_number(y)).to(tl.int1)
-        else:
-            out = (x <= y).to(tl.int1)
-    elif OP == "gt":
-        if x.dtype == tl.float32:
-            out = ((_order(x) > _order(y)) & _is_number(x) & _is_number(y)).to(tl.int1)
-        else:
-            out = (x > y).to(tl.int1)
-    elif OP == "ge":
-        if x.dtype == tl.float32:
-            out = ((_order(x) >= _order(y)) & _is_number(x) & _is_number(y)).to(tl.int1)
-        else:
-            out = (x >= y).to(tl.int1)
+    if (OP == "eq") | (OP == "ne") | (OP == "lt") | (OP == "le") | (OP == "gt") | (OP == "ge"):
+        out = _compared(x, y, OP)
     elif OP == "logical_and":
-        out = (x != 0) & (y != 0)
+        out = _truth(x) & _truth(y)
     elif OP == "logical_or":
-        out = (x != 0) | (y != 0)
+        out = _truth(x) | _truth(y)
     elif OP == "logical_xor":
-        out = (x != 0).to(tl.int1) ^ (y != 0).to(tl.int1)
+        out = _truth(x) ^ _truth(y)
     elif OP == "maximum":
         out = _larger(x, y)
     elif OP == "minimum":
@@ -331,7 +306,10 @@ def elements_strided_nd_kernel(
         out = _integer_power(x, y)
     else:
         tl.static_assert(OP == "pow", "elements_strided_nd: no such operation")
-        out = libdevice.pow(x, y)
+        if x.dtype == tl.float64:
+            out = libdevice.pow(x, y)
+        else:
+            out = _power(real(x), real(y))
     tl.store(output_ptr + offsets, out, mask=mask)
 
 

@@ -16,6 +16,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.logical_not import _truth
 
 
 @tile_independent
@@ -40,8 +41,8 @@ def logical_xor_kernel(
     y = tl.load(y_ptr + offset, mask=mask, other=0.0)
 
     # Convert to bool then XOR
-    x_bool = (x != 0).to(tl.int1)
-    y_bool = (y != 0).to(tl.int1)
+    x_bool = _truth(x)
+    y_bool = _truth(y)
     result = x_bool ^ y_bool
 
     tl.store(output_ptr + offset, result.to(tl.int8), mask=mask)
