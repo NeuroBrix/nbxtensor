@@ -415,6 +415,44 @@ def test_cuda_only():
     assert has_explicit_cuda_skipif_guard(guarded_runtime)
 
 
+def test_a_skipif_about_something_else_guards_nothing() -> None:
+    for condition in ('sys.platform == "win32"', "DA.device_count() < 2", 'os.environ.get("SLOW") is None'):
+        other = f'''
+import pytest
+@pytest.mark.skipif({condition}, reason="not about the backend")
+def test_something():
+    return "cuda:0"
+'''
+        assert not has_explicit_cuda_skipif_guard(other), condition
+
+
+def test_rule_a_reaches_a_literal_at_any_depth() -> None:
+    nested = '''
+class TestMemory:
+    def test_free(self):
+        if True:
+            with open("x"):
+                def probe():
+                    return [lambda: getattr(lib, "cudaMemGetInfo")]
+                def _cuda_free_bytes():
+                    return 0
+        return probe
+'''
+    hits = scan_rule_a_source(nested)
+    assert [line for line, _ in sorted(hits)] == [7, 8], hits
+
+
+def test_rule_b_reads_code_beside_a_docstring_and_not_the_docstring() -> None:
+    mixed = '''
+class TestDevice:
+    """cuda:0"""
+    def test_it(self):
+        """cuda:1"""
+        return zeros((4,), device="cuda:2")
+'''
+    assert scan_rule_b_source(mixed) == [(6, 'string literal "cuda:2"')]
+
+
 def test_scanner_catches_positional_cuda_cuda_n_and_fstring_and_ignores_docstrings() -> None:
     pos_cuda = """
 from nbxtensor import Tensor

@@ -273,7 +273,7 @@ def stats(device=None) -> AllocatorStats:
 
 def return_to_driver(dev: int) -> None:
     """After a card's work ends, its cached free memory back to the driver (the expandable range's free chunks and
-    the pool's free blocks)."""
+    the pool's wholly free segments), with the per-thread stack the driver grew for a kernel that spills."""
     _allocator().return_to_driver(dev)
 
 

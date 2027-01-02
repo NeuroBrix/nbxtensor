@@ -212,6 +212,8 @@ def test_host_fixture_isolates_preexisting_pool_on_chosen_card_and_return_to_dri
 
     # Undeclared card 0 is full (341 MiB free): reclaim_idle > 0 triggers return_to_driver(0), which host() must isolate.
     ew_proof_child.declare_proof_cards(None)
+    # The real door would hand this segment to the driver the test does not have.
+    DeviceAllocator._POOL.add_free_segment(0, 0x300000, 1024 * 1024, 1024 * 1024)
     monkeypatch.setattr(DeviceAllocator, "reclaim_idle", staticmethod(lambda _c: 1024))
     with pytest.raises(_errors.ProofCouldNotRun, match="proof card 0"):
         _started_env(monkeypatch)

@@ -53,16 +53,16 @@ dtypes:
   int32: {bits: 32, kind: int, safetensors: I32, autotune_keys: [int32], typestr: '<i4', numpy: int32, aliases: [int]}
   int16: {bits: 16, kind: int, safetensors: I16, autotune_keys: [int16], typestr: '<i2', numpy: int16}
   int8: {bits: 8, kind: int, safetensors: I8, autotune_keys: [int8], typestr: '<i1', numpy: int8}
-  # Unsigned integers of the stated width; uint16/32/64 are carried by launch keys (a bf16 bit
-  # carrier, sort and RNG kernels), not by any container.
-  uint64: {bits: 64, kind: uint, autotune_keys: [uint64]}
-  uint32: {bits: 32, kind: uint, autotune_keys: [uint32]}
-  uint16: {bits: 16, kind: uint, autotune_keys: [uint16]}
+  # Unsigned integers of the stated width; uint16/32/64 are also carried by launch keys (a bf16 bit
+  # carrier, sort and RNG kernels).
+  uint64: {bits: 64, kind: uint, safetensors: U64, autotune_keys: [uint64]}
+  uint32: {bits: 32, kind: uint, safetensors: U32, autotune_keys: [uint32]}
+  uint16: {bits: 16, kind: uint, safetensors: U16, autotune_keys: [uint16]}
   uint8: {bits: 8, kind: uint, safetensors: U8, autotune_keys: [uint8], typestr: '<u1', numpy: uint8, aliases: [byte]}
   # One byte per element in torch and numpy (no bit packing); `int1` is Triton's spelling.
   bool: {bits: 8, kind: bool, safetensors: BOOL, autotune_keys: [int1, bool], typestr: '|b1', numpy: bool}
   # Two binary32 / two binary64, interleaved [real, imag] (numpy and torch layout).
-  complex64: {bits: 64, kind: complex, typestr: '<c8', numpy: complex64}
+  complex64: {bits: 64, kind: complex, safetensors: C64, typestr: '<c8', numpy: complex64}
   complex128: {bits: 128, kind: complex, without_fp64: complex64, typestr: '<c16', numpy: complex128}
 
 # Packed weight encodings: bits per element is a fraction of a byte and the group scales live

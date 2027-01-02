@@ -13,17 +13,19 @@ from nbxtensor._impl.ops.pow import _normal
 @kernel_identity("log.parts")
 @triton.jit
 def _log_parts(x):
-    """The fp32 `x` > 0 as 2^k * (1 + f), 1 + f in [sqrt(1/2), sqrt(2)): (k, f, f^2 / 2, c), with
-    ln(1 + f) = f - f^2 / 2 + c. A subnormal is read from its bits, which a backend may take for a zero."""
+    """The fp32 `x` > 0 as 2^k * (1 + f), 1 + f in [sqrt(1/2), sqrt(2)): (k, f, h, s, t), with
+    ln(1 + f) = f - h * f + s * t. A subnormal is read from its bits, which a backend may take for a zero. Every product
+    that feeds an addition, here and in the callers, is a written `fma`: left to the compiler, it was fused in one tile
+    and not in another, and two tiles answered one unit in the last place apart."""
     held, k = _normal(x.to(tl.int32, bitcast=True) & 0x7FFFFFFF)
     turn = (held - 0x3F3504F3) >> 23
     f = (held - (turn << 23)).to(tl.float32, bitcast=True) - 1.0
     s = f / (2.0 + f)
     z = s * s
     p = tl.math.fma(tl.math.fma(0.24279078841, z, 0.28498786688), z, 0.40000972152)
-    p = tl.math.fma(p, z, 0.66666662693) * z
-    half = 0.5 * f * f
-    return (k + turn).to(tl.float32), f, half, s * (half + p)
+    p = tl.math.fma(p, z, 0.66666662693)
+    h = 0.5 * f
+    return (k + turn).to(tl.float32), f, h, s, tl.math.fma(p, z, h * f)
 
 
 @kernel_identity("log.ends")
@@ -42,8 +44,9 @@ def _log_ends(x, out):
 @triton.jit
 def _log(x):
     """ln(x) in fp32, within one unit in the last place."""
-    k, f, half, rest = _log_parts(x)
-    out = (tl.math.fma(k, 9.0580006145e-06, rest) - half + f) + k * 0.693138122558594
+    k, f, h, s, t = _log_parts(x)
+    out = tl.math.fma(-h, f, tl.math.fma(k, 9.0580006145e-06, s * t)) + f
+    out = tl.math.fma(k, 0.693138122558594, out)
     return _log_ends(x, out)
 
 
@@ -52,10 +55,12 @@ def _log(x):
 def _log_in_base(x, SCALE: tl.constexpr, SCALE_LOW: tl.constexpr, STEP: tl.constexpr, STEP_LOW: tl.constexpr):
     """ln(x) * (SCALE + SCALE_LOW), where a doubling of `x` adds STEP + STEP_LOW: each constant in two words, the first
     short enough for its product to be exact."""
-    k, f, half, rest = _log_parts(x)
-    high = ((f - half).to(tl.int32, bitcast=True) & -4096).to(tl.float32, bitcast=True)
-    low = f - high - half + rest
-    out = k * STEP_LOW + (low + high) * SCALE_LOW + low * SCALE + high * SCALE + k * STEP
+    k, f, h, s, t = _log_parts(x)
+    high = (tl.math.fma(-h, f, f).to(tl.int32, bitcast=True) & -4096).to(tl.float32, bitcast=True)
+    low = tl.math.fma(s, t, tl.math.fma(-h, f, f - high))
+    out = tl.math.fma(low + high, SCALE_LOW, k * STEP_LOW)
+    out = tl.math.fma(high, SCALE, tl.math.fma(low, SCALE, out))
+    out = tl.math.fma(k, STEP, out)
     return _log_ends(x, out)
 
 

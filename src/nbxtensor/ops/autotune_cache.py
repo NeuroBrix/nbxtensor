@@ -59,7 +59,11 @@ def _dir() -> str:
     (`set_replay_cache_dir`), else, UNTIL THE ENGINE GIVES ITS OWN, the one the engine's own environment variable and
     home name (kept only so the engine keeps its cache where it is; removed with the engine's call, see the changelog).
 
-    This was a module global computed at import time. A value frozen at import
+    Read at each call: the directory given (a callable is called again) and `NEUROBRIX_REPLAY_CACHE`. Computed once, when
+    this module is imported: `_HOME_REPLAY_DIR`, the default under the home directory - a `HOME` changed later does not
+    move it.
+
+    The whole answer was once a module global computed at import time. A value frozen at import
     from an environment variable is the same class of defect as a literal
     standing in for a runtime value: whoever imports the module first decides it
     for the whole process. Measured 2026-09-17 - a test redirecting

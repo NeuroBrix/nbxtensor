@@ -198,14 +198,16 @@ def backend_loads_pointers_from_memory() -> bool:
     test_the_moe_table_reads_through_a_pinned_scope, 2026-09-20; the archived
     fork had no such scope and the same load returned zeros with nothing
     raised - the measured defect this gate refuses). So the metal row is a
-    SELECTION read, not a constant - and the selection is the engine's, so the
-    engine DECLARES it here on every Metal run's entry
-    (`triton/metal_backend.ensure_triton_metal_or_raise`); undeclared, the table's
-    False stands until a launcher proves its own lifetime contract. Until
-    2026-09-26 this function imported the engine's metal_backend to ask, which
-    widened the library's boundary (the ratchet cell went red on main).
+    SELECTION read, not a constant: `metal_backend.selected_metal_backend`
+    declares what the launcher it names proved. Asked before the first card
+    tensor, nothing is declared yet: the selection is made here, never the
+    table's False for a launcher nobody named. A selection that is refused (no
+    Metal launcher installed, or a declared one absent) is refused by its name.
     """
     backend = _rt.gpu_backend()
+    if backend == "metal" and "loads_pointers_from_memory" not in _DECLARED_CAPABILITIES.get(backend, {}):
+        from nbxtensor.backend.metal_backend import selected_metal_backend
+        selected_metal_backend()
     declared = _DECLARED_CAPABILITIES.get(backend, {}).get("loads_pointers_from_memory")
     if declared is not None:
         return declared

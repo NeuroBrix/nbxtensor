@@ -337,3 +337,42 @@ def test_python_runs_while_a_narrowing_does(slow_lock):
         stop = True
         thread.join()
     assert during > 10, during
+
+
+def test_a_scalar_array_keeps_its_shape_both_ways():
+    """A 0-D array is one element of shape (): `np.ascontiguousarray` alone would make it (1,)."""
+    value = np.array(-1.5, dtype=np.float32)
+    bits = C.f32_to_bf16_bits(value)
+    assert bits.shape == () and bits.dtype == np.uint16 and int(bits) == 0xBFC0
+    wide = C.bf16_bits_to_f32(bits)
+    assert wide.shape == () and wide.dtype == np.float32 and float(wide) == -1.5
+    assert int(C.f32_to_bf16_bits(np.array(np.nan, dtype=np.float32))) == 0x7FC0
+
+
+def test_a_scalar_void_carrier_keeps_its_shape():
+    carrier = np.array(0xBFC0, dtype=np.uint16).view("V2")
+    assert carrier.shape == ()
+    assert C.bf16_bits(carrier).shape == () and int(C.bf16_bits(carrier)) == 0xBFC0
+    wide = C.bf16_bits_to_f32(carrier)
+    assert wide.shape == () and float(wide) == -1.5
+
+
+def test_a_scalar_is_written_into_the_given_array():
+    out = np.zeros((), dtype=np.uint16)
+    assert C.f32_to_bf16_bits(np.array(2.0, dtype=np.float32), out=out) is out and int(out) == 0x4000
+
+
+@pytest.mark.parametrize("shape", [(1,), (1, 1), (0,), (2, 0), (2, 3)])
+def test_every_other_shape_is_kept_both_ways(shape):
+    values = np.arange(int(np.prod(shape)), dtype=np.float32).reshape(shape)
+    bits = C.f32_to_bf16_bits(values)
+    assert bits.shape == shape
+    np.testing.assert_array_equal(C.bf16_bits_to_f32(bits), values)
+    assert C.bf16_bits_to_f32(bits).shape == shape
+
+
+@pytest.mark.parametrize("code, name", [("U16", "uint16"), ("U32", "uint32"), ("U64", "uint64"), ("C64", "complex64")])
+def test_the_safetensors_codes_of_the_wide_unsigned_and_complex_types(code, name):
+    from nbxtensor.dtype import itemsize as widths
+    assert widths.from_safetensors(code) == name
+    assert widths.itemsize(name) == np.dtype(name).itemsize

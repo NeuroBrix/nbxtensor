@@ -33,7 +33,7 @@ def bf16_bits(a: np.ndarray) -> np.ndarray:
     if a.dtype == np.uint16:
         return a
     if a.dtype.kind == "V" and a.dtype.itemsize == 2:
-        return np.ascontiguousarray(a).view(np.uint16)
+        return np.ascontiguousarray(a).view(np.uint16).reshape(a.shape)    # ascontiguousarray makes a 0-d array (1,)
     raise TypeError(f"a bfloat16 host carrier is uint16 bits or a 2-byte void array, not {a.dtype}")
 
 
@@ -44,8 +44,8 @@ def f32_to_bf16_bits(a: np.ndarray, out: Optional[np.ndarray] = None) -> np.ndar
     become infinities; every NaN becomes the quiet NaN 0x7FC0. Streamed in fixed steps: the peak is the output plus
     one step: one `uint32` and one `bool` buffer of `min(size, _STEP)` elements, made once and reused by every step
     (`_f32_to_bf16_workspace`)."""
-    a = np.ascontiguousarray(a, dtype=np.float32)
-    flat = a.reshape(-1)
+    shape = np.shape(a)                                       # () stays (): ascontiguousarray makes a 0-d array (1,)
+    flat = np.ascontiguousarray(a, dtype=np.float32).reshape(-1)
     u = flat.view(np.uint32)
     bits = np.empty(flat.shape, dtype=np.uint16) if out is None else out.reshape(-1)
     width = min(flat.size, _STEP)
@@ -62,7 +62,7 @@ def f32_to_bf16_bits(a: np.ndarray, out: Optional[np.ndarray] = None) -> np.ndar
         np.isnan(flat[i:i + _STEP], out=nan)
         if nan.any():
             np.copyto(bits[i:i + _STEP], _QUIET_NAN, where=nan)
-    return bits.reshape(a.shape) if out is None else out
+    return bits.reshape(shape) if out is None else out
 
 
 def _f32_to_bf16_workspace(elements: int) -> int:
@@ -84,8 +84,8 @@ def _widen(bits: np.ndarray) -> np.ndarray:
 def bf16_bits_to_f32(bits: np.ndarray) -> np.ndarray:
     """The exact float32 values of bfloat16 patterns (`uint16`, or the 2-byte void carrier): a bfloat16 is the top
     sixteen bits of a float32, so the widening loses nothing."""
-    b = np.ascontiguousarray(bf16_bits(bits))
-    return _widen(b).reshape(b.shape)
+    b = bf16_bits(bits)
+    return _widen(np.ascontiguousarray(b)).reshape(b.shape)
 
 
 def bf16_bits_to_f16(bits: np.ndarray, out: Optional[np.ndarray] = None, saturate: bool = False) -> np.ndarray:

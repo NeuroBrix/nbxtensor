@@ -82,3 +82,25 @@ def test_a_visible_device_is_refused():
             print("REFUSED")
     """)
     assert r.returncode == 0 and "REFUSED" in r.stdout, r.stderr[-1500:]
+
+
+@pytest.mark.cardless
+def test_the_scoped_shadow_s_pool_has_its_range_from_the_start():
+    """Every native fast path asks `not DA._POOL.ranges` before it serves a parked block: the shadow's pool states its
+    device's ranges, none mapped yet, so a block parked for the real card is not served inside; what stood before the
+    shadow stands after it."""
+    r = _shadow("""
+        from nbxtensor.memory.allocator import DeviceAllocator as DA
+        from nbxtensor.memory.pool import SegmentPool
+        real = DA._POOL = SegmentPool(on_block=DA._block_reported, shared_native=True)
+        DA._pool_enabled = DA._pool_enabled_init = True
+        real.add_free_segment(1, 0x7A0000000000, 1 << 20, 1 << 20)
+        with shadow.shadowed_card(device=1, vmm_chunk_bytes=2 << 20):
+            assert DA._POOL is not real and DA._POOL.ranges == {1: []}, DA._POOL.ranges
+            inside = DA.alloc_device(1 << 20, 1)
+            assert inside and inside != 0x7A0000000000, hex(inside)
+        assert DA._POOL is real and not real.ranges
+        assert real.take(1, 1 << 20) == 0x7A0000000000
+        print("RANGES")
+    """)
+    assert r.returncode == 0 and "RANGES" in r.stdout, r.stderr[-1500:]

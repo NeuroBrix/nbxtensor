@@ -12,7 +12,7 @@ Contract
 
 Order (each step the library's own path, then the driver's):
   1. the library's caches on the device go back first - the allocator's free blocks and expandable range chunks
-     (`DeviceAllocator.return_to_driver`), the cached page-locked host buffers (`pinned_pool.release_host_pinned`);
+     and the stack the driver grew for a kernel that spills (`DeviceAllocator.return_to_driver`), the cached page-locked host buffers (`pinned_pool.release_host_pinned`);
   2. the device's primary context is reset (CUDA `cuDevicePrimaryCtxReset`, HIP `hipDevicePrimaryCtxReset`): the driver
      frees every allocation, module, stream and event of the process on the device, the runtime's included;
   3. only once the driver has answered the reset with success, the library forgets the device: the allocator retires
