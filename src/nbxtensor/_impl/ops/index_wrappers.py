@@ -186,7 +186,6 @@ from nbxtensor._impl.ops.logical_xor import logical_xor_kernel
 from nbxtensor._impl.ops.bitwise_left_shift import bitwise_left_shift_kernel
 from nbxtensor._impl.ops.bitwise_right_shift import bitwise_right_shift_kernel
 from nbxtensor._impl.ops.rand_op import rand_kernel, randn_kernel
-from nbxtensor._impl.ops.clamp_min import clamp_min_forward_kernel
 from nbxtensor._impl.ops.conv_transpose2d import conv_transpose2d_kernel
 from nbxtensor._impl.ops.cummax import scan_part_max_kernel
 from nbxtensor._impl.ops.cummin import scan_part_min_kernel
@@ -231,6 +230,9 @@ def where_wrapper(cond, x=None, y=None) :
         _core.refuse_argument("where", "self", x, "one of its two values must be a tensor")
     _core.refuse_apart("where", condition=cond, input=x if isinstance(x, Tensor) else None,
                        other=y if isinstance(y, Tensor) else None)
+    if _core._is_complex(x, y):
+        (xr, xi), (yr, yi) = _ew._parts(x), _ew._parts(y)
+        return _ew.complex_wrapper(where_wrapper(cond, xr, yr), where_wrapper(cond, xi, yi))
     if not isinstance(x, Tensor):
         x, y = _beside(x, y)
     elif not isinstance(y, Tensor):
@@ -254,6 +256,10 @@ def masked_fill(x, mask, value: float) :
         value = value.item()
     else:
         _core.refuse_apart("masked_fill", input=x, mask=mask, value=value if isinstance(value, Tensor) else None)
+    if x.is_complex():
+        re, im = _ew._parts(value)
+        return _ew.complex_wrapper(masked_fill(x.real, mask, re), masked_fill(x.imag, mask, im))
+    _core._refuse_complex("masked_fill: a real tensor", value)
     out_shape = tuple(broadcast_shapes(x.shape, mask.shape))
     if isinstance(value, Tensor):
         return where_wrapper(mask, value.to(x.nbx_dtype).expand(out_shape), x)
@@ -754,8 +760,10 @@ def bucketize_wrapper(x, boundaries, out_int32: bool = False,
         raise ValueError(f"bucketize: the boundaries must be one sorted vector (1-D); got shape "
                          f"{list(boundaries.shape)}")
     _core.refuse_apart("bucketize", input=x, boundaries=boundaries)
-    xc = x.contiguous()
-    bc = boundaries.contiguous()
+    _core._refuse_complex("bucketize", x, boundaries)
+    common = _core._wider_dtype(x._dtype, boundaries._dtype)            # the kernel reads both in one dtype
+    xc = x.to(common).contiguous()
+    bc = boundaries.to(common).contiguous()
     n = 1
     for d in xc.shape:
         n *= int(d)
@@ -764,10 +772,10 @@ def bucketize_wrapper(x, boundaries, out_int32: bool = False,
         # No boundary is below any element: every index is 0, and the empty
         # boundary vector has no buffer to bind (a one-image Qwen3-VL request
         # buckets over cu_seqlens[1:-1], which is empty).
-        out = _nt.zeros(list(xc.shape) or [1], dtype=DType.int64,
+        out = _nt.zeros(list(xc.shape), dtype=DType.int64,
                               device=xc.device)
         return out.to(DType.int32) if out_int32 else out
-    out = _nt.empty(list(xc.shape) or [1], dtype=DType.int64,
+    out = _nt.empty(list(xc.shape), dtype=DType.int64,
                           device=xc.device)
     if n > 0:
         BLOCK = min(1024, triton.next_power_of_2(n))

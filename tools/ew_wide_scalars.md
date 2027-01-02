@@ -54,7 +54,6 @@ passed there is an integer argument. Value scalars are never addresses: their wi
 | `cat_copy_kernel_8` | total_elements_a, total_elements_b, total_elements_c, total_elements_d, total_elements_e, total_elements_f, total_elements_g, total_elements_h | dim_offset_b, dim_offset_c, dim_offset_d, dim_offset_e, dim_offset_f, dim_offset_g, dim_offset_h, dim_prod_post, dim_size_in_a, dim_size_in_b, dim_size_in_c, dim_size_in_d, dim_size_in_e, dim_size_in_f, dim_size_in_g, dim_size_out | dim_offset_a, dim_size_in_h |
 | `celu_forward_kernel` | alpha, n_elements | - | - |
 | `clamp_forward_kernel` | max_val, min_val, n_elements | - | - |
-| `clamp_min_forward_kernel` | min_val, n_elements | - | - |
 | `col2im1d_kernel` | K, L_in, L_out, pad, stride | C_out | - |
 | `col2im2d_kernel` | IH, IW, KH, KW, OH, OW, hw_out, ph, pw, sh, sw | N, C_out | - |
 | `constant_pad_1d_kernel` | batch_size, out_size, total | - | in_size, pad_left |

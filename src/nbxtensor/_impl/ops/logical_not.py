@@ -15,6 +15,20 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 
+@kernel_identity("logical.truth")
+@triton.jit
+def _truth(x):
+    """Whether an element is not zero. A float is read by its bits: a backend that flushes subnormals calls the smallest
+    numbers zero when it compares them."""
+    if x.dtype == tl.float32:
+        out = (x.to(tl.int32, bitcast=True) & 0x7FFFFFFF) != 0
+    elif x.dtype.is_floating() and x.dtype.primitive_bitwidth == 16:
+        out = (x.to(tl.int16, bitcast=True) & 0x7FFF) != 0
+    else:
+        out = x != 0
+    return out
+
+
 @tile_independent
 @kernel_identity("logical_not.forward")
 @triton.jit
@@ -30,5 +44,5 @@ def logical_not_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
 
-    result = (x == 0)
+    result = ~_truth(x)
     tl.store(output_ptr + offset, result, mask=mask)

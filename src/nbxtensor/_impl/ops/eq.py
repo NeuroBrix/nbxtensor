@@ -8,11 +8,12 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import real
 
 
-# A float32 is compared by its IEEE-754 bits. An Apple GPU reads a number below the smallest normal one (1.18e-38) as
-# zero wherever it compares: 1e-40 was equal to 0.0 and was not over it. No compiler flag changes it, so the device's
-# comparison is not asked. Every other dtype takes the device's own comparison.
+# A float32 or a half is compared by IEEE-754 bits. An Apple GPU reads a number below the smallest normal one (1.18e-38)
+# as zero wherever it compares: 1e-40 was equal to 0.0 and was not over it. No compiler flag changes it, so the device's
+# comparison is not asked. Whole numbers and float64 take the device's own comparison.
 @kernel_identity("eq.order")
 @triton.jit
 def _order(x):
@@ -29,6 +30,32 @@ def _is_number(x):
     return (x.to(tl.int32, bitcast=True) & 0x7FFFFFFF) <= 0x7F800000
 
 
+@kernel_identity("eq.compared")
+@triton.jit
+def _compared(x, y, OP: tl.constexpr):
+    """x OP y as booleans, OP one of eq, ne, lt, le, gt, ge. A NaN is unequal to everything and ordered with nothing."""
+    if x.dtype.is_int() or x.dtype == tl.float64:
+        a, b = x, y
+        numbers = True
+    else:
+        a, b = _order(real(x)), _order(real(y))
+        numbers = _is_number(real(x)) & _is_number(real(y))
+    if OP == "eq":
+        answer = (a == b) & numbers
+    elif OP == "ne":
+        answer = (a != b) | (numbers == 0)
+    elif OP == "lt":
+        answer = (a < b) & numbers
+    elif OP == "le":
+        answer = (a <= b) & numbers
+    elif OP == "gt":
+        answer = (a > b) & numbers
+    else:
+        tl.static_assert(OP == "ge", "eq.compared: no such comparison")
+        answer = (a >= b) & numbers
+    return answer.to(tl.int1)
+
+
 @tile_independent
 @kernel_identity("eq.forward")
 @triton.jit
@@ -43,11 +70,7 @@ def eq_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    if x.dtype == tl.float32:
-        answer = (_order(x) == _order(y)) & _is_number(x) & _is_number(y)
-    else:
-        answer = x == y
-    tl.store(output_ptr + offset, answer.to(tl.int1), mask=mask)
+    tl.store(output_ptr + offset, _compared(x, y, "eq"), mask=mask)
 
 @synthetic(flat("n_elements"))
 @tile_independent
@@ -64,8 +87,4 @@ def eq_scalar_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    if x.dtype == tl.float32:
-        answer = (_order(x) == _order(scalar)) & _is_number(x) & _is_number(scalar)
-    else:
-        answer = x == scalar
-    tl.store(output_ptr + offset, answer.to(tl.int1), mask=mask)
+    tl.store(output_ptr + offset, _compared(x, scalar, "eq"), mask=mask)

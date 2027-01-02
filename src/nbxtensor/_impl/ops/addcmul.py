@@ -15,6 +15,7 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import real
 
 
 @synthetic(flat("n_elements"))
@@ -38,5 +39,8 @@ def addcmul_forward_kernel(
     t1 = tl.load(tensor1_ptr + offset, mask=mask)
     t2 = tl.load(tensor2_ptr + offset, mask=mask)
 
-    result = x + value * t1 * t2
+    if x.dtype.is_int():
+        result = x + value * t1 * t2
+    else:
+        result = real(x) + value * real(t1) * real(t2)      # a half computed in itself overflows before the sum
     tl.store(output_ptr + offset, result, mask=mask)

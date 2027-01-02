@@ -6,7 +6,57 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
-from nbxtensor._impl.ops._common import float_dtype
+from nbxtensor._impl.ops._common import real
+from nbxtensor._impl.ops.pow import _normal
+
+
+@kernel_identity("log.parts")
+@triton.jit
+def _log_parts(x):
+    """The fp32 `x` > 0 as 2^k * (1 + f), 1 + f in [sqrt(1/2), sqrt(2)): (k, f, f^2 / 2, c), with
+    ln(1 + f) = f - f^2 / 2 + c. A subnormal is read from its bits, which a backend may take for a zero."""
+    held, k = _normal(x.to(tl.int32, bitcast=True) & 0x7FFFFFFF)
+    turn = (held - 0x3F3504F3) >> 23
+    f = (held - (turn << 23)).to(tl.float32, bitcast=True) - 1.0
+    s = f / (2.0 + f)
+    z = s * s
+    p = tl.math.fma(tl.math.fma(0.24279078841, z, 0.28498786688), z, 0.40000972152)
+    p = tl.math.fma(p, z, 0.66666662693) * z
+    half = 0.5 * f * f
+    return (k + turn).to(tl.float32), f, half, s * (half + p)
+
+
+@kernel_identity("log.ends")
+@triton.jit
+def _log_ends(x, out):
+    """`out`, or what a logarithm is where there is none to compute: -inf of a zero, inf of inf, NaN of a negative
+    number and of a NaN."""
+    bits = x.to(tl.int32, bitcast=True)
+    size = bits & 0x7FFFFFFF
+    out = tl.where(size == 0x7F800000, float("inf"), out)
+    out = tl.where((size > 0x7F800000) | (bits < 0), float("nan"), out)
+    return tl.where(size == 0, float("-inf"), out)
+
+
+@kernel_identity("log.single")
+@triton.jit
+def _log(x):
+    """ln(x) in fp32, within one unit in the last place."""
+    k, f, half, rest = _log_parts(x)
+    out = (tl.math.fma(k, 9.0580006145e-06, rest) - half + f) + k * 0.693138122558594
+    return _log_ends(x, out)
+
+
+@kernel_identity("log.in_base")
+@triton.jit
+def _log_in_base(x, SCALE: tl.constexpr, SCALE_LOW: tl.constexpr, STEP: tl.constexpr, STEP_LOW: tl.constexpr):
+    """ln(x) * (SCALE + SCALE_LOW), where a doubling of `x` adds STEP + STEP_LOW: each constant in two words, the first
+    short enough for its product to be exact."""
+    k, f, half, rest = _log_parts(x)
+    high = ((f - half).to(tl.int32, bitcast=True) & -4096).to(tl.float32, bitcast=True)
+    low = f - high - half + rest
+    out = k * STEP_LOW + (low + high) * SCALE_LOW + low * SCALE + high * SCALE + k * STEP
+    return _log_ends(x, out)
 
 
 @tile_independent
@@ -22,4 +72,8 @@ def log_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, tl.log(x.to(float_dtype(x.dtype))), mask=mask)
+    if x.dtype == tl.float64:
+        out = tl.log(x)
+    else:
+        out = _log(real(x))
+    tl.store(output_ptr + offset, out, mask=mask)

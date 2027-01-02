@@ -30,13 +30,13 @@ from nbxtensor.memory import reset_for_test, PagedKVCache
 
 ```python
 def abs(input, *, out=None)
-    # |input|, element-wise (op `abs`).
+    # |input|, element-wise (op `abs`). A complex tensor gives the modulus, in the dtype of its parts.
 def add(input, other, *, alpha=1, out=None)
-    # input + alpha * other (op `add`).
+    # input + alpha * other (op `add`). Either may be a number or complex; the shapes broadcast.
 def addcdiv(input, tensor1, tensor2, *, value=1, out=None)
-    # input + value * tensor1 / tensor2 (op `addcdiv`).
+    # input + value * tensor1 / tensor2 (op `addcdiv`). The three broadcast and are computed in their common dtype; whole numbers and bools are read in float32.
 def addcmul(input, tensor1, tensor2, *, value=1, out=None)
-    # input + value * tensor1 * tensor2 (op `addcmul`).
+    # input + value * tensor1 * tensor2 (op `addcmul`). The three broadcast and are computed in their common dtype.
 def angle(input, *, out=None)
     # The argument of each complex entry, 0 or pi for a real one (op `angle`).
 def bitwise_and(input, other, *, out=None)
@@ -50,107 +50,107 @@ def bitwise_or(input, other, *, out=None)
 def bitwise_right_shift(input, other, *, out=None)
     # input >> other for integer tensors, arithmetic for signed ones (op `bitwise_right_shift`). A float, complex or bool operand is a TypeError.
 def bucketize(input, boundaries, *, out_int32=False, right=False, out=None)
-    # The index of the bucket each entry falls in, `boundaries` sorted ascending (op `bucketize`).
+    # The index of the bucket each entry falls in, `boundaries` sorted ascending (op `bucketize`). Both are read in their common dtype; a complex operand is a TypeError.
 def fill_where(input, mask, value)
     # Return a copy of `input` with `value` written where `mask` is True.
 def sub_from(input, other)
     # Return `other - input` element-wise.
 def ceil(input, *, out=None)
-    # The smallest integer value not below each entry (op `ceil`).
+    # The smallest integer value not below each entry (op `ceil`). Whole numbers come back as they are, a complex tensor is a TypeError.
 def clamp(input, min=None, max=None, *, out=None)
-    # Each entry held within [min, max]; either bound may be None, not both (op `clamp`). NaN where the entry or a bound is NaN; -0.0 is under +0.0.
+    # Each entry held within [min, max]; either bound may be None, not both (op `clamp`). NaN where the entry or a bound is NaN; -0.0 is under +0.0. Whole numbers held to a fractional bound come back in float32; a complex operand is a TypeError.
 def clip(input, min=None, max=None, *, out=None)
-    # `clamp`'s other name (op `clip`). NaN where the entry or a bound is NaN; -0.0 is under +0.0.
+    # `clamp`'s other name (op `clip`). NaN where the entry or a bound is NaN; -0.0 is under +0.0. Whole numbers held to a fractional bound come back in float32; a complex operand is a TypeError.
 def complex(real, imag, *, out=None)
-    # The complex tensor real + i * imag (op `complex`).
+    # The complex tensor real + i * imag (op `complex`). The two parts broadcast and are read in their common dtype.
 def cos(input, *, out=None)
-    # cos(input), element-wise (op `cos`). An integer or bool tensor is read in float32.
+    # cos(input), element-wise (op `cos`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def div(input, other, *, rounding_mode=None, out=None)
-    # input / other; `rounding_mode` None (true division), "trunc" or "floor" (op `div`).
+    # input / other; `rounding_mode` None (true division), "trunc" or "floor" (op `div`). A true division takes complex operands (a complex divisor that is zero or infinite gives NaN); with a `rounding_mode` they are a TypeError.
 def eq(input, other, *, out=None)
-    # input == other, element-wise (op `eq`).
+    # input == other, element-wise (op `eq`). Complex entries are compared by both parts.
 def erf(input, *, out=None)
-    # The error function, element-wise (op `erf`). An integer or bool tensor is read in float32.
+    # The error function, element-wise (op `erf`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def exp(input, *, out=None)
-    # e ** input, element-wise (op `exp`). An integer or bool tensor is read in float32.
+    # e ** input, element-wise (op `exp`). An integer or bool tensor is read in float32; a complex one is computed.
 def exp2(input, *, out=None)
-    # 2 ** input, element-wise (op `exp2`). An integer or bool tensor is read in float32.
+    # 2 ** input, element-wise (op `exp2`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def floor(input, *, out=None)
-    # The largest integer value not above each entry (op `floor`).
+    # The largest integer value not above each entry (op `floor`). Whole numbers come back as they are, a complex tensor is a TypeError.
 def floor_divide(input, other, *, out=None)
-    # input / other rounded down (op `floor_divide`).
+    # input / other rounded down (op `floor_divide`). In float32 it is exact while |input / other| is below 2 ** 46, and a subnormal divisor is read as zero; a complex operand is a TypeError.
 def ge(input, other, *, out=None)
-    # input >= other, element-wise (op `ge`).
+    # input >= other, element-wise (op `ge`). A complex operand is a TypeError.
 def gt(input, other, *, out=None)
-    # input > other, element-wise (op `gt`).
+    # input > other, element-wise (op `gt`). A complex operand is a TypeError.
 def imag(input)
-    # The imaginary parts of a complex tensor (op `imag`).
+    # The imaginary parts of a complex tensor (op `imag`). Of a real tensor, zeros of its dtype on its device.
 def isfinite(input)
-    # True where an entry is neither infinite nor NaN (op `isfinite`).
+    # True where an entry is neither infinite nor NaN (op `isfinite`). A complex entry is finite when both its parts are.
 def isin(elements, test_elements, *, assume_unique=False, invert=False)
     # True where an entry of `elements` is in `test_elements` (False with `invert`) (op `isin`).
 def isinf(input)
-    # True where an entry is +inf or -inf (op `isinf`).
+    # True where an entry is +inf or -inf (op `isinf`). A complex entry is infinite when either part is.
 def isnan(input)
-    # True where an entry is NaN (op `isnan`).
+    # True where an entry is NaN (op `isnan`). A complex entry is NaN when either part is.
 def le(input, other, *, out=None)
-    # input <= other, element-wise (op `le`).
+    # input <= other, element-wise (op `le`). A complex operand is a TypeError.
 def lerp(input, end, weight, *, out=None)
-    # input + weight * (end - input) (op `lerp`).
+    # input + weight * (end - input) (op `lerp`). `weight` is a number or a tensor; the operands broadcast and are computed in their common dtype.
 def log(input, *, out=None)
-    # The natural logarithm, element-wise (op `log`). An integer or bool tensor is read in float32.
+    # The natural logarithm, element-wise (op `log`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def log10(input, *, out=None)
-    # The base-10 logarithm, element-wise (op `log10`). An integer or bool tensor is read in float32.
+    # The base-10 logarithm, element-wise (op `log10`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def log2(input, *, out=None)
-    # The base-2 logarithm, element-wise (op `log2`). An integer or bool tensor is read in float32.
+    # The base-2 logarithm, element-wise (op `log2`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def logical_and(input, other, *, out=None)
-    # Both entries non-zero (op `logical_and`).
+    # Both entries non-zero (op `logical_and`). A complex entry is zero when both its parts are.
 def logical_not(input, *, out=None)
-    # True where an entry is zero (op `logical_not`).
+    # True where an entry is zero (op `logical_not`). A complex entry is zero when both its parts are.
 def logical_or(input, other, *, out=None)
-    # Either entry non-zero (op `logical_or`).
+    # Either entry non-zero (op `logical_or`). A complex entry is zero when both its parts are.
 def logical_xor(input, other, *, out=None)
-    # Exactly one entry non-zero (op `logical_xor`).
+    # Exactly one entry non-zero (op `logical_xor`). A complex entry is zero when both its parts are.
 def lt(input, other, *, out=None)
-    # input < other, element-wise (op `lt`).
+    # input < other, element-wise (op `lt`). A complex operand is a TypeError.
 def maximum(input, other, *, out=None)
-    # The larger of the two, element-wise; NaN when either is NaN (op `maximum`). -0.0 is under +0.0: maximum(-0.0, +0.0) is +0.0.
+    # The larger of the two, element-wise; NaN when either is NaN (op `maximum`). -0.0 is under +0.0: maximum(-0.0, +0.0) is +0.0. A complex operand is a TypeError.
 def minimum(input, other, *, out=None)
-    # The smaller of the two, element-wise; NaN when either is NaN (op `minimum`). -0.0 is under +0.0: minimum(-0.0, +0.0) is -0.0.
+    # The smaller of the two, element-wise; NaN when either is NaN (op `minimum`). -0.0 is under +0.0: minimum(-0.0, +0.0) is -0.0. A complex operand is a TypeError.
 def mul(input, other, *, out=None)
-    # input * other (op `mul`).
+    # input * other (op `mul`). Either may be a number or complex; the shapes broadcast.
 def nan_to_num(input, nan=0.0, posinf=None, neginf=None, *, out=None)
-    # NaN replaced by `nan`, +inf by `posinf` and -inf by `neginf`; a bound left None is the largest (or lowest) finite value of the input's dtype, as torch's (op `nan_to_num`).
+    # NaN replaced by `nan`, +inf by `posinf` and -inf by `neginf`; a bound left None is the largest (or lowest) finite value of the input's dtype; whole numbers, which hold neither, come back unchanged (op `nan_to_num`). A complex tensor is mapped part by part.
 def ne(input, other, *, out=None)
-    # input != other, element-wise (op `ne`).
+    # input != other, element-wise (op `ne`). Complex entries are compared by both parts.
 def neg(input, *, out=None)
-    # -input, element-wise (op `neg`).
+    # -input, element-wise (op `neg`). A complex tensor is negated part by part.
 def pow(input, exponent, *, out=None)
-    # input ** exponent (op `pow`).
+    # input ** exponent (op `pow`). Whole numbers to a whole power are computed in integers, and to a negative number a RuntimeError. A number given as `exponent` is read in the tensor's dtype, float32 for a half. A complex operand is a TypeError.
 def real(input)
     # The real parts of a complex tensor; a real tensor as it is (op `real`).
 def reciprocal(input, *, out=None)
-    # 1 / input, element-wise (op `reciprocal`). An integer or bool tensor is read in float32.
+    # 1 / input, element-wise (op `reciprocal`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def remainder(input, other, *, out=None)
-    # input - floor(input / other) * other: the remainder with the divisor's sign (op `remainder`).
+    # input - floor(input / other) * other: the remainder with the divisor's sign (op `remainder`). In float32 it is exact while |input / other| is below 2 ** 46, and a subnormal divisor is read as zero; a complex operand is a TypeError.
 def round(input, *, decimals: "int" = 0, out=None)
-    # Each entry rounded to the nearest integer, halves to even (op `round`); `decimals` other than 0 is refused.
+    # Each entry rounded to the nearest integer, halves to even (op `round`); `decimals` other than 0 is refused. Whole numbers come back as they are, a complex tensor is a TypeError.
 def rsqrt(input, *, out=None)
-    # 1 / sqrt(input), element-wise (op `rsqrt`). An integer or bool tensor is read in float32.
+    # 1 / sqrt(input), element-wise (op `rsqrt`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def sigmoid(input, *, out=None)
-    # 1 / (1 + exp(-input)), element-wise (op `sigmoid`). An integer or bool tensor is read in float32.
+    # 1 / (1 + exp(-input)), element-wise (op `sigmoid`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def sin(input, *, out=None)
-    # sin(input), element-wise (op `sin`). An integer or bool tensor is read in float32.
+    # sin(input), element-wise (op `sin`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def sqrt(input, *, out=None)
-    # The square root, element-wise (op `sqrt`). An integer or bool tensor is read in float32.
+    # The square root, element-wise (op `sqrt`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def sub(input, other, *, alpha=1, out=None)
-    # input - alpha * other (op `sub`).
+    # input - alpha * other (op `sub`). Either may be a number or complex; the shapes broadcast.
 def tan(input, *, out=None)
-    # tan(input), element-wise (op `tan`). An integer or bool tensor is read in float32.
+    # tan(input), element-wise (op `tan`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def tanh(input, *, out=None)
-    # The hyperbolic tangent, element-wise (op `tanh`). An integer or bool tensor is read in float32.
+    # The hyperbolic tangent, element-wise (op `tanh`). An integer or bool tensor is read in float32, a complex one is a TypeError.
 def trunc(input, *, out=None)
-    # Each entry with its fractional part dropped (op `trunc`).
+    # Each entry with its fractional part dropped (op `trunc`). Whole numbers come back as they are, a complex tensor is a TypeError.
 def view_as_complex(input)
     # A float tensor whose last dimension is 2 read as a complex tensor (op `view_as_complex`). A dtype other than float16, bfloat16, float32 and float64 is a TypeError; a 0-D tensor, or a last dimension other than 2, a RuntimeError.
 def view_as_real(input)

@@ -14,7 +14,7 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
-from nbxtensor._impl.ops.eq import _is_number, _order
+from nbxtensor._impl.ops.eq import _compared
 from nbxtensor._impl.ops._common import float_dtype
 
 
@@ -32,11 +32,7 @@ def le_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    if x.dtype == tl.float32:
-        answer = (_order(x) <= _order(y)) & _is_number(x) & _is_number(y)
-    else:
-        answer = x <= y
-    tl.store(output_ptr + offset, answer.to(tl.int1), mask=mask)
+    tl.store(output_ptr + offset, _compared(x, y, "le"), mask=mask)
 
 @synthetic(flat("n_elements"))
 @tile_independent
@@ -53,8 +49,4 @@ def le_scalar_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    if x.dtype == tl.float32:
-        answer = (_order(x) <= _order(scalar)) & _is_number(x) & _is_number(scalar)
-    else:
-        answer = (x if x.dtype.is_int() else x.to(float_dtype(x.dtype))) <= scalar
-    tl.store(output_ptr + offset, answer.to(tl.int1), mask=mask)
+    tl.store(output_ptr + offset, _compared(x, scalar, "le"), mask=mask)
