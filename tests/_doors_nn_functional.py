@@ -677,23 +677,25 @@ def _fold(regime, dtype):
 # ---- resampling ----------------------------------------------------------------------------------------------------
 
 def _resampled(x, size=None, scale_factor=None, mode="nearest", align_corners=None):
-    """One axis after the other, over exact fractions of the input's step."""
+    """One axis after the other, each position an exact fraction: an integer over one denominator for the whole axis."""
     rank = x.ndim - 2
     factors = [None] * rank if scale_factor is None else [Fraction(scale_factor)] * rank
     outs = [math.floor(n * f) for n, f in zip(x.shape[2:], factors)] if size is None else _each(size, rank)
     for axis, (n, out, factor) in enumerate(zip(x.shape[2:], outs, factors), start=2):
         step = Fraction(n, out) if factor is None else 1 / factor
+        rows, over = np.arange(out).astype(object), 2 * step.denominator     # Python integers: no scale overflows
         if mode in ("nearest", "nearest-exact"):
-            half = Fraction(1, 2) if mode == "nearest-exact" else 0
-            x = x.take([min(math.floor((i + half) * step), n - 1) for i in range(out)], axis=axis)
+            twice = 2 * rows + (mode == "nearest-exact")
+            x = x.take(np.minimum(twice * step.numerator // over, n - 1).astype(np.intp), axis=axis)
             continue
         if align_corners:
-            at = [Fraction(i * (n - 1), max(out - 1, 1)) for i in range(out)]
+            at, over = rows * (n - 1), max(out - 1, 1)
         else:
-            at = [max((i + Fraction(1, 2)) * step - Fraction(1, 2), Fraction(0)) for i in range(out)]
-        low = [min(math.floor(a), n - 1) for a in at]
-        part = np.array([float(a - b) for a, b in zip(at, low)]).reshape([-1 if i == axis else 1 for i in range(x.ndim)])
-        x = x.take(low, axis=axis) * (1 - part) + x.take([min(b + 1, n - 1) for b in low], axis=axis) * part
+            at = np.maximum((2 * rows + 1) * step.numerator - step.denominator, 0)
+        low = np.minimum(at // over, n - 1)
+        part = ((at - low * over) / over).astype(np.float64).reshape([-1 if i == axis else 1 for i in range(x.ndim)])
+        low = low.astype(np.intp)
+        x = x.take(low, axis=axis) * (1 - part) + x.take(np.minimum(low + 1, n - 1), axis=axis) * part
     return x
 
 
