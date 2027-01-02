@@ -454,8 +454,8 @@ def _rounding(dtype):
     x, y = (_draw((3, 21), dtype, -99, 99), _draw((21,), dtype, 1, 9, 40))
     return [DoorSample((x, y), {"rounding_mode": None}, _due(dtype, lambda a, b, rounding_mode: np.divide(a, b)),
                        **_close(dtype, 1)),
-            *(DoorSample((x, y), {"rounding_mode": mode}, _due(dtype, _whole_divide(mode), own=True)) for mode in ("floor",
-                                                                                                                   "trunc")
+            *(DoorSample((x, y), {"rounding_mode": mode}, _due(dtype, _whole_divide(mode), own=True))
+              for mode in ("floor", "trunc")
               if dtype != "bool")]
 
 
@@ -471,7 +471,11 @@ def _exponents(dtype):
     if dtype in BITS:
         return [DoorSample((_draw((9,), dtype, -5, 6), n), {}, _due(dtype, lambda x, n: np.asarray(x ** n), own=True))
                 for n in (0, 1, 2, 3) if dtype != "bool"]
-    due = _due(dtype, lambda x, n: np.power(x, float(np.float32(n))))           # the number is read in float32 too
+
+    def power(x, n):                                        # the number is read in float32 too; as an array, because
+        return np.power(x, np.full_like(x, np.float32(n)))  # NumPy may take a lone 0.5 for a square root: NaN at -inf
+
+    due = _due(dtype, power)
     return [DoorSample((_as(SPECIAL, dtype), n), {}, due, **_close(dtype, 2))
             for n in (0, 1, 2, 3, -1, -2, -3, 0.5, -0.5, 1.5, 2.2, 11, -9.0, float("inf"), float("nan"))]
 
