@@ -326,7 +326,6 @@ from nbxtensor._impl.ops.logical_xor import logical_xor_kernel
 from nbxtensor._impl.ops.bitwise_left_shift import bitwise_left_shift_kernel
 from nbxtensor._impl.ops.bitwise_right_shift import bitwise_right_shift_kernel
 from nbxtensor._impl.ops.rand_op import rand_kernel, randn_kernel
-from nbxtensor._impl.ops.clamp_min import clamp_min_forward_kernel
 from nbxtensor._impl.ops.conv_transpose2d import conv_transpose2d_kernel
 from nbxtensor._impl.ops.cummax import scan_part_max_kernel
 from nbxtensor._impl.ops.cummin import scan_part_min_kernel
@@ -498,6 +497,19 @@ def _result_dtype(a, b):
     return _wider_dtype(a._dtype, b._dtype)
 
 
+def _is_complex(*operands) -> bool:
+    """True when one of `operands`, tensor or Python number, is complex."""
+    return any(x.is_complex() if isinstance(x, Tensor) else isinstance(x, complex) for x in operands)
+
+
+def _refuse_complex(op: str, *operands) -> None:
+    """A kernel over real numbers would read the two parts of a complex one as two elements."""
+    for x in operands:
+        if _is_complex(x):
+            held = canonical_name(x._dtype) if isinstance(x, Tensor) else "complex"
+            raise TypeError(f"{op}: an operand holds {held}; it takes real numbers")
+
+
 def _prepare_unary(x):
     """Prepare a single tensor for kernel launch."""
     x = x.contiguous()
@@ -564,6 +576,7 @@ def _prepare_binary(a, b, commutative=True):
     Returns: (a, b_or_scalar, output, n_elements, walk, is_scalar)
     When is_scalar=True: a is tensor, b is Python scalar (int/float/bool).
     """
+    _refuse_complex("a binary operation over the reals", a, b)
     # --- Scalar path: normalize so tensor=a, scalar=b ---
     # Device-resident 0-d operands stay ON DEVICE (is_scalar="dev"):
     # the host .item() here was 1,196 syncs per Ming request and made
@@ -700,6 +713,7 @@ def _prepare_comparison(a, b):
     CONTRACT: when is_scalar=True, tensor is in `a`, scalar is in `b`. The swap of a Python scalar `a` keeps the
     meaning of a symmetric comparison only: an ordered one (lt, le, gt, ge) mirrors itself before coming here.
     """
+    _refuse_complex("a comparison over the reals", a, b)
     if _is_scalar(b) and (not isinstance(b, Tensor) or b._device == "cpu") and isinstance(a, Tensor):
         set_device(a)
         a = a.contiguous()

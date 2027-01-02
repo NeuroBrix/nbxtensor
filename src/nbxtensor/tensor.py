@@ -982,9 +982,9 @@ class Tensor(_TensorBase):
 
     @property
     def imag(self) -> 'Tensor':
-        """Imaginary part (strided view, stride 2) of a complex tensor."""
+        """Imaginary part (strided view, stride 2) of a complex tensor; zeros of its own dtype, where it lies, if real."""
         if not self.is_complex():
-            return zeros(self._shape, dtype=self._dtype, device=self._device)
+            return zeros(self._shape, dtype=self._dtype, device=self.device)
         vr = self.view_as_real()
         return vr.select(vr.ndim - 1, 1)
 
@@ -1175,9 +1175,9 @@ class Tensor(_TensorBase):
         elem = dtype_size(nbx_dt)
         nbytes = numel * elem
 
-        if nbytes == 0:
+        if nbytes == 0:             # nothing to allocate; pinned as asked, so `pin_host` of it is itself
             return Tensor(0, shape, contiguous_strides(shape), nbx_dt,
-                             'cpu', device_idx=0)
+                             'cpu', device_idx=0, pinned=pinned)
 
         if pinned:
             ptr = DeviceAllocator.malloc_host_pinned(nbytes)
@@ -1924,7 +1924,8 @@ class Tensor(_TensorBase):
 
     def memory_layout(self) -> tuple:
         """(address of the first element, device kind, device index, dtype, shape, strides): what a kernel reads."""
-        return (self.data_ptr(), self._device, self._device_idx, self._dtype, tuple(self._shape), tuple(self._strides))
+        where = self.device                 # the kind the public device names ("metal", "cuda", "cpu"), not the internal word
+        return (self.data_ptr(), where.kind, where.index, self._dtype, tuple(self._shape), tuple(self._strides))
 
     def bits(self) -> 'Tensor':
         """The same bytes read as an integer of the element's width (uint8, int16, int32, int64), a bool tensor as
@@ -1944,7 +1945,7 @@ class Tensor(_TensorBase):
         bit (a NaN equals the same NaN; +0.0 differs from -0.0). Compared on the device by the library's kernels. A
         dtype with no integer of its width is never the same (False: the caller evaluates again)."""
         if (tuple(self._shape) != tuple(other.shape) or self._dtype != other.nbx_dtype
-                or self.memory_layout()[2] != other.memory_layout()[2]):
+                or self.memory_layout()[1:3] != other.memory_layout()[1:3]):
             return False
         if self._numel == 0:
             return True
@@ -2040,7 +2041,8 @@ class Tensor(_TensorBase):
     def item(self):
         """The one element as a Python number (float, int, bool or complex by the dtype), read from the device or the
         host."""
-        assert self._numel == 1, f"item() requires 1 element, got {self._numel}"
+        if self._numel != 1:
+            raise ValueError(f"Tensor.item() reads one element, the tensor holds {self._numel} (shape {self._shape})")
         esz = dtype_size(self._dtype)
         if self._device == 'cpu':
             raw = ctypes.string_at(self.data_ptr(), esz)

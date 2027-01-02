@@ -13,6 +13,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.logical_not import _truth
 
 
 @tile_independent
@@ -32,5 +33,5 @@ def logical_or_forward_kernel(
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
 
-    result = (x != 0) | (y != 0)
+    result = _truth(x) | _truth(y)
     tl.store(output_ptr + offset, result, mask=mask)

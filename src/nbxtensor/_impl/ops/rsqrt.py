@@ -6,6 +6,22 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import real
+from nbxtensor._impl.ops.sqrt import _sqrt_parts
+
+
+@kernel_identity("rsqrt.single")
+@triton.jit
+def _rsqrt(x):
+    """1 / sqrt(x) in fp32, a root and a division each correctly rounded: infinity with the sign of a zero, NaN of a
+    negative number, a subnormal one included."""
+    root, small = _sqrt_parts(x)
+    bits = x.to(tl.int32, bitcast=True)
+    out = tl.math.div_rn(1.0, root)
+    out = tl.where(small, out * 3.777893186295716e+22, out)
+    zero = (bits & 0x7FFFFFFF) == 0
+    out = tl.where(zero, float("inf"), tl.where(bits < 0, float("nan"), out))
+    return (out.to(tl.int32, bitcast=True) | tl.where(zero, bits, 0)).to(tl.float32, bitcast=True)
 
 
 @tile_independent
@@ -26,4 +42,4 @@ def rsqrt_forward_kernel(
     if x.dtype == tl.float64:
         tl.store(output_ptr + offset, 1.0 / tl.sqrt(x), mask=mask)
     else:
-        tl.store(output_ptr + offset, tl.rsqrt(x.to(tl.float32)), mask=mask)
+        tl.store(output_ptr + offset, _rsqrt(real(x)), mask=mask)

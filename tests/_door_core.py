@@ -1,5 +1,5 @@
 """One record per public door of the library: what it is called, which types it takes, the inputs it is tried on and
-the value each must give. The five tables (`_doors_*.py`, one per family) hold the records, one runner
+the value each must give. The tables (`_doors_*.py`: one per family, and `EXTRA_TABLES`) hold the records, one runner
 (`test_public_doors.py`) executes them, one audit (`tools/public_api_test_audit.py`) reads what is missing.
 
 THE FOUR REGIMES (elements of the largest array a sample passes)
@@ -46,6 +46,9 @@ FAMILY_TABLES = {"pointwise": "_doors_pointwise",
                  "linalg_conv_signal": "_doors_linalg_conv_signal",
                  "nn_functional": "_doors_nn_functional",
                  "namespaces_and_tensor": "_doors_namespaces_and_tensor"}
+# tables read beside the family ones: `_doors_tensor_and_ops` holds the methods of `Tensor` and the quantized, fused,
+# `audio` and `vision` doors of `namespaces_and_tensor`
+EXTRA_TABLES = ("_doors_tensor_and_ops",)
 
 Refusal = Union[type, Tuple[type, str]]         # the exception's class, or the class and a pattern its text matches
 
@@ -150,8 +153,9 @@ def register(infos: Sequence[DoorInfo]) -> Tuple[DoorInfo, ...]:
 
 
 def all_registered_doors() -> Tuple[DoorInfo, ...]:
-    """Every record of the five tables, no door twice."""
-    return register([info for table in FAMILY_TABLES.values() for info in importlib.import_module(table).TABLE])
+    """Every record of the tables (`FAMILY_TABLES` and `EXTRA_TABLES`), no door twice."""
+    tables = (*FAMILY_TABLES.values(), *EXTRA_TABLES)
+    return register([info for table in tables for info in importlib.import_module(table).TABLE])
 
 
 # ---- what each record is executed as -------------------------------------------------------------------------------

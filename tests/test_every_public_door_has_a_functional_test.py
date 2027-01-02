@@ -110,7 +110,8 @@ def test_a_table_that_names_another_tensor_library_is_refused(tmp_path, line):
 def test_the_word_is_the_one_and_every_file_of_the_tables_is_read():
     assert [ord(c) for c in audit.FOREIGN] == [116, 111, 114, 99, 104]
     names = {f.name for f in audit.door_files(ROOT)}
-    assert names == {"_door_core.py", "test_public_doors.py", *(f"{m}.py" for m in core.FAMILY_TABLES.values())}
+    tables = (*core.FAMILY_TABLES.values(), *core.EXTRA_TABLES)
+    assert names == {"_door_core.py", "test_public_doors.py", *(f"{m}.py" for m in tables)}
 
 
 @pytest.mark.parametrize("fields", [{"kind": "tensor"}, {"kind": "contract"}, {"kind": "other", "check_fn": print},

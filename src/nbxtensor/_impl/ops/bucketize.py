@@ -18,6 +18,7 @@ import triton
 import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go through nbxtensor's launcher
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops.eq import _compared
 
 
 @kernel_identity("bucketize")
@@ -36,8 +37,8 @@ def bucketize_kernel(
     for i in range(0, n_boundaries):
         b = tl.load(boundaries_ptr + i)
         if RIGHT:
-            acc += (b <= x).to(tl.int64)
+            acc += _compared(b, x, "le").to(tl.int64)
         else:
-            acc += (b < x).to(tl.int64)
-    acc = tl.where(x != x, tl.zeros_like(acc) + n_boundaries, acc)   # NaN sorts last; x != x only for a NaN
+            acc += _compared(b, x, "lt").to(tl.int64)
+    acc = tl.where(_compared(x, x, "ne"), tl.zeros_like(acc) + n_boundaries, acc)   # NaN sorts last; unequal to itself only when a NaN
     tl.store(out_ptr + offs, acc, mask=in_range)
