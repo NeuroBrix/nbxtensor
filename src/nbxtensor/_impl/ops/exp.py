@@ -40,7 +40,7 @@ def _exp_pair(x, x_low):
 @triton.jit
 def _exp(x):
     """exp(x) in fp32, within one unit in the last place. The device's own is an approximation, several units off."""
-    return _exp_pair(x, tl.zeros_like(x))
+    return _exp_pair(x, 0.0)            # a scalar: a Gluon kernel compiles this too, where zeros_like has no layout
 
 
 @tile_independent

@@ -78,6 +78,11 @@ def copied_operands(op: str, operands: Sequence[Optional[Spec]], transposed: boo
         return (0,) if _is_copied_to(operands[0], shape) else ()
     if name in _ALONG_AXES:
         return () if _axes_lie_last(operands[0], over) else (0,)
+    if name == "matmul" and len(operands[1].shape) == 1:
+        if len(operands[0].shape) == 2:
+            return _copied_by_a_matrix_vector_product(*operands)
+        if len(operands[0].shape) > 2:                          # the vector is the one column of a matrix
+            operands = (operands[0], Spec((*operands[1].shape, 1), (*operands[1].strides, 1), operands[1].dtype))
     apart = [i for i, x in enumerate(operands) if x is not None and not is_contiguous(x.shape, x.strides)]
     if name in _PRODUCTS and len(operands[_right(name)].shape) == 2:
         return (*(i for i in apart if i != _right(name)), *([_right(name)] * _copies_of_the_right_operand(name, operands)))
@@ -140,6 +145,13 @@ def _axes_lie_last(x: Spec, over: Optional[Sequence[int]]) -> bool:
     last = [int(d) % len(x.shape) for d in over or ()] if x.shape else []
     order = [d for d in range(len(x.shape)) if d not in last] + last
     return is_contiguous([x.shape[d] for d in order], [x.strides[d] for d in order])
+
+
+def _copied_by_a_matrix_vector_product(matrix: Spec, vector: Spec) -> Tuple[int, ...]:
+    """The operands `linalg_wrappers.mv_wrapper` copies: a matrix whose rows are not runs of memory, whatever lies between
+    two of them, and a vector that repeats one element, which no step walks. Another vector is read by its step."""
+    strided = matrix.shape[1] > 1 and int(matrix.strides[1]) != 1
+    return (0,) * strided + (1,) * (vector.shape[0] > 1 and int(vector.strides[0]) == 0)
 
 
 def _right(name: str) -> int:

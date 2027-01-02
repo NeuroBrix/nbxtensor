@@ -195,8 +195,57 @@ def test_a_linear_over_a_batch_copies_its_weight_once(counted_allocations):
     assert declared == (1,) and sum(sizes) == _bytes(_specs([out])[0]) + _bytes(_specs([weight])[0])
 
 
+def _vector(how, count=512):
+    """A vector of `count` ones: its own run, one column of a matrix (a step of 2), or one element spread."""
+    if how == "strided":
+        return _on((count, 2)).select(1, 0)
+    return _on((1,)).expand(count) if how == "spread" else _on((count,))
+
+
+@pytest.mark.skipif(not _has_gpu(), reason="needs a device")
+@pytest.mark.parametrize("vector", ["dense", "strided", "spread"])
+@pytest.mark.parametrize("beside, lies", [((512,), "dense"), ((512,), "strided"), *(
+    (shape, lies) for shape in [(40, 48), (3, 40, 48)] for lies in ("dense", "turned", "cut"))])
+@pytest.mark.parametrize("vector_first", [False, True])
+def test_a_matmul_by_a_vector_copies_what_it_declares(counted_allocations, beside, lies, vector, vector_first):
+    """A vector is the one row, or the one column, of a product: what is copied is what that product copies."""
+    from nbxtensor._impl.ops.dispatch import dispatch
+    count = beside[0] if len(beside) == 1 else 512
+    shape = beside if len(beside) == 1 else (*beside[:-2], count, 24) if vector_first else (*beside[:-1], count)
+
+    def pair(vector, lies):
+        other = _vector(lies, count) if len(shape) == 1 else _on(shape) if lies == "dense" else _laid(shape, lies)
+        return [_vector(vector, count), other] if vector_first else [other, _vector(vector, count)]
+
+    def taken(operands):
+        for _ in range(2):                                         # a process's first launch allocates once beside
+            sizes = counted_allocations()
+            dispatch("aten::matmul")(*operands)
+        specs = _specs(operands)
+        return sum(n for n in sizes if n >= 256), sum(_bytes(specs[i]) for i in copied_operands("aten::matmul", specs))
+
+    (laid, said), (plain, plain_too) = taken(pair(vector, lies)), taken(pair("dense", "dense"))
+    assert abs((laid - plain) - (said - plain_too)) < 256, (laid, plain, said, plain_too)
+
+
 def _spec(shape, strides):
     return OperandSpec(shape, strides, "float16")
+
+
+@pytest.mark.parametrize("left, right, copied", [
+    (_spec((8,), (2,)), _spec((8,), (1,)), (0,)),                  # a dot reads two runs
+    (_spec((8,), (2,)), _spec((8,), (0,)), (0, 1)),
+    (_spec((6, 8), (16, 1)), _spec((8,), (2,)), ()),               # a matrix by a vector walks the rows and the vector
+    (_spec((6, 8), (1, 6)), _spec((8,), (0,)), (0, 1)),            # but not a broken row, nor one element spread
+    (_spec((6, 1), (4, 7)), _spec((1,), (0,)), ()),                # an axis of one element is never walked
+    (_spec((8,), (2,)), _spec((8, 6), (1, 8)), (0,)),              # one row by a matrix: its transpose is read in place
+    (_spec((8,), (1,)), _spec((8, 6), (6, 1)), (1,)),
+    (_spec((8,), (2,)), _spec((3, 8, 6), (48, 6, 1)), (0,)),       # one row, or one column, spread over the batch
+    (_spec((3, 6, 8), (48, 8, 1)), _spec((8,), (2,)), (1,)),
+    (_spec((3, 6, 8), (48, 8, 1)), _spec((8,), (1,)), ()),
+])
+def test_a_matmul_by_a_vector_names_what_its_product_copies(left, right, copied):
+    assert copied_operands("aten::matmul", [left, right]) == copied
 
 
 @pytest.mark.parametrize("name, beside", [("aten::where", [_spec((), ()), _spec((), ())]), ("aten::masked_fill", [_spec((), ())]),

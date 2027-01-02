@@ -191,7 +191,6 @@ from nbxtensor._impl.ops.rand_op import rand_kernel, randn_kernel
 from nbxtensor._impl.ops.conv_transpose2d import conv_transpose2d_kernel
 from nbxtensor._impl.ops.cummax import scan_part_max_kernel
 from nbxtensor._impl.ops.cummin import scan_part_min_kernel
-from nbxtensor._impl.ops.count_nonzero import count_nonzero_kernel
 from nbxtensor._impl.ops.trace_op import trace_kernel
 from nbxtensor._impl.ops.linspace_op import linspace_kernel
 from nbxtensor._impl.ops.full_op import full_kernel
@@ -227,8 +226,7 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False, contract_half: bo
        native DtypeEngine AMP already does on V100/Turing - fp16
        accumulation over K can exceed 65,504 even when per-element
        magnitudes look reasonable, and the store saturates to ±Inf
-       which cascades through residual adds (openaudio DualAR
-       Apr-2026, Qwen3-30B earlier). On Ampere+ / any bf16-capable
+       which cascades through residual adds. On Ampere+ / any bf16-capable
        card this path is a no-op and the legacy M-gated rule applies.
        The flag comes from `PrismProfile.has_native_bf16` via
        `set_hardware_profile()` - ZERO V100 hardcode, data-driven
@@ -240,8 +238,8 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False, contract_half: bo
        memory cost, catches rare decode-loop drift.
 
     3. **M > 4 (prefill / spatial path), bf16-capable hardware**:
-       store in input dtype. Keeps diffusion spatial mm (PixArt-Sigma
-       M=4096 × CFG=2) within VRAM budget. Prefill-magnitude
+       store in input dtype. Keeps diffusion spatial mm
+       (M=4096 × CFG=2) within VRAM budget. Prefill-magnitude
        activations stay within the dtype range because a single
        forward pass doesn't chain accumulations like a deep decode.
 
@@ -258,7 +256,7 @@ def _matmul_out_dtype(a, M: int = 1, force_fp32: bool = False, contract_half: bo
     **Phase 1.5 attempt (2026-05) - REVERTED.** A bypass of hardware
     gate (1) for fp16-safe activations was prototyped on the
     intuition that fp16-safe activations would unlock HMMA-fp16 via
-    Triton. Empirical measurement on Sana 1024 (M=2048×2240) refuted
+    Triton. Empirical measurement on a spatial product (M=2048×2240) refuted
     this: pure fp16 path was 6.52 ms vs 2.82 ms current path (2.3×
     WORSE). Triton fp16×fp16 → fp32 accumulator on Volta does NOT
     lower to HMMA-fp16 in this kernel - it falls back to fp32
@@ -540,8 +538,8 @@ def _gemm_route(tuner, args, kwargs, unit_tile, m: int, n: int, k: int, c_dtype,
         return None
     # WHY explicit (m, n, k, c_dtype, bias_dtype) instead of positional args[3..5]:
     # addmm_kernel passes its newly allocated output Tensor `c_b` at args[3]; keying on
-    # args[3] retained every addmm output in _GEMM_ROUTE_CACHE forever (~960 MB/step on
-    # Sana_1600M) and missed the cache on every call.
+    # args[3] retained every addmm output in _GEMM_ROUTE_CACHE forever (~960 MB/step
+    # measured) and missed the cache on every call.
     route_key = (
         _name_of(tuner),            # what the certificate is filed under; an `id` would be handed on by a freed tuner
         args[0].nbx_dtype, args[1].nbx_dtype, c_dtype, bias_dtype,
@@ -686,7 +684,7 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False,
     # Tensor.nbx_dtype returns the DType enum used by these guards.
     #
     # NOTE (Phase 1.5 attempt, reverted): an fp16-safe opt-in
-    # bypass was prototyped but empirically slower on Sana 1024 (6.5 vs
+    # bypass was prototyped but empirically slower on a spatial product (6.5 vs
     # 2.8 ms - Triton fp16×fp16 does NOT lower to HMMA on Volta in this
     # kernel; cuBLAS reaches 0.295 ms via dedicated HMMA path we cannot
     # match by flag-flipping). Real speedup needs a HMMA-tuned Triton
@@ -725,7 +723,7 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False,
     # widened in memory first.
     #
     # It was being widened, on EVERY call, for a weight that never changes.
-    # Measured on an M4 Pro (TinyLlama-1.1B, 120 tokens, 2026-09-18):
+    # Measured on an M4 Pro (a 1.1-billion-parameter decoder, 120 tokens, 2026-09-18):
     # `strided_copy_nd_kernel` was 1408 calls and 11.86 s of a 19.74 s decode -
     # 60% - and its four dominant shapes are weight-sized with transposing
     # strides, e.g. shape (2048, 5632) src (1, 2048) -> dst (5632, 1) at
@@ -775,7 +773,7 @@ def mm(a, b, out_dtype=None, *, _epilogue: int = 0, contract_half: bool = False,
     # The weight is walked by its own strides: matmul_kernel receives (stride_bk, stride_bn)
     # and loads the B tile through them, so a pre-transposed weight - the (K, N) stride view of
     # a (N, K) row-major buffer, stride_bk == 1 - is read in place. Materialising it here copied
-    # the whole model once per prefill (TinyLlama: 154 weights, 2.2 GB, per request - the copy
+    # the whole model once per prefill (154 weights, 2.2 GB, per request - the copy
     # census of 2026-09-07). Only a repeated row or column (a zero stride) is materialised: the
     # kernel's integer analysis assumes every stride positive.
     b = _product_operand(b, row_major=False)
@@ -1579,9 +1577,9 @@ def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
     steps = (*_source_steps(IH, OH, align_corners, scales_h), *_source_steps(IW, OW, align_corners, scales_w))
     # Grid must match the kernel's axis use: program_id(0)→ow (OW, BLOCK_X),
     # program_id(1)→oh (OH, BLOCK_Y). The OH/OW axes were swapped here, which is
-    # invisible for square outputs (OH==OW, the image-upscaler case) but drops
+    # invisible for square outputs (OH==OW) but drops
     # most output columns when OH != OW - e.g. the 1-D-as-2-D path used by
-    # upsample_linear1d (H=1), which the Kokoro iSTFT SineGen relies on.
+    # upsample_linear1d (H=1).
     x = x.contiguous()
     set_device(x)
     for n, x_n, out_n in axis_slices(N, x, output, per=C):
@@ -1663,7 +1661,7 @@ def mm_cost(a, b, epilogue: int = 0, native_bf16=None, force_accum=None, contrac
         out = _lk.matmul_out_dtype(DType[a.dtype], M, False, native_bf16, force_accum, contract_half)
         c = st.alloc("output", M * N * dtype_size(out), returned=epilogue == 0)
         row_out = _lk.matmul_out_dtype(DType[b.dtype], 1, False, native_bf16, force_accum, contract_half)
-        copied = _a_few_rows_copy("mm", b.shape, b.strides)
+        copied = not unlaunched and _a_few_rows_copy("mm", b.shape, b.strides)
         copy = st.alloc("the weight made K-contiguous (mv)", b.nbytes) if copied else None
         # the rows written in place into the output when the product's dtype is the output's (`mm`), else the
         # product of its own dtype (one row's GEMV, or the rows kernel's [M, N]) converted into it

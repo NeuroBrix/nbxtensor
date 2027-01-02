@@ -11,6 +11,7 @@ from nbxtensor._impl.ops._common import sigmoid, tanh_fn
 from nbxtensor._impl.ops._configs import nbx_autotune, prune_row_programs, row_program_configs
 from nbxtensor._impl.ops.ew_tile import synthetic, tile_independent
 from nbxtensor._impl.ops.fixed_order import row_dot_fixed_order
+from nbxtensor._impl.ops.gelu import gelu_gate_fp32
 
 
 @nbx_autotune(
@@ -133,9 +134,9 @@ def fused_geglu_kernel(
     up = tl.load(up_ptr + offset, mask=mask).to(tl.float32)
     if approximate:
         cdf = 0.5 * (1.0 + tanh_fn(0.7978845608 * gate * (1.0 + 0.044715 * gate * gate)))
+        out = (cdf * gate) * up
     else:
-        cdf = 0.5 * (1.0 + tl.math.erf(0.707106781 * gate))
-    out = (cdf * gate) * up
+        out = gelu_gate_fp32(gate, up)
     tl.store(out_ptr + offset, out.to(out_ptr.dtype.element_ty), mask=mask)
 
 

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -92,15 +93,18 @@ def test_the_probe_seconds_are_refused_unless_positive():
             P.set_probe_seconds(bad)
 
 
-def test_a_measured_threshold_is_handed_once_to_the_observer():
-    seen = []
+def test_a_measured_threshold_is_handed_once_to_the_observer(monkeypatch):
+    """The clock the search reads is the probe's own: the 2 ms an inline run costs, and nothing for a piece. A machine
+    that is busy cannot make the split look slower."""
+    seen, now = [], [0.0]
+    monkeypatch.setattr(P, "time", SimpleNamespace(perf_counter=lambda: now[0]))
     P.set_threads(4)
     P.on_measured(lambda kind, n: seen.append((kind, n)))
 
     def splits_win(n):
         def run(a, b):
             if b - a == n:
-                time.sleep(0.002)          # inline is slow: splitting wins at the first size
+                now[0] += 0.002            # inline is slow: splitting wins at the first size
         return run
     P.parallel_for(1 << 13, lambda a, b: None, "seen", probe=splits_win)
     P.parallel_for(1 << 13, lambda a, b: None, "seen", probe=splits_win)

@@ -2368,9 +2368,13 @@ def bmm_out(M: int, a: DType, b: DType, native_bf16: bool, force_accum: bool=Fal
 def row_breakpoints(lo: int, hi: int)
     # The row counts M in (lo, hi] at which a GEMM's launch CLASS changes on the bound profile
 def matmul_route(a_rank: int, b_rank: int)
-    # `matmul_wrapper`'s route by operand ranks (torch.matmul semantics)
+    # `matmul_wrapper`'s route by operand ranks: "dot", "mm", "bmm", "mv", "batched" or "general". A vector on the left
+    # is a matrix of one row, a vector beside a stack a matrix of one column: `matmul_route(1, 2) == "mm"`,
+    # `matmul_route(1, 3) == "general"`, `matmul_route(3, 1) == "batched"`; a rank of 0 raises ValueError
 def matmul_launches(a_shape, b_shape, a: DType, b: DType, native_bf16: bool, force_accum: bool=False, contract_half: bool=False)
-    # `matmul_wrapper` (and `linear_wrapper`, which calls it with the transposed weight)
+    # `matmul_wrapper` (and `linear_wrapper`, which calls it with the transposed weight): the keys of the route above,
+    # vectors included; two vectors answer [] (the dot product's tile is fixed, nothing to certify).
+    # `matmul_launches((K,), (K, N), a, b, native_bf16) == mm_launches(1, K, N, a, b, native_bf16)`
 def lstm_launches(B: int, T: int, I: int, H: int, num_layers: int, bidirectional: bool, x: DType, native_bf16: bool)
     # `lstm_wrapper` -> `_lstm_run_direction`, per layer and direction
 def gated_delta_rule_launches(dk: int, dv: int, q: DType, k: DType, v: DType, g: DType, beta: DType)
@@ -2462,7 +2466,9 @@ def softmax_launches(rows: int, feat: int, log: bool, x: DType, out: DType)
 def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, x: DType, w: Optional[DType], b: Optional[DType], out: DType)
     # `wrappers.native_layer_norm` over rows of `feat` (the normalized extent
 def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optional[DType], out: DType)
-    # `wrappers.rms_norm` over rows of `feat` (the last dim)
+    # `wrappers.rms_norm` over rows of `feat` (the last dim): one key up to `ROW_NORM_MAX_FEAT`; past it the
+    # element-wise classes its launches read their tile from (one value per row, the whole tensor, and the weight's
+    # cast when `w` is not fp32), each once
 def elementwise_classes(largest: int)
     # Every element-wise class (`ops/elementwise_launch.ew_bucket`
 def group_norm_launches(N: int, C: int, HxW: int, groups: int, has_weight: bool, has_bias: bool, x: DType, w: Optional[DType], b: Optional[DType])
@@ -2558,8 +2564,8 @@ SOFTMAX_FUSED_MAX_FEAT: int = 16384
     # looped kernel (`softmax_forward_looped_kernel`, one tile at a time, keyed as the single-program one)
 ROW_NORM_MAX_FEAT: int = 32768
     # The longest row the layer norm and the RMS norm hold in registers, padded to a power of two. Past it the layer
-    # norm's launches are `group_norm_launches(rows, feat, 1, 1, ...)` and `rms_norm_launches` answers []; compare a
-    # row length with it to know which form runs: `feat > launch_keys.ROW_NORM_MAX_FEAT`
+    # norm's launches are `group_norm_launches(rows, feat, 1, 1, ...)` and the RMS norm's are element-wise classes
+    # (`rms_norm_launches` answers them); compare a row length with it to know which form runs: `feat > launch_keys.ROW_NORM_MAX_FEAT`
 def residual_rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, residual: DType, w: Optional[DType],
         out: DType) -> List[Launch]
     # `fused_ops.fused_residual_rms_norm` over rows of `feat` (the last dim): `rms_norm(x + residual)` and the sum in

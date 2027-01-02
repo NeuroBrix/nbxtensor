@@ -137,13 +137,17 @@ def test_a_long_row_key_is_drawn_at_its_fewest_rows_and_forms_itself_again(monke
 
 def test_a_row_no_program_holds_leaves_the_layer_and_rms_norm_kernels():
     """Past `ROW_NORM_MAX_FEAT` the layer norm launches the group norm of one group whose channels are the row; the
-    RMS norm sums its squares in chunks and launches no certified kernel."""
+    RMS norm sums its squares in chunks and launches element-wise classes alone."""
     top = LK.ROW_NORM_MAX_FEAT
     assert LK.layer_norm_launches(3, top, True, True, F32, F32, F32, F32)[0][0] == "layernorm.forward"
     assert LK.layer_norm_launches(3, top + 1, True, True, F32, F32, F32, F32) == LK.group_norm_launches(
         3, top + 1, 1, 1, True, True, F32, F32, F32)
     assert LK.rms_norm_launches(3, top, True, F32, F32, F32)[0][0] == "rmsnorm.forward"
-    assert LK.rms_norm_launches(3, top + 1, True, F32, F32, F32) == []
+    long = LK.rms_norm_launches(3, top + 1, True, F32, F32, F32)
+    assert long == LK.elementwise_launches(3) + LK.elementwise_launches(3 * (top + 1))
+    assert LK.rms_norm_launches(1, top + 1, True, F32, DType.float16, F32) == list(dict.fromkeys(
+        LK.elementwise_launches(1) + LK.elementwise_launches(top + 1))), "a class is named once"
+    assert LK.rms_norm_launches(0, top + 1, True, F32, F32, F32) == []
 
 
 def test_the_long_fp64_key_keeps_its_top_on_the_card_that_holds_it(monkeypatch):
@@ -327,3 +331,19 @@ def test_a_flash_key_is_drawn_at_the_fewest_heads_that_take_the_flash(monkeypatc
     monkeypatch.setattr(LK, "sdpa_route", route)
     assert AW.flash_route_heads(4096, 4096, 64, "fp16", "fp16", "fp16") == 16
     assert calls == [1, 2, 4, 8, 16]
+
+
+def test_a_matmul_of_vectors_is_routed_and_keyed_as_the_matrices_they_stand_for():
+    """The convention of `nbxtensor.matmul`: a vector on the left is one row, a vector beside a stack one column."""
+    routes = {(1, 1): "dot", (1, 2): "mm", (2, 1): "mv", (2, 2): "mm", (1, 3): "general", (3, 1): "batched",
+              (4, 1): "batched", (1, 4): "general", (3, 3): "bmm", (3, 2): "batched", (2, 3): "general"}
+    assert {ranks: LK.matmul_route(*ranks) for ranks in routes} == routes
+    for ranks in ((0, 2), (2, 0), (0, 0), (0, 1), (1, 0)):
+        with pytest.raises(ValueError):
+            LK.matmul_route(*ranks)
+    flags = (True, False)
+    assert LK.matmul_launches((9,), (9,), F32, F32, *flags) == []
+    for one, two in ((((9,), (9, 5)), ((1, 9), (9, 5))), (((9,), (2, 9, 5)), ((1, 9), (2, 9, 5))),
+                     (((2, 7, 9), (9,)), ((2, 7, 9), (9, 1)))):
+        keys = LK.matmul_launches(*one, F32, F32, *flags)
+        assert keys and keys == LK.matmul_launches(*two, F32, F32, *flags)

@@ -21,7 +21,8 @@ def matmul_epilogue(c, EPILOGUE: tl.constexpr):
     """The activation EPILOGUE (1 silu, 2 gelu, 3 gelu tanh, 4 relu, 5 tanh, 6 sigmoid) of `c`, the product already
     rounded to its output dtype, as the product alone would have stored it. The caller's store rounds the result."""
     if EPILOGUE == 4:
-        out = _larger(c, tl.zeros_like(c))
+        # a zero taken from `c`: in a Gluon kernel a tensor made from nothing, as by zeros_like, has no layout
+        out = _larger(c, tl.where(c == c, 0.0, 0.0).to(c.dtype))
     else:
         x = c.to(tl.float32)
         if EPILOGUE == 1:

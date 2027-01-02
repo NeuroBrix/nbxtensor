@@ -109,3 +109,45 @@ def test_under_the_fp16_contract_the_small_m_launch_and_its_key_store_fp16(monke
         # a decode row (M <= 4) keeps the fp32 store under the contract (decode-loop drift, gate tha3, 2026-10-26)
         assert want[0][1][-1] == LK.tag(F32), want
         assert LK.matmul_out_dtype(F16, 64, False, nb, False, True) == F16      # a prefill row stores fp16 under it
+
+
+@pytest.mark.parametrize("K,N", [(2048, 320), (130, 100)])
+@pytest.mark.parametrize("v_dt,m_dt", [(F32, F16), (F32, F32), (BF16, BF16)])
+def test_a_matmul_by_a_vector_on_the_left_is_keyed_as_one_row(monkeypatch, K, N, v_dt, m_dt):
+    from nbxtensor._impl.ops.gemv_vec import gemv_vec_kernel as K_
+    seen = _capture(monkeypatch, K_)
+    vec, mat = _t((K,), v_dt), _t((K, N), m_dt)
+    with pytest.raises(_Launched):
+        _nbx.matmul(vec, mat)
+    want = LK.matmul_launches((K,), (K, N), v_dt, m_dt, *_flags())
+    assert seen == [want[0][1]] and want[0][0] == LK.GEMV_VEC, (seen, want)
+
+
+@pytest.mark.parametrize("a_shape,b_shape", [((3, 70, 130), (130,)), ((130,), (3, 130, 70)), ((2, 3, 40, 64), (64,)),
+                                             ((64,), (2, 3, 64, 40))])
+@pytest.mark.parametrize("dt", [F32, F16])
+def test_a_matmul_of_a_vector_and_a_stack_is_keyed_as_the_matrix_it_stands_for(monkeypatch, a_shape, b_shape, dt):
+    from nbxtensor._impl.ops.baddbmm_op import baddbmm_kernel as K_
+    seen = _capture(monkeypatch, K_)
+    a, b = _t(a_shape, dt), _t(b_shape, dt)
+    want = LK.matmul_launches(a_shape, b_shape, dt, dt, *_flags())
+    if LK.matrix_unit_takes(dt, dt, a_shape[-2] if len(a_shape) > 1 else 1):
+        # a card's matrix unit takes the stack (70 rows on a V100): no key, and no launch of the keyed kernel
+        got = _nbx.matmul(a, b).numpy().astype(np.float64)
+        exact = np.matmul(a.numpy().astype(np.float64), b.numpy().astype(np.float64))
+        assert want == [] and seen == [] and got.shape == exact.shape
+        assert np.abs(got - exact).max() <= 1e-3 * np.abs(exact).max()
+        return
+    with pytest.raises(_Launched):
+        _nbx.matmul(a, b)
+    assert seen == [want[0][1]], (seen, want)
+
+
+def test_the_matmul_of_two_vectors_asks_no_certified_tile(monkeypatch):
+    from nbxtensor._impl.ops import baddbmm_op, gemv_vec
+    seen = [_capture(monkeypatch, k) for k in (gemv_vec.gemv_vec_kernel, baddbmm_op.baddbmm_kernel)]
+    a, b = _t((5000,), F32), _t((5000,), F32)
+    got = float(_nbx.matmul(a, b).numpy())
+    want = float(np.dot(a.numpy().astype(np.float64), b.numpy().astype(np.float64)))
+    assert abs(got - want) <= 1e-3 and seen == [[], []]
+    assert LK.matmul_launches((5000,), (5000,), F32, F32, *_flags()) == []

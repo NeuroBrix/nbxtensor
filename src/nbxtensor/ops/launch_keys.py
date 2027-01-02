@@ -503,9 +503,16 @@ def row_breakpoints(lo: int, hi: int) -> List[int]:
 
 
 def matmul_route(a_rank: int, b_rank: int) -> str:
-    """`matmul_wrapper`'s route by operand ranks (a vector, a matrix, a stack of matrices): "mm" (2-D x 2-D), "bmm"
-    (3-D x 3-D), "mv" (2-D x 1-D, the SIMT GEMV), "batched" (N-D x 2-D:
-    the leading dims folded into bmm's batch), "general" (N-D x N-D and 2-D x N-D: both batches collapsed)."""
+    """`matmul_wrapper`'s route by operand ranks (a vector, a matrix, a stack of matrices): "dot" (1-D x 1-D), "mm"
+    (2-D x 2-D), "bmm" (3-D x 3-D), "mv" (2-D x 1-D, the SIMT GEMV), "batched" (N-D x 2-D: the leading dims folded into
+    bmm's batch), "general" (N-D x N-D and 2-D x N-D: both batches collapsed). A vector on the left is a matrix of one
+    row, a vector beside a stack a matrix of one column: the route is that matrix's, the axis leaves the result."""
+    if a_rank == 1 and b_rank == 1:
+        return "dot"
+    if a_rank == 1:
+        a_rank = 2
+    elif b_rank == 1 and a_rank > 2:
+        b_rank = 2
     if a_rank == 2 and b_rank == 2:
         return "mm"
     if a_rank == 3 and b_rank == 3:
@@ -522,8 +529,15 @@ def matmul_route(a_rank: int, b_rank: int) -> str:
 def matmul_launches(a_shape, b_shape, a: DType, b: DType, native_bf16: bool,
                     force_accum: bool = False, contract_half: bool = False) -> List[Launch]:
     """`matmul_wrapper` (and `linear_wrapper`, which calls it with the transposed weight): the
-    launch of the route `matmul_route` names - bmm's key carries no batch."""
+    launch of the route `matmul_route` names - bmm's key carries no batch. A vector on the left is keyed as one row,
+    beside a stack as one column; two vectors launch the dot product, whose tile is fixed: no key."""
     route = matmul_route(len(a_shape), len(b_shape))
+    if route == "dot":
+        return []
+    if len(a_shape) == 1:
+        a_shape = (1, *a_shape)
+    elif len(b_shape) == 1 and len(a_shape) > 2:
+        b_shape = (*b_shape, 1)
     if route == "mm":
         return mm_launches(a_shape[0], a_shape[1], b_shape[1], a, b, native_bf16, force_accum, contract_half)
     if route == "mv":
@@ -1266,9 +1280,13 @@ def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optio
     """`wrappers.rms_norm` over rows of `feat` (the last dim): the key - the rows' bucket, the padded row, the weight
     flag, the protected fp16 store (`nbx_tensor._saturating_cast` from fp32, the kernel's accumulator, to the output's
     dtype) - then the dtype tags of input, weight (the input standing in when there is none), output. A row past
-    `ROW_NORM_MAX_FEAT` launches no certified kernel."""
-    if rows < 1 or feat < 1 or feat > ROW_NORM_MAX_FEAT:
+    `ROW_NORM_MAX_FEAT` is summed in chunks by a kernel of fixed tile, then normalized element by element: its keys are
+    the element-wise classes of one value per row, of the whole tensor and, for a weight that is not fp32, of its cast."""
+    if rows < 1 or feat < 1:
         return []
+    if feat > ROW_NORM_MAX_FEAT:
+        counts = [rows, rows * feat] + ([feat] if has_weight and w != F32 else [])
+        return list(dict.fromkeys(key for n in counts for key in elementwise_launches(n)))
     from nbxtensor.tensor import _saturating_cast
     return [(RMS_NORM, (bucket_of(RMS_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight),
                         bool(_saturating_cast(F32, out)), key_dtype_name(x), key_dtype_name(w if has_weight else x), key_dtype_name(out)))]
