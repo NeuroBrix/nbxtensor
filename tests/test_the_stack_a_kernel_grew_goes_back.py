@@ -2,8 +2,9 @@
 
 A kernel that spills makes the CUDA driver raise the context's stack limit at its launch, and the memory behind it (the
 limit times every thread the device can hold) stays for the life of the context: no pool lists it, no flush returns it.
-`CudaDriver` states the limit it found and `release_stack` goes back to it; `trace_replay._give_back` calls it, with the
-operations' caches, before every replay child. The last test runs on a CUDA card."""
+`CudaDriver` states the limit it found and `release_stack` goes back to it; `memory.return_to_driver` calls it after the
+pool's own memory, and `trace_replay._give_back` goes through that door before every replay child. The last test runs on
+a CUDA card."""
 from __future__ import annotations
 
 import ctypes
@@ -11,6 +12,7 @@ import ctypes
 import numpy as np
 import pytest
 
+from nbxtensor import memory
 from nbxtensor._impl import trace_replay as TR
 from nbxtensor.backend import launcher as L
 from nbxtensor.memory import device_context
@@ -103,16 +105,33 @@ def test_nothing_to_lower_is_no_error(monkeypatch, installed):
 
 @pytest.mark.parametrize("recording", [False, True])
 def test_a_replay_s_parent_gives_back_every_keeper_in_order(monkeypatch, recording):
-    """The caches first (their blocks return to the pool), then the pool to the driver, then the stack. A plan being
+    """The caches first (their blocks return to the pool), then the pool and the stack to the driver. A plan being
     recorded holds the operations' tables by address: they stay."""
     asked = []
     monkeypatch.setattr(L, "_RECORDER", object() if recording else None)
     monkeypatch.setattr(device_context, "release_operation_caches", lambda d: asked.append(("caches", d)))
     monkeypatch.setattr(DA, "reclaim_idle", staticmethod(lambda d: asked.append(("idle", d))))
     monkeypatch.setattr(DA, "return_to_driver", staticmethod(lambda d: asked.append(("pool", d))))
-    monkeypatch.setattr(L, "_release_stack", lambda d: asked.append(("stack", d)))
     TR._give_back(3)
-    assert asked == [("caches", 3)] * (not recording) + [("idle", 3), ("pool", 3), ("stack", 3)]
+    assert asked == [("caches", 3)] * (not recording) + [("idle", 3), ("pool", 3)]
+
+
+@pytest.fixture
+def emptied(driver, monkeypatch):
+    """A card whose pool holds nothing: what `return_to_driver` does before the stack, recorded."""
+    asked = []
+    monkeypatch.setattr(DA, "device_synchronize", staticmethod(lambda d=None: asked.append(("sync", d))))
+    monkeypatch.setattr(DA, "_range_vmm", staticmethod(lambda d: None))
+    monkeypatch.setattr(DA, "_pool_flush", staticmethod(lambda d=None: asked.append(("flush", d)) or 0))
+    return asked
+
+
+def test_the_public_door_lowers_the_stack_of_its_device(driver, emptied):
+    driver._base_stack, driver.lib.limit = {1: 1024}, 4832
+    memory.return_to_driver(0)
+    assert driver.lib.limit == 4832, "another device's stack is not this call's"
+    memory.return_to_driver(1)
+    assert driver.lib.limit == 1024 and ("flush", 1) in emptied
 
 
 def _on_cuda():
@@ -122,8 +141,8 @@ def _on_cuda():
 
 @pytest.mark.skipif(not _on_cuda(), reason="CU_LIMIT_STACK_SIZE is CUDA's")
 def test_the_card_gets_the_stack_back_and_the_kernel_still_runs():
-    """An attention whose kernel spills, on a real context: the limit rises, `_give_back` returns the memory, and the
-    same call gives the same bits afterwards."""
+    """An attention whose kernel spills, on a real context: the limit rises, `memory.return_to_driver`
+    returns the memory beside what the pool held, and the same call gives the same bits afterwards."""
     from nbxtensor import Tensor
     from nbxtensor.nn import functional as F
 
@@ -139,9 +158,16 @@ def test_the_card_gets_the_stack_back_and_the_kernel_still_runs():
     if drv._stack_limit() == base:                                # no kernel of this card spilled: raise it as one does
         assert drv.lib.cuCtxSetLimit(ctypes.c_int(0), ctypes.c_size_t(4 * base)) == 0
     assert drv.lib.cuCtxGetLimit(ctypes.byref(limit), ctypes.c_int(0)) == 0 and limit.value > base
-    DA.return_to_driver(0)
+    L._release_stack, kept = (lambda _dev: None), L._release_stack  # the pool's own memory first, the stack left raised
+    try:
+        memory.return_to_driver(0)
+    finally:
+        L._release_stack = kept
+    assert drv._stack_limit() > base
     short = DA._mem_get_info(0)[0]
-    TR._give_back(0)
+    memory.return_to_driver(0)
+    gained = DA._mem_get_info(0)[0] - short
+    print(f"stack limit {limit.value} -> {base}; driver_free {short} -> {short + gained} (+{gained / (1 << 20):.0f} MiB)")
     assert drv._stack_limit() == base
-    assert DA._mem_get_info(0)[0] - short > 64 << 20, "the driver kept the stack's memory"
+    assert gained > 64 << 20, "the driver kept the stack's memory"
     np.testing.assert_array_equal(attention(), before)

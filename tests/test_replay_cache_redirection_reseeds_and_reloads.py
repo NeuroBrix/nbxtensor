@@ -7,10 +7,14 @@ The contract of `autotune_cache._dir()` is dynamic: redirecting `NEUROBRIX_REPLA
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+import textwrap
 from types import SimpleNamespace
 
 import pytest
 
+from _library_path import child_env
 from nbxtensor._impl.ops import _configs as C
 from nbxtensor.ops import autotune_cache as A
 from nbxtensor.ops import autotune_certified as Cert
@@ -280,3 +284,61 @@ def test_seed_then_redirect_and_failing_dir_callable_in_seed(tmp_path, monkeypat
     C._seed(t)
     assert t.cache == {(64, "fp16"): ("cfg", 128)}
     assert t._nbx_seeded is True
+
+
+def test_a_shape_whose_first_call_sweeps_is_served_by_its_native_plan_from_the_third_call(needs_device, tmp_path):
+    """On a card, with an empty replay folder: the first product of a new shape runs its autotune sweep, whose many
+    launches are not the operation's; the second call is the one recorded, and the plan it leaves in the native
+    OP_CACHE serves the third. Counted as the operation's own launches, the sweep would put the shape in `_OP_NO_PLAN`
+    and every later call would go through Python."""
+    body = """
+        import numpy as np
+        import nbxtensor as nt
+        from nbxtensor.backend import launcher as L
+        from nbxtensor.functional import linear as F
+
+        registered, swept, served = [], [], []
+        register = L._NATIVE.register_op_plan
+        L._NATIVE.register_op_plan = lambda *a, **k: (registered.append(a[0]), register(*a, **k))[1]
+        note = L._note_autotune_sweep
+        L._note_autotune_sweep = lambda *a, **k: (swept.append(1), note(*a, **k))[1]
+
+        rng = np.random.default_rng(4331)
+        rows, inner, cols = 611, 389, 733
+        a = rng.integers(-8, 9, (rows, inner)).astype(np.float32)
+        b = rng.integers(-8, 9, (inner, cols)).astype(np.float32)
+        x, y = nt.tensor(a, device=0), nt.tensor(b, device=0)
+        nt.memory.release_cached()
+
+        class Spy:                               # the native door, its answers recorded; everything else as it is
+            def __getattr__(self, name):
+                real = getattr(L._NATIVE, name)
+                if name != "op_matmul_fast":
+                    return real
+                def door(*args):
+                    got = real(*args)
+                    served.append(got is not None)
+                    return got
+                return door
+        F._init_fast()
+        F._NATIVE = Spy()
+
+        epochs = [L._AUTOTUNE_SWEEP_EPOCH]
+        for call in range(3):
+            got = nt.matmul(x, y).numpy()
+            epochs.append(L._AUTOTUNE_SWEEP_EPOCH)
+            assert np.array_equal(got, a @ b), call          # integers below 2^24: the product is exact in fp32
+            planless = [k for k in (*L._OP_NO_PLAN, *L._OP_NO_PLAN_TRIES) if k[0] == 3]
+            print("CALL", call + 1, "sweep epoch", epochs[-1], "served", served, "registered", registered, planless)
+            assert planless == []
+        assert epochs[1] > epochs[0], "the first call ran no sweep: the shape is not new"
+        assert epochs[3] == epochs[2] == epochs[1]
+        assert registered == [3]
+        assert served == [False, False, True]
+        print("PLANNED")
+    """
+    env = child_env(NEUROBRIX_REPLAY_CACHE=str(tmp_path / "replay"), TRITON_CACHE_DIR=str(tmp_path / "triton"))
+    r = subprocess.run([sys.executable, "-c", textwrap.dedent(body)], env=env, capture_output=True, text=True,
+                       timeout=900)
+    print(r.stdout[-3000:])
+    assert r.returncode == 0 and "PLANNED" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]

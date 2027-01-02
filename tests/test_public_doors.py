@@ -10,6 +10,7 @@ import contextlib
 import os
 import re
 from collections.abc import Mapping
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -134,4 +135,43 @@ def test_an_alias_is_the_door(info, alias, ordinal):
 def test_a_door_keeps_its_contract(info, ordinal):
     if info.requires_device and ordinal is None:
         pytest.skip("needs a GPU device")       # never under NBX_CARD_TEST=1: the fixture has failed
-    info.check_fn(ordinal)
+    _keeps(info, ordinal)
+
+
+def _keeps(info, ordinal):
+    """The door's contract, run. One that declares it needs no device runs on a host without one: a skip there would
+    report a contract nobody checked, so it is a failure naming the door."""
+    try:
+        info.check_fn(ordinal)
+    except pytest.skip.Exception as skipped:
+        if ordinal is None and not info.requires_device:
+            pytest.fail(f"{door_path(info.namespace, info.name)} declares requires_device=False and its contract "
+                        f"skips on a host without a device: {skipped}")
+        raise
+
+
+def _contract(requires_device, check):
+    return SimpleNamespace(namespace="memory", name="a_door", requires_device=requires_device, check_fn=check)
+
+
+def test_a_contract_that_needs_no_device_may_not_skip_without_one():
+    def skips(_ordinal):
+        pytest.skip("no card here")
+    with pytest.raises((pytest.fail.Exception, pytest.skip.Exception)) as said:     # a skip let through is red here
+        _keeps(_contract(False, skips), None)
+    assert said.type is pytest.fail.Exception
+    assert re.search("a_door declares requires_device=False.*no card here", str(said.value))
+    for requires, ordinal in ((False, 0), (True, None), (True, 0)):     # a device is there, or the door declares it
+        with pytest.raises(pytest.skip.Exception):
+            _keeps(_contract(requires, skips), ordinal)
+
+
+def test_a_contract_that_holds_or_breaks_is_reported_as_it_is():
+    seen = []
+    _keeps(_contract(False, seen.append), None)
+    assert seen == [None]
+
+    def breaks(_ordinal):
+        raise AssertionError("broken")
+    with pytest.raises(AssertionError, match="broken"):
+        _keeps(_contract(False, breaks), None)

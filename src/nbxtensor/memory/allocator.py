@@ -585,11 +585,16 @@ class DeviceAllocator:
     @classmethod
     def return_to_driver(cls, dev: int) -> None:
         """After the card's work ends, its cached free memory back to the driver: the expandable range's free chunks
-        (when the card has one) and the pool's wholly free segments (a free block beside a live one stays parked)."""
+        (when the card has one), the pool's wholly free segments (a free block beside a live one stays parked), and the
+        per-thread stack the driver grew for a kernel that spills (`launcher._release_stack`: no pool lists it, and it
+        stays for the life of the context; the next kernel that spills grows it again)."""
         cls.device_synchronize(dev)
         if cls._range_vmm(dev) is not None:
             cls._range_reclaim(dev, None)
         cls._pool_flush(dev)
+        launcher = sys.modules.get("nbxtensor.backend.launcher")    # never imported: no kernel launched, no stack grown
+        if launcher is not None:
+            launcher._release_stack(dev)
 
     @classmethod
     def generation(cls, dev: int) -> int:
@@ -693,7 +698,9 @@ class DeviceAllocator:
         # serves the old runtime's free blocks (the first allocation after a Metal reset, 2026-12-15) and takes back a
         # survivor's block at an address the new runtime issued again.
         cls._POOL.forget_shared_native()
+        served = cls._POOL.stats                # the counters are the process's: they outlive the pool object
         cls._POOL = SegmentPool(on_block=cls._block_reported, shared_native=True)
+        cls._POOL.stats.update(served)
         return cls._alloc_epoch
 
     @staticmethod

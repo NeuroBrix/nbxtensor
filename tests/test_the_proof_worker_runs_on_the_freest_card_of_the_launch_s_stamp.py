@@ -154,6 +154,8 @@ def test_preexisting_parent_pool_segment_is_isolated_from_fake_backend(monkeypat
 
     # Even if a card looks short and reclaim_idle reports freed bytes, _cards patched return_to_driver so device_memory is never touched.
     _cards(monkeypatch, [32400, 32400], [70, 70], own=0)
+    for card in (0, 1):                 # the real door would hand these to the driver the test does not have
+        DeviceAllocator._POOL.add_free_segment(card, 0x300000 + card * 0x100000, 1024 * 1024, 1024 * 1024)
     monkeypatch.setattr(DeviceAllocator, "reclaim_idle", staticmethod(lambda _c: 1024))
     with pytest.raises(_errors.ProofCouldNotRun, match="insufficient free GPU memory"):
         _started_env(monkeypatch)

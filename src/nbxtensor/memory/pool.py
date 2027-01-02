@@ -332,8 +332,12 @@ class SegmentPool:
         """Retire the process-wide native free lists this pool shares (`shared_native`): one per device for the whole
         process, they outlive this pool object, so a runtime replaced under them would leave its free blocks there for
         the next pool to serve (an address the new runtime never issued). A block still held gives nothing back when
-        its owner dies. Called when the runtime is replaced."""
+        its owner dies. The hits the lists served are kept in `stats`, as `forget_device` keeps them. Called when the
+        runtime is replaced."""
         for np in self._native.values():
+            exact, fit = np.hits
+            self.stats["exact"] += exact
+            self.stats["fit"] += fit
             np.clear()
 
     def devices(self) -> List[int]:

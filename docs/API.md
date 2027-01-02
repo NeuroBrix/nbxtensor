@@ -879,13 +879,15 @@ def stats(device=None) -> AllocatorStats
     # `host_pinned_allocated` and the pinned peak answer one by one.
 def return_to_driver(dev: int) -> None
     # After a card's work ends, its cached free memory back to the driver (the expandable range's free chunks
-    # and the pool's wholly free segments; a free block beside a live one in its segment stays parked).
+    # and the pool's wholly free segments; a free block beside a live one in its segment stays parked), and the
+    # per-thread stack the CUDA driver grew for a kernel that spills (about 600 MiB on a V100), which no pool lists:
+    # the next kernel that spills grows it again.
 def release_operation_caches(device=None) -> int
     # Between two requests: what the operations keep on `device` (a `Device` or the runtime's ordinal; None: every card
     # this process holds memory on) from one call to the next, given back to the driver with the pool's free blocks;
     # the bytes the driver got back. It waits for the card's kernels, forgets the attention masks (a causal mask of
     # 32768 tokens in float16 is 2 GiB), the widened rotary tables, the experts' address tables and the bench's flush
-    # scratch (`launcher.drop_bench_flush`), then `return_to_driver`. Call it after a long request, before work that needs the memory; not between two tokens.
+    # scratch (`launcher.drop_bench_flush`), then `return_to_driver` (the driver's grown stack with it). Call it after a long request, before work that needs the memory; not between two tokens.
     # Kept: the context, the caller's tensors, every `FrozenPlan` with the masks and tables it reads (`retire(plan)`
     # gives them back), the shape and stride arrays, the fault word, the random state (a seed given before still
     # holds), the pinned host memory. The next call that needs a mask builds it again, with the same bytes; the
@@ -3897,6 +3899,8 @@ def variant_slot(memory_class: int) -> str   # Return the certified entry slot n
 def backend_has_fp64() -> bool   # Whether the backend's kernels handle float64 elements, as declared by
 def backend_kernels_read_data_ptr() -> bool   # True where a tensor's `data_ptr()` is the address a kernel dereferences (a table of them can be launched on).
 def backend_loads_pointers_from_memory() -> bool   # True where a kernel may dereference an address it LOADED from a tensor.
+    # On Metal the answer is the selected launcher's, and the question makes the selection when nothing did yet: a
+    # selection that cannot be made (no launcher installed) raises `BackendSelectionRefused`.
 def backend_traps_on_device_assert() -> bool   # True where `tl.device_assert` actually stops the kernel.
 def reduced_extent_max(num_warps: int) -> Optional[int]   # The largest reduced extent a program of `num_warps` stages on this backend, or None when its lowering bounds
 def set_backend_has_fp64(value: bool) -> None
@@ -4655,7 +4659,7 @@ Which door gives memory back, from the lightest to the whole device:
 
 | Door | When to call it | What remains | What it costs |
 |---|---|---|---|
-| `memory.release_cached(device)`, `memory.return_to_driver(dev)` | another process, or an allocation of another size, needs the free memory the pool keeps parked; `return_to_driver` gives the expandable range's free chunks too | every tensor, every cache of the library | the next allocations ask the driver again |
+| `memory.release_cached(device)`, `memory.return_to_driver(dev)` | another process, or an allocation of another size, needs the free memory the pool keeps parked; `return_to_driver` gives the expandable range's free chunks and the stack the driver grew for a kernel that spills too | every tensor, every cache of the library | the next allocations ask the driver again |
 | `memory.release_operation_caches(device)` | between two requests, after a long one: its attention masks, or the scratch of a bench, are no longer wanted | the context, the caller's tensors, the frozen plans and what they read, the shape arrays, the fault word, the random state | a wait for the card's kernels; the next call builds its mask again and records its launches again |
 | `memory.release_weights(table)` | a model is unloaded | the context, the other tables, the caches of the operations | the weights are loaded again at the next use |
 | `device_context.release_device_context(index)` | the process is done with the device, and does not exit at once | nothing on that device: every tensor there is dead, a frozen plan recorded before refuses to replay. Where no context can be given back (Metal, a backend without a reset): every live tensor and every table, only the free blocks and the pinned host buffers go | a new context, every kernel loaded again, the weights loaded again, the plans recorded again |

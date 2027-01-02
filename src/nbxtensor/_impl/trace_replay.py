@@ -121,8 +121,8 @@ def _give_back(device: int) -> None:
     # first, or the child finds the card short by it (a test process's pools after the kernels suite: 16 GB, the
     # replay out of memory at chunk 0 - order-dependent, 2026-11-03). What it keeps beside the pool goes too: the
     # operations' masks and tables (each holds a whole segment of the pool: 192 MiB), an idle proof worker's context,
-    # and the stack the driver grew for a kernel that spills (596 MiB) - after every door's test the 16 GB V100 was
-    # short by them, 2027-01-02.
+    # and, with the pool, the stack the driver grew for a kernel that spills (596 MiB, `return_to_driver`) - after every
+    # door's test the 16 GB V100 was short by them, 2027-01-02.
     from nbxtensor.backend import launcher
     from nbxtensor.memory.allocator import DeviceAllocator as DA
     from nbxtensor.memory.device_context import release_operation_caches
@@ -130,7 +130,6 @@ def _give_back(device: int) -> None:
         release_operation_caches(device)
     DA.reclaim_idle(device)
     DA.return_to_driver(device)
-    launcher._release_stack(device)
 
 
 def vmm_granularity(device: int) -> Optional[int]:
