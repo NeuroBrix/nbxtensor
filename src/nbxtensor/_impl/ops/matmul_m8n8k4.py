@@ -5,8 +5,7 @@ Same contract as `matmul_kernel` / `addmm_kernel` / `baddbmm_kernel` (ops/matmul
 dtype in memory: C[z] = A[z] @ B[z] (+ beta * bias + alpha scaling; the bias broadcast by its strides; batch on
 grid axis 1, stride 0 for mm / addmm), fp32 accumulation, any strides on B (a
 pre-transposed weight is read in place), int64 offsets, M/N/K tails masked, the output cast to C's dtype, and the
-fused epilogues (silu, gelu exact, gelu tanh) with the per-stage rounding emulation of the unfused pair: the
-accumulator is rounded to C's dtype, widened back, then the standalone kernel's formula is applied.
+fused epilogues (ops/matmul_epilogue.py) on the accumulator rounded to C's dtype, as the unfused pair rounds it.
 
 The products of two fp16 operands are exact in fp32. The unit's own accumulation rounds toward zero (Fasi et al.
 2021, PeerJ CS 7:e330), so it sums only one K tile into a zeroed accumulator; the tiles are summed on the FMA units
@@ -36,18 +35,7 @@ from triton.experimental.gluon import language as gl
 from .mma_m8n8k4 import (acc_layout, acc_rows_cols, bcast_rows, frag_a_layout, frag_b_layout, mma_k4,
                          stage_k_inner, stage_k_outer)
 from nbxtensor._impl.kernel_identity import kernel_identity
-
-
-@kernel_identity("matmul_m8n8k4.sigmoid")
-@gluon.jit
-def _sigmoid(x):
-    return 1.0 / (1.0 + gl.exp(-x))
-
-
-@kernel_identity("matmul_m8n8k4.tanh")
-@gluon.jit
-def _tanh(x):
-    return 2.0 * _sigmoid(2.0 * x) - 1.0
+from nbxtensor._impl.ops.matmul_epilogue import matmul_epilogue
 
 
 @kernel_identity("matmul_m8n8k4")
@@ -157,22 +145,8 @@ def matmul_m8n8k4_kernel(
         acc = alpha * acc + beta * bias
     c = acc.to(C.dtype.element_ty)
     if EPILOGUE != 0:
-        # Per-stage rounding emulation, as matmul_kernel: `c` carries the unfused GEMM's store rounding, the
-        # widening is the standalone epilogue kernel's load; the formulas are those of ops/silu.py / ops/gelu.py.
-        x = c.to(gl.float32)
-        if EPILOGUE == 1:
-            out = x * _sigmoid(x)
-        elif EPILOGUE == 2:
-            out = 0.5 * (1.0 + gl.erf(0.707106781 * x)) * x
-        elif EPILOGUE == 3:
-            out = 0.5 * (1.0 + _tanh(0.7978845608 * x * (1.0 + 0.044715 * x * x))) * x
-        elif EPILOGUE == 4:
-            out = gl.maximum(x, 0.0)
-        elif EPILOGUE == 5:
-            out = _tanh(x)
-        else:
-            out = _sigmoid(x)
-        c = out.to(C.dtype.element_ty)
+        # as matmul_kernel: `c` carries the unfused product's store rounding, then the activation's own function
+        c = matmul_epilogue(c, EPILOGUE).to(C.dtype.element_ty)
     gl.store(C + rows.to(gl.int64) * stride_cm + cols.to(gl.int64) * stride_cn, c, mask=(rows < M) & (cols < N))
 
 

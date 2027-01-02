@@ -1684,7 +1684,8 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     or a column, the output at `matmul_out_dtype` (fp32 when `a` was promoted), the epilogue in the kernel. A bias of
     one column is spread over N (its dense copy counted) and one of another shape refused, by the wrapper's own rule.
     `contract_half`: the store width the caller passes `addmm` (False, the default: conservative). A product that
-    launches nothing (`launch_keys.empty_product`) makes what `_bias_alone` does."""
+    launches nothing (`launch_keys.empty_product`) makes what `_bias_alone` does: the output, the bias widened and
+    weighted, then the epilogue's own output."""
     from nbxtensor._impl.ops import _cost as C
     from nbxtensor.shape import is_contiguous
     native_bf16 = bool(_core._compute().native_bf16) if native_bf16 is None else native_bf16
@@ -1721,12 +1722,12 @@ def addmm_cost(bias, a, b, epilogue: int = 0, native_bf16=None, force_accum=None
     if _lk.empty_product(M, N, K):
         out = _lk.matmul_out_dtype(DType[a.dtype], M, promote_a and M > 4, native_bf16, force_accum, contract_half)
         epilogue = epilogue and M * N                        # no value, no epilogue
+        st.alloc("output", M * N * dtype_size(out), returned=not epilogue)      # first, before the bias is weighted
         if M * N:
             wide = bias.dtype if bias.dtype == "float64" else "float32"
             cast = None if bias.dtype == wide else st.alloc("bias widened", C.Spec.contiguous(bias.shape, wide).nbytes)
             st.nest(C.elementwise_unary(C.Spec(bias.shape, bias.strides, wide)), "weighted bias")
             st.free(cast)
-        st.alloc("output", M * N * dtype_size(out), returned=not epilogue)
         if epilogue:
             for i in st.nest(C.elementwise_unary(C.Spec.contiguous((M, N), out.name)), "epilogue"):
                 st.buffers[i][4] = True
