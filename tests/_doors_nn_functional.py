@@ -1121,7 +1121,9 @@ def _fused_moe(device):
                 np.testing.assert_allclose(got, want, rtol=rtol, atol=rtol * max(np.abs(want).max(), 1e-3))
     none = on(np.zeros((0, 8)), "float32")
     small = [[on(values(s, "float32"), "float32")] * 4 for s in ((4, 8), (4, 8), (8, 4))]
-    assert tuple(F.fused_moe(on(np.zeros((0, 4)), "float32"), none, *small, 2, 4).shape) == (0, 8)
+    for lead in ((0,), (2, 0), (0, 3)):
+        got = F.fused_moe(on(np.zeros((*lead, 4)), "float32"), on(np.zeros((*lead, 8)), "float16"), *small, 2, 4).numpy()
+        assert got.shape == (*lead, 8) and got.dtype == np.float32
     with pytest.raises(ValueError, match="activation"):
         F.fused_moe(none, none, *small, 2, 4, activation="cubic")
     for args in ((None, none), (none, None)):
