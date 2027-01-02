@@ -1,5 +1,5 @@
 # Rewritten by NeuroBrix (Copyright NeuroBrix, Apache-2.0); derived from FlagGems (Apache-2.0), original notice kept
-# Change: rewritten as a pure Triton kernel with no PyTorch import.
+# Change: rewritten as a pure Triton kernel.
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
 """Addr (outer product add) - pure @triton.jit kernel.
 
@@ -54,13 +54,13 @@ def addr_kernel(
     v1 = tl.load(vec1_ptr + offs_m * stride_vec1, mask=mask_m, other=0.0).to(tl.float32)
     v2 = tl.load(vec2_ptr + offs_n * stride_vec2, mask=mask_n, other=0.0).to(tl.float32)
 
-    # Load input matrix
+    # Load input matrix; a beta of 0 reads none of it, so its NaN stays out
     input_ptrs = (
         input_ptr
         + offs_m[:, None] * stride_input_m
         + offs_n[None, :] * stride_input_n
     )
-    inp = tl.load(input_ptrs, mask=mask_2d, other=0.0).to(tl.float32)
+    inp = tl.load(input_ptrs, mask=mask_2d & (beta != 0), other=0.0).to(tl.float32)
 
     # Compute: beta * input + alpha * outer(vec1, vec2)
     result = beta * inp + alpha * (v1[:, None] * v2[None, :])
