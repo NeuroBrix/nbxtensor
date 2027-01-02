@@ -8,6 +8,9 @@ This document is the public API reference for `nbxtensor`.
 - **Plain data at the boundaries.** Only plain data crosses API boundaries: dtypes, shapes, strides,
   device identifiers, byte counts, and operation descriptions given as data. No duck-typed inputs,
   no hidden module-global state, and no dependency on PyTorch.
+- **Inspired by PyTorch, independent of it.** The public tensor interface is inspired by PyTorch.
+  We thank the PyTorch developers and contributors for their open-source work, which inspired us
+  to build our own standalone inference library with zero dependency on `torch`.
 
 ## 0. The public face: torch's names
 

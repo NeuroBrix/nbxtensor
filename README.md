@@ -599,6 +599,10 @@ Published versions are consecutive, with no alpha or beta label: a publication i
 landed between two publications are grouped under the next one ([`CHANGELOG.md`](https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md)
 says what each version changed). `nbxtensor.__version__` is the installed version.
 
+## Acknowledgments
+
+The public API and ergonomics of `nbxtensor` are inspired by [PyTorch](https://pytorch.org/). We thank the PyTorch developers and contributors for their open-source work, which inspired us to build our own standalone, torch-free inference library with no dependency on `torch`.
+
 ## License
 
 Apache 2.0.
