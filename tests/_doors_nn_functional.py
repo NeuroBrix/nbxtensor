@@ -9,8 +9,7 @@ import pytest
 
 import nbxtensor as nt
 import nbxtensor.nn.functional as F
-from nbxtensor.backend.capabilities import backend_loads_pointers_from_memory
-from nbxtensor.dtype.nbx_dtype import DType
+from nbxtensor.dtype import DType
 
 from _door_core import AsDtype, DoorInfo, DoorSample, values
 from _doors_linalg_conv_signal import (_FLOATS, _ROUNDOFF, _conv_ref, _each, _gelu, _gelu_tanh, _operand, _reference,
@@ -1099,7 +1098,7 @@ def _moe_ref(scores, hidden, gate, up, down, top_k, activation):
 
 
 def _fused_moe(device):
-    """The routed sum against its definition; a backend that reads no pointer out of a tensor refuses by name."""
+    """The routed sum against its definition."""
     def on(a, dtype):
         return nt.Tensor.from_numpy(a.astype(dtype), device=device)
     for tokens, width, inner in ((1, 8, 4), (5, 8, 4), (33, 64, 32), (4_099, 256, 32)):
@@ -1109,10 +1108,6 @@ def _fused_moe(device):
                    for i, s in enumerate(((inner, width), (inner, width), (width, inner)))]
         for dtype, rtol in (("float16", 2e-2), ("float32", 1e-4)):
             args = (on(scores, "float32"), on(hidden, dtype), *([on(w, dtype) for w in part] for part in experts), 2, 4)
-            if not backend_loads_pointers_from_memory():
-                with pytest.raises(RuntimeError, match="pointer loaded"):
-                    F.fused_moe(*args)
-                return
             for activation in ("silu", "gelu", "gelu_tanh") if tokens < 4_000 else ("silu",):
                 want = _moe_ref(scores.astype(np.float64), hidden.astype(dtype).astype(np.float64),
                                 *([w.astype(dtype).astype(np.float64) for w in part] for part in experts), 2, activation)
