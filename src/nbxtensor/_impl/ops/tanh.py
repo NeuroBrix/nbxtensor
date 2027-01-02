@@ -14,7 +14,7 @@ from nbxtensor._impl.ops.exp import _exp
 
 @kernel_identity("tanh.single")
 @triton.jit
-def _tanh(x):
+def _tanh_single(x):
     """tanh(x) in fp32: an odd polynomial under 0.625, where a difference of exponentials cancels, 1 - 2 / (e^2|x| + 1)
     above, and x itself under 2^-12, its bits kept."""
     bits = x.to(tl.int32, bitcast=True)
@@ -47,4 +47,4 @@ def tanh_forward_kernel(
     if x.dtype == tl.float64:
         tl.store(output_ptr + offset, libdevice.tanh(x), mask=mask)
     else:
-        tl.store(output_ptr + offset, _tanh(x.to(tl.float32)), mask=mask)
+        tl.store(output_ptr + offset, _tanh_single(x.to(tl.float32)), mask=mask)

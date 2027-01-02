@@ -42,28 +42,28 @@ def ceil(input, *, out=None):
 
 
 def cos(input, *, out=None):
-    """cos(input), element-wise (op `cos`). An integer or bool tensor is read in float32, a complex one is a
+    """cos(input), element-wise (op `cos`). An integer or bool tensor is read in float32. A complex one is a
     TypeError."""
     _refuse("cos", out=out)
     return _op("cos")(input)
 
 
 def erf(input, *, out=None):
-    """The error function, element-wise (op `erf`). An integer or bool tensor is read in float32, a complex one is a
+    """The error function, element-wise (op `erf`). An integer or bool tensor is read in float32. A complex one is a
     TypeError."""
     _refuse("erf", out=out)
     return _op("erf")(input)
 
 
 def exp(input, *, out=None):
-    """e ** input, element-wise (op `exp`). An integer or bool tensor is read in float32; a complex one is
+    """e ** input, element-wise (op `exp`). An integer or bool tensor is read in float32. A complex one is
     computed."""
     _refuse("exp", out=out)
     return _op("exp")(input)
 
 
 def exp2(input, *, out=None):
-    """2 ** input, element-wise (op `exp2`). An integer or bool tensor is read in float32, a complex one is a
+    """2 ** input, element-wise (op `exp2`). An integer or bool tensor is read in float32. A complex one is a
     TypeError."""
     _refuse("exp2", out=out)
     return _op("exp2")(input)
@@ -98,21 +98,21 @@ def isnan(input):
 
 
 def log(input, *, out=None):
-    """The natural logarithm, element-wise (op `log`). An integer or bool tensor is read in float32, a complex one
+    """The natural logarithm, element-wise (op `log`). An integer or bool tensor is read in float32. A complex one
     is a TypeError."""
     _refuse("log", out=out)
     return _op("log")(input)
 
 
 def log10(input, *, out=None):
-    """The base-10 logarithm, element-wise (op `log10`). An integer or bool tensor is read in float32, a complex one
+    """The base-10 logarithm, element-wise (op `log10`). An integer or bool tensor is read in float32. A complex one
     is a TypeError."""
     _refuse("log10", out=out)
     return _op("log10")(input)
 
 
 def log2(input, *, out=None):
-    """The base-2 logarithm, element-wise (op `log2`). An integer or bool tensor is read in float32, a complex one
+    """The base-2 logarithm, element-wise (op `log2`). An integer or bool tensor is read in float32. A complex one
     is a TypeError."""
     _refuse("log2", out=out)
     return _op("log2")(input)
@@ -136,7 +136,7 @@ def real(input):
 
 
 def reciprocal(input, *, out=None):
-    """1 / input, element-wise (op `reciprocal`). An integer or bool tensor is read in float32, a complex one is a
+    """1 / input, element-wise (op `reciprocal`). An integer or bool tensor is read in float32. A complex one is a
     TypeError."""
     _refuse("reciprocal", out=out)
     return _op("reciprocal")(input)
@@ -150,42 +150,42 @@ def round(input, *, decimals: int = 0, out=None):
 
 
 def rsqrt(input, *, out=None):
-    """1 / sqrt(input), element-wise (op `rsqrt`). An integer or bool tensor is read in float32, a complex one is a
+    """1 / sqrt(input), element-wise (op `rsqrt`). An integer or bool tensor is read in float32. A complex one is a
     TypeError."""
     _refuse("rsqrt", out=out)
     return _op("rsqrt")(input)
 
 
 def sigmoid(input, *, out=None):
-    """1 / (1 + exp(-input)), element-wise (op `sigmoid`). An integer or bool tensor is read in float32, a complex
+    """1 / (1 + exp(-input)), element-wise (op `sigmoid`). An integer or bool tensor is read in float32. A complex
     one is a TypeError."""
     _refuse("sigmoid", out=out)
     return _op("sigmoid")(input)
 
 
 def sin(input, *, out=None):
-    """sin(input), element-wise (op `sin`). An integer or bool tensor is read in float32, a complex one is a
+    """sin(input), element-wise (op `sin`). An integer or bool tensor is read in float32. A complex one is a
     TypeError."""
     _refuse("sin", out=out)
     return _op("sin")(input)
 
 
 def sqrt(input, *, out=None):
-    """The square root, element-wise (op `sqrt`). An integer or bool tensor is read in float32, a complex one is a
+    """The square root, element-wise (op `sqrt`). An integer or bool tensor is read in float32. A complex one is a
     TypeError."""
     _refuse("sqrt", out=out)
     return _op("sqrt")(input)
 
 
 def tan(input, *, out=None):
-    """tan(input), element-wise (op `tan`). An integer or bool tensor is read in float32, a complex one is a
+    """tan(input), element-wise (op `tan`). An integer or bool tensor is read in float32. A complex one is a
     TypeError."""
     _refuse("tan", out=out)
     return _op("tan")(input)
 
 
 def tanh(input, *, out=None):
-    """The hyperbolic tangent, element-wise (op `tanh`). An integer or bool tensor is read in float32, a complex one
+    """The hyperbolic tangent, element-wise (op `tanh`). An integer or bool tensor is read in float32. A complex one
     is a TypeError."""
     _refuse("tanh", out=out)
     return _op("tanh")(input)

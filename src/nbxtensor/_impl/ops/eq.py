@@ -34,7 +34,7 @@ def _is_number(x):
 @triton.jit
 def _compared(x, y, OP: tl.constexpr):
     """x OP y as booleans, OP one of eq, ne, lt, le, gt, ge. A NaN is unequal to everything and ordered with nothing."""
-    if x.dtype.is_int() or x.dtype == tl.float64:
+    if (x.dtype.is_int()) | (x.dtype == tl.float64):
         a, b = x, y
         numbers = True
     else:

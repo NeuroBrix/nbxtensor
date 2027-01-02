@@ -22,7 +22,7 @@ def _truth(x):
     numbers zero when it compares them."""
     if x.dtype == tl.float32:
         out = (x.to(tl.int32, bitcast=True) & 0x7FFFFFFF) != 0
-    elif x.dtype.is_floating() and x.dtype.primitive_bitwidth == 16:
+    elif (x.dtype.is_floating()) & (x.dtype.primitive_bitwidth == 16):
         out = (x.to(tl.int16, bitcast=True) & 0x7FFF) != 0
     else:
         out = x != 0

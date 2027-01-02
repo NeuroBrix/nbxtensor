@@ -64,17 +64,17 @@ def clip(input, min=None, max=None, *, out=None)
 def complex(real, imag, *, out=None)
     # The complex tensor real + i * imag (op `complex`). The two parts broadcast and are read in their common dtype.
 def cos(input, *, out=None)
-    # cos(input), element-wise (op `cos`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # cos(input), element-wise (op `cos`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def div(input, other, *, rounding_mode=None, out=None)
     # input / other; `rounding_mode` None (true division), "trunc" or "floor" (op `div`). A true division takes complex operands (a complex divisor that is zero or infinite gives NaN); with a `rounding_mode` they are a TypeError.
 def eq(input, other, *, out=None)
     # input == other, element-wise (op `eq`). Complex entries are compared by both parts.
 def erf(input, *, out=None)
-    # The error function, element-wise (op `erf`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # The error function, element-wise (op `erf`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def exp(input, *, out=None)
-    # e ** input, element-wise (op `exp`). An integer or bool tensor is read in float32; a complex one is computed.
+    # e ** input, element-wise (op `exp`). An integer or bool tensor is read in float32. A complex one is computed.
 def exp2(input, *, out=None)
-    # 2 ** input, element-wise (op `exp2`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # 2 ** input, element-wise (op `exp2`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def floor(input, *, out=None)
     # The largest integer value not above each entry (op `floor`). Whole numbers come back as they are, a complex tensor is a TypeError.
 def floor_divide(input, other, *, out=None)
@@ -98,11 +98,11 @@ def le(input, other, *, out=None)
 def lerp(input, end, weight, *, out=None)
     # input + weight * (end - input) (op `lerp`). `weight` is a number or a tensor; the operands broadcast and are computed in their common dtype.
 def log(input, *, out=None)
-    # The natural logarithm, element-wise (op `log`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # The natural logarithm, element-wise (op `log`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def log10(input, *, out=None)
-    # The base-10 logarithm, element-wise (op `log10`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # The base-10 logarithm, element-wise (op `log10`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def log2(input, *, out=None)
-    # The base-2 logarithm, element-wise (op `log2`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # The base-2 logarithm, element-wise (op `log2`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def logical_and(input, other, *, out=None)
     # Both entries non-zero (op `logical_and`). A complex entry is zero when both its parts are.
 def logical_not(input, *, out=None)
@@ -130,25 +130,25 @@ def pow(input, exponent, *, out=None)
 def real(input)
     # The real parts of a complex tensor; a real tensor as it is (op `real`).
 def reciprocal(input, *, out=None)
-    # 1 / input, element-wise (op `reciprocal`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # 1 / input, element-wise (op `reciprocal`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def remainder(input, other, *, out=None)
     # input - floor(input / other) * other: the remainder with the divisor's sign (op `remainder`). In float32 it is exact while |input / other| is below 2 ** 46, and a subnormal divisor is read as zero; a complex operand is a TypeError.
 def round(input, *, decimals: "int" = 0, out=None)
     # Each entry rounded to the nearest integer, halves to even (op `round`); `decimals` other than 0 is refused. Whole numbers come back as they are, a complex tensor is a TypeError.
 def rsqrt(input, *, out=None)
-    # 1 / sqrt(input), element-wise (op `rsqrt`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # 1 / sqrt(input), element-wise (op `rsqrt`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def sigmoid(input, *, out=None)
-    # 1 / (1 + exp(-input)), element-wise (op `sigmoid`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # 1 / (1 + exp(-input)), element-wise (op `sigmoid`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def sin(input, *, out=None)
-    # sin(input), element-wise (op `sin`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # sin(input), element-wise (op `sin`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def sqrt(input, *, out=None)
-    # The square root, element-wise (op `sqrt`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # The square root, element-wise (op `sqrt`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def sub(input, other, *, alpha=1, out=None)
     # input - alpha * other (op `sub`). Either may be a number or complex; the shapes broadcast.
 def tan(input, *, out=None)
-    # tan(input), element-wise (op `tan`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # tan(input), element-wise (op `tan`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def tanh(input, *, out=None)
-    # The hyperbolic tangent, element-wise (op `tanh`). An integer or bool tensor is read in float32, a complex one is a TypeError.
+    # The hyperbolic tangent, element-wise (op `tanh`). An integer or bool tensor is read in float32. A complex one is a TypeError.
 def trunc(input, *, out=None)
     # Each entry with its fractional part dropped (op `trunc`). Whole numbers come back as they are, a complex tensor is a TypeError.
 def view_as_complex(input)

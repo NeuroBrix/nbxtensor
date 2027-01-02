@@ -1234,11 +1234,8 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
             raise TypeError(f"isin: {name} must be a Tensor, got {type(val).__name__}")
     if elements._device != test_elements._device or elements._device_idx != test_elements._device_idx:
         _core.refuse_apart("isin", elements=elements, test_elements=test_elements)
-    if elements._device == "cpu":
-        out_np = np.isin(elements.contiguous().numpy(), test_elements.contiguous().numpy(),
-                         assume_unique=bool(assume_unique), invert=bool(invert))
-        return Tensor.from_numpy(out_np.astype(np.bool_), device="cpu")
-    set_device(elements)
+    if elements._device != "cpu":
+        set_device(elements)
     elements_np, test_np = ((t.to(DType.float32) if t._dtype == DType.bfloat16 else t).contiguous().numpy()
                             for t in (elements, test_elements))          # each in its own type: an int64 loses nothing
     out_np = np.isin(elements_np, test_np,
