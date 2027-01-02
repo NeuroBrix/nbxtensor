@@ -82,7 +82,7 @@ PLACEMENT = {"layout", "pin_memory", "memory_format", "non_blocking"}
 #: a legal value of these leaves the result as it is: the training side, a choice of kernel, an order always given, a
 #: size the input already says
 WITHOUT_EFFECT = {"scale_grad_by_freq", "sparse", "padding_idx", "sparse_grad", "implicit", "cudnn_enabled", "cudnn_enable",
-                  "compute_log_sumexp", "return_debug_mask", "sorted", "stable", "N", "C", "HxW", "enable_gqa"}
+                  "compute_log_sumexp", "return_debug_mask", "N", "C", "HxW", "enable_gqa"}
 
 
 def _overloads(listing, ours):

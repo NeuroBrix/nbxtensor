@@ -446,7 +446,7 @@ def elu(x, alpha: float = 1.0, scale: float = 1.0, input_scale: float = 1.0, out
     another value is refused by name."""
     for name, given in (("scale", scale), ("input_scale", input_scale)):
         if given != 1:
-            raise ValueError(f"ZERO FALLBACK: elu's {name} is {given!r}; its kernel computes it at 1 only")
+            raise ValueError(f"ZERO FALLBACK: aten::elu's {name} is {given!r}; its kernel computes it at 1 only")
     _refuse_all_but_floats("elu", x)
     # `out` lets a caller that has PROVED this tensor's input dies here
     # write the result into the input's own buffer. These kernels are

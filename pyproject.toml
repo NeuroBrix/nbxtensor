@@ -35,7 +35,7 @@ Issues = "https://github.com/NeuroBrix/nbxtensor/issues"
 Changelog = "https://github.com/NeuroBrix/nbxtensor/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "safetensors", "mpmath", "packaging"]
 
 [tool.maturin]
 python-source = "src"
