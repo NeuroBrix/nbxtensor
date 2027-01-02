@@ -84,13 +84,13 @@ class _ProofOutOfMemory(ProofCouldNotRun):
 
 
 def _reset_stack_limit() -> None:
-    """Give back the per-thread stack a candidate that spills made the driver grow (`launcher.release_stack`), before the
+    """Give back the per-thread stack a candidate that spills made the driver grow (`launcher._release_stack`), before the
     next candidate launches. A driver that refuses (a context a candidate's fault left dead) is left to the candidate's
     own report: this runs while that exception is on its way up."""
     from nbxtensor.backend import launcher
     from nbxtensor.memory.allocator import DeviceAllocator
     try:
-        launcher.release_stack(DeviceAllocator.get_device())
+        launcher._release_stack(DeviceAllocator.get_device())
     except RuntimeError:                       # `faults.DeviceStatusError`, or the runtime's refusal to select the card
         pass
 

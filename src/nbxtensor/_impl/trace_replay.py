@@ -130,7 +130,7 @@ def _give_back(device: int) -> None:
         release_operation_caches(device)
     DA.reclaim_idle(device)
     DA.return_to_driver(device)
-    launcher.release_stack(device)
+    launcher._release_stack(device)
 
 
 def vmm_granularity(device: int) -> Optional[int]:

@@ -71,21 +71,21 @@ def test_the_limit_is_read_before_the_first_module_and_once(driver):
 
 def test_a_raised_limit_goes_back_on_its_own_device(driver):
     driver._base_stack, driver.lib.limit = {1: 1024}, 4832
-    L.release_stack(1)
+    L._release_stack(1)
     assert driver.lib.limit == 1024 and driver.selected == [("set", 1), ("restore", 0)]
-    L.release_stack(1)
+    L._release_stack(1)
     assert driver.lib.calls.count("set") == 1, "a limit at its base is not written again"
 
 
 def test_a_device_without_a_first_kernel_is_left_alone(driver):
-    L.release_stack(0)
+    L._release_stack(0)
     assert driver.lib.calls == [] and driver.selected == []
 
 
 def test_a_refused_read_is_raised_and_the_device_restored(driver):
     driver._base_stack, driver.lib.status = {1: 1024}, 201
     with pytest.raises(RuntimeError):
-        L.release_stack(1)
+        L._release_stack(1)
     assert driver.selected[-1] == ("restore", 0)
 
 
@@ -98,7 +98,7 @@ def test_a_context_given_back_forgets_its_limit(driver):
 @pytest.mark.parametrize("installed", [None, object()], ids=["no_driver", "a_driver_without_the_limit"])
 def test_nothing_to_lower_is_no_error(monkeypatch, installed):
     monkeypatch.setattr(L, "_DRIVER", installed)
-    L.release_stack(0)
+    L._release_stack(0)
 
 
 @pytest.mark.parametrize("recording", [False, True])
@@ -110,7 +110,7 @@ def test_a_replay_s_parent_gives_back_every_keeper_in_order(monkeypatch, recordi
     monkeypatch.setattr(device_context, "release_operation_caches", lambda d: asked.append(("caches", d)))
     monkeypatch.setattr(DA, "reclaim_idle", staticmethod(lambda d: asked.append(("idle", d))))
     monkeypatch.setattr(DA, "return_to_driver", staticmethod(lambda d: asked.append(("pool", d))))
-    monkeypatch.setattr(L, "release_stack", lambda d: asked.append(("stack", d)))
+    monkeypatch.setattr(L, "_release_stack", lambda d: asked.append(("stack", d)))
     TR._give_back(3)
     assert asked == [("caches", 3)] * (not recording) + [("idle", 3), ("pool", 3), ("stack", 3)]
 
@@ -129,7 +129,7 @@ def test_the_card_gets_the_stack_back_and_the_kernel_still_runs():
 
     def attention():
         q, k = (Tensor.from_numpy(np.linspace(-1, 1, 4 * 2 * n * 32, dtype=np.float32).reshape(2, 4, n, 32),
-                                  device="cuda:0") for n in (33, 41))
+                                  device=0) for n in (33, 41))
         return F.scaled_dot_product_attention(q, k, k).numpy()
 
     before = attention()

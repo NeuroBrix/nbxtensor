@@ -1416,7 +1416,7 @@ def drop_device_buffers(device_idx: Optional[int] = None) -> None:
     drop_op_plans()
 
 
-def release_stack(device: int) -> None:
+def _release_stack(device: int) -> None:
     """Give back the per-thread stack the driver grew on `device` for a kernel it launched and keeps for the next one
     (`CudaDriver.release_stack`). Nothing when this process launched nothing, or on a driver that states no such limit
     (the one installed may be a backend's own, outside this module: Metal's)."""
