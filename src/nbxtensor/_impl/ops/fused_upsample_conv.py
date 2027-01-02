@@ -45,6 +45,8 @@ class FusionUpsampleProxy:
     def nbx_observable_summary(self) -> dict:
         """What the replaced upsample would have reported, without materializing it."""
         import math
+
+        from nbxtensor import Tensor as _Tensor
         x = self.pre_input
         sh = max(1, int(round(float(self.scales_h))))
         sw = max(1, int(round(float(self.scales_w))))
@@ -58,17 +60,26 @@ class FusionUpsampleProxy:
                "synthetic": True, "replaced_by": "fused_upsample_conv2d"}
         try:
             flat = x.reshape(-1)
-            head_src = flat[:10]
-            head_src = (head_src.tolist() if hasattr(head_src, "tolist")
-                        else list(head_src))
-            head = [float(v) for v in head_src for _ in range(sw)][:10]
-            out["head10"] = head
-            if hasattr(x, "detach"):               # a torch tensor (the compiled engine): its own fp32 norm, torch never imported
-                l2 = float(x.detach().reshape(-1).float().norm().item())
-            else:                                  # Tensor -> numpy
+            if isinstance(x, _Tensor):             # the library's own, on a card or on the host
                 import numpy as _np
-                l2 = float(_np.linalg.norm(
-                    _np.asarray(x.numpy(), dtype=_np.float64).ravel()))
+
+                from nbxtensor.inspection import host_values
+                values = _np.asarray(host_values(flat), dtype=_np.float64)
+                head_src = values[:10].tolist()
+                l2 = float(_np.linalg.norm(values))
+            else:                                  # the compiled engine's: its own fp32 norm
+                head_src = flat[:10].tolist()
+                l2 = float(flat.detach().float().norm().item())
+            # a repeat only moves a value later: the output's first ten come from the input's first ten, each output row
+            # reading its input row (a row of fewer than ten outputs is written `sh` times before the next one)
+            h, w = int(x.shape[-2]), int(x.shape[-1])
+            planes = int(flat.shape[0]) // max(1, h * w)
+            head = []
+            for i in range(min(10, planes * h * sh * w * sw)):
+                row, col = divmod(i, w * sw)
+                plane, row = divmod(row, h * sh)
+                head.append(float(head_src[(plane * h + row // sh) * w + col // sw]))
+            out["head10"] = head
             out["l2_norm"] = l2 * math.sqrt(sh * sw)
         except Exception as exc:                   # a summary must never break a run
             out["error"] = f"{type(exc).__name__}: {exc}"

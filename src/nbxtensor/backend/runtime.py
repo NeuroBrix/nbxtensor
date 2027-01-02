@@ -419,7 +419,7 @@ def device_label(tensor) -> str:
     hardware, and the first Metal diagnostics did exactly that.
 
     So the token stays and the label is resolved, once, from the backend the
-    engine actually detected. A tensor on the host still reads "cpu", which
+    engine actually detected. A tensor on the host reads "cpu:0", which
     is true everywhere.
     """
     placement = getattr(tensor, "_device", None)

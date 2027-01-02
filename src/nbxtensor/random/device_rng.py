@@ -20,9 +20,11 @@ def _default_device_pair() -> Tuple[str, int]:
 
 
 def _device_key(device: Any = None) -> Tuple[str, int]:
-    """Normalize `device` to `(kind, index)` using the active backend when `device` is None."""
+    """Normalize `device` to `(kind, index)`: None is the active backend's current card, an integer that card of it."""
     if device is None:
         return _default_device_pair()
+    if isinstance(device, (int, np.integer)):
+        return (_default_device_pair()[0], int(device))
     if hasattr(device, "kind") and hasattr(device, "index"):
         return (str(device.kind), int(device.index))
     s = str(device)

@@ -7,7 +7,8 @@ launch - and a count the library would read back from the device is taken from t
 (`index_wrappers.nonzero_1d_wrapper`). This is how an application enumerates the kernel keys a model forms without a
 device (NeuroBrix: its certification census).
 
-With no observer installed, or one whose `active()` answers False, nothing changes: every launch runs. The observer is
+With no observer installed, or one whose `active()` answers False, nothing changes: every launch runs (in a shadow of
+devices, `inspect.enable_shadow_devices`, no observer means a dry run: no device is there to measure on). The observer is
 read at call time, never cached, so one installed after the kernels were defined is the one consulted.
 """
 from __future__ import annotations
@@ -33,7 +34,33 @@ class _NoObserver:
         raise RuntimeError("nbxtensor: a dry run was asked with no launch observer installed")
 
 
+class _DryNoObserver:
+    """No observer in a shadow of devices: always dry, records nothing, launches nothing."""
+
+    shadow_run: Any = None                # set by `_dry_without_observer`
+
+    @staticmethod
+    def active() -> bool:
+        return True
+
+    @staticmethod
+    def record(tuned, key) -> None:
+        return None
+
+
+_NONE: Any = _NoObserver                  # what stands when no observer is installed
 _OBSERVER: Any = _NoObserver
+
+
+def _dry_without_observer(shadow_run) -> None:
+    """Make the library run dry while no observer is installed: an autotuned kernel calls `shadow_run` in place of its
+    benchmark and its launch (`inspect.enable_shadow_devices`: no device is there to measure on). An observer already
+    installed, or installed later, stays the one consulted."""
+    global _NONE, _OBSERVER
+    _DryNoObserver.shadow_run = staticmethod(shadow_run)
+    if _OBSERVER is _NONE:
+        _OBSERVER = _DryNoObserver
+    _NONE = _DryNoObserver
 
 
 def set_launch_observer(observer: Optional[Any]) -> None:
@@ -41,7 +68,7 @@ def set_launch_observer(observer: Optional[Any]) -> None:
     it (None). Installing one with a missing method is refused by name."""
     global _OBSERVER
     if observer is None:
-        _OBSERVER = _NoObserver
+        _OBSERVER = _NONE
         return
     missing = [m for m in ("active", "record", "shadow_run") if not callable(getattr(observer, m, None))]
     if missing:
