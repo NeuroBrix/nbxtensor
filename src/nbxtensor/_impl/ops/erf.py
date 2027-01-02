@@ -6,7 +6,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
-from nbxtensor._impl.ops._common import float_dtype
+from nbxtensor._impl.ops._common import float_dtype, real
 
 
 # One float32 erf for every device, within 2 steps of the exact answer. The device's own was 31317 steps away at 9e-5 on
@@ -61,9 +61,11 @@ def erf_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    xf = x.to(float_dtype(x.dtype))
+    xf = real(x)
+    # float_dtype(x.dtype) is tl.float32 for every dtype except tl.float64 (fp32, fp16, bf16, ints).
     if xf.dtype == tl.float32:
         out = _erf(xf)
     else:
+        tl.static_assert(float_dtype(x.dtype) == tl.float64, "erf.forward: tl.math.erf is only for float64")
         out = tl.math.erf(xf)
     tl.store(output_ptr + offset, out, mask=mask)

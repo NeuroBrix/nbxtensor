@@ -119,8 +119,10 @@ def gelu_fp32(x, approximate: tl.constexpr):
 @kernel_identity("gelu.gate_fp32")
 @triton.jit
 def gelu_gate_fp32(x, other):
-    """`gelu(x) * other` of two fp32 values, x's gelu exact and not rounded before the product. A gelu below the normal
-    numbers, which a device may read as zero, enters the product as its count of steps of 2^-149."""
+    """`gelu(x) * other` of two fp32 values, x's gelu exact and carried as (value, rest) into the product
+    (within 3 ULP outside subnormals for |other| <= 8). A gelu below the normal numbers, which a device may read as
+    zero, enters the product as its integer count of steps of 2^-149 (accurate to a few steps of 2^-149 for
+    |other| <= 8)."""
     value, rest = gelu_erf_parts(x)
     finite = (other.to(tl.int32, bitcast=True) & 0x7FFFFFFF) < 0x7F800000
     out = value * other + tl.where(finite, rest, 0.0) * tl.where(finite, other, 0.0)
