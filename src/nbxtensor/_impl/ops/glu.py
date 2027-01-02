@@ -42,10 +42,11 @@ def glu_forward_kernel(
     x2f = x2.to(float_dtype(x2.dtype))
     if act_func == 'silu':
         out = x1 * (x2f * sigmoid(x2f))
-    elif act_func == 'gelu' and x2f.dtype == tl.float64:
-        out = x1 * gelu_erf_fp64(x2f)
     elif act_func == 'gelu':
-        out = gelu_gate_fp32(x2f, x1.to(tl.float32))
+        if x2f.dtype == tl.float64:
+            out = x1 * gelu_erf_fp64(x2f)
+        else:
+            out = gelu_gate_fp32(x2f, x1.to(tl.float32))
     elif act_func == 'relu':
         out = x1 * tl.maximum(0, x2f)
     else:

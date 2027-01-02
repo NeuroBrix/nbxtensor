@@ -290,6 +290,60 @@ def test_a_fused_activation_gives_the_bits_of_the_activation_alone(dtype, M):
                                           err_msg=f"{name} {epilogue} {options}")
 
 
+@pytest.mark.skipif(not _has_card(), reason="needs a card")
+@pytest.mark.parametrize("dtype", ["float16", "float32"])
+@pytest.mark.parametrize("epilogue, options", [("silu", {}), ("gelu", {"approximate": "none"}),
+                                               ("gelu", {"approximate": "tanh"}), ("relu", {}), ("tanh", {}),
+                                               ("sigmoid", {})])
+def test_a_wide_product_runs_every_activation(dtype, epilogue, options):
+    """64 terms and 256 rows: on a V100 the product's own matrix unit, whose Gluon kernel compiles the activation too."""
+    import nbxtensor as nt
+    import nbxtensor._impl.ops.elementwise_wrappers as ew
+    alone = {"silu": ew.silu, "gelu": ew.gelu, "relu": ew.relu, "tanh": ew.tanh_wrapper, "sigmoid": ew.sigmoid_wrapper}
+    kind = getattr(nt.DType, dtype)
+    table = np.linspace(-12.0, 12.0, 256 * 64, dtype=np.float32).reshape(256, 64)
+    table[0, :4] = [np.nan, 0.0, -0.0, 90.0]
+    a, eye = nt.tensor(table).to(kind), nt.tensor(np.eye(64, dtype=np.float32)).to(kind)
+    bias = nt.tensor(np.zeros_like(table)).to(kind)
+    for name, operands in (("mm", (a, eye)), ("addmm", (bias, a, eye))):
+        fused = getattr(nt, f"{name}_epilogue")(*operands, epilogue=epilogue, **options)
+        apart = alone[epilogue](getattr(nt, name)(*operands), **options)
+        fused, apart = fused.to(nt.DType.float32).numpy(), apart.to(nt.DType.float32).numpy()
+        number = ~np.isnan(apart)
+        assert number.sum() >= 255 * 64
+        np.testing.assert_array_equal(number, ~np.isnan(fused), err_msg=name)
+        np.testing.assert_array_equal(fused[number].view(np.int32), apart[number].view(np.int32), err_msg=name)
+
+
+@pytest.mark.parametrize("dtype", ["*fp16", "*fp32"])
+@pytest.mark.parametrize("code", [1, 2, 3, 4, 5, 6])
+def test_a_gluon_kernel_compiles_every_activation(code, dtype):
+    """Without a card: Triton forms the Gluon code of each activation, as the V100's product kernel asks for it."""
+    from triton._C.libtriton import ir
+    from triton.backends.compiler import GPUTarget
+    from triton.compiler.compiler import make_backend
+    from triton.experimental import gluon
+    from triton.experimental.gluon import language as gl
+    from triton.experimental.gluon._runtime import GluonASTSource
+    from nbxtensor._impl.ops.matmul_epilogue import matmul_epilogue
+
+    @gluon.jit
+    def activate(X, CODE: gl.constexpr):
+        layout: gl.constexpr = gl.BlockedLayout([1], [32], [4], [0])
+        at = gl.arange(0, 128, layout=layout)
+        gl.store(X + at, matmul_epilogue(gl.load(X + at), CODE))
+
+    target = GPUTarget("cuda", 70, 32)
+    backend, context = make_backend(target), ir.context()
+    ir.load_dialects(context)
+    backend.load_dialects(context)
+    options = backend.parse_options({"num_warps": 4})
+    source = GluonASTSource(activate, {"X": dtype, "CODE": "constexpr"}, {"CODE": code}, {})
+    module = str(source.make_ir(target, options, backend.get_codegen_implementation(options),
+                                backend.get_module_map(), context))
+    assert "ttg.blocked" in module and "tt.store" in module
+
+
 def test_screen_oracle_apply_epilogue_f64_covers_codes_0_to_6_and_refuses_unknown():
     from nbxtensor._impl.ops.screen_oracle import _apply_epilogue_f64
 

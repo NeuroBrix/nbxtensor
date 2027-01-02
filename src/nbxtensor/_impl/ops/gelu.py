@@ -98,7 +98,7 @@ def gelu_erf_parts(x):
     rest = tl.where(a < 0.55, near_rest, far_rest)
     halved = ((size + ((size >> 1) & 1)) >> 1) | (bits & -0x80000000)
     value = tl.where(size < 0x01000000, halved, value)
-    value = tl.where((size > 0x7F800000) | (bits == -0x00800000), tl.zeros_like(value) + 0x7FC00000, value)
+    value = tl.where((size > 0x7F800000) | (bits == -0x00800000), 0x7FC00000, value)
     rest = tl.where((size < 0x01000000) | (size >= 0x7F800000), 0.0, rest)
     return value.to(x.dtype, bitcast=True), rest
 
