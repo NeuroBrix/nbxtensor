@@ -112,12 +112,14 @@ def test_the_notice_names_the_cost_and_where_it_goes(user_notice_log):
     assert "kept for later runs, which skip it" in err, "must say the result is kept and later runs skip it"
 
 
-def test_a_choice_made_without_measurement_adds_no_line_for_the_user(caplog, monkeypatch):
+def test_a_choice_made_without_measurement_adds_no_line_for_the_user(caplog, monkeypatch, tmp_path):
     """The sweep's record also tells how many choices were not persisted for want of a measurement: a trace
     for who debugs, at DEBUG. At the user's level the notice would be two lines, the second about nothing to act on."""
     other, key = _FakeAutotuner(), ("shape-unmeasured",)
     other.cache[key] = "config"
     autotune_cache.mark_unmeasured(other, key)
+    # The record is named after the card: a file of this test's own, so that a host without one records too.
+    monkeypatch.setattr(autotune_cache, "_artifact_path", lambda: str(tmp_path / "autotune.json"))
     monkeypatch.setattr(autotune_cache, "_autotuners", lambda: iter([("other_kernel", other)]))
     caplog.set_level("DEBUG", logger="nbxtensor")
     _configs._announce_first_sweep(_FakeAutotuner()).run("a", miss=True)
