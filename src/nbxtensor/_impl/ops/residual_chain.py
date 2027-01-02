@@ -16,7 +16,7 @@ The chain pattern (validated on Sana 4Kpx VAE DC-AE blocks):
 
 For each band of H rows:
   1. Slice T_base [h_in_start:h_in_end] with halo for conv kernels
-  2. Run the chain ops on the band (PyTorch ATen)
+  2. Run the chain ops on the band
   3. Trim halo from chain output
   4. Add T_base band → write to output[h_start:h_end]
 
@@ -25,8 +25,7 @@ place) + ~1 band intermediate (small) → fits 16 GiB on Sana 4Kpx VAE
 4096² peak.
 
 R34 conformant: pattern detection is structural (`fork → linear≥3 →
-merge`), no model-name lookup. R30 dual-branch: compiled path uses
-PyTorch ATen here; triton path port will add NBX equivalent.
+merge`), no model-name lookup.
 
 S5 P-PRISM-NEVER-REFUSE v2 2026-05-13.
 """
@@ -79,7 +78,7 @@ def resolve_chain_weights(
     `param::*` references, and pulls the matching entries from the
     executor's `_weights` dict.
 
-    Returns a dict shaped for `band_streamed_chain_torch`:
+    Returns a dict shaped for `band_streamed_chain_nbx`:
         {
           "conv1_weight": tensor, "conv1_bias": tensor or None,
           "conv1_padding": [1, 1], "conv1_stride": [1, 1],
@@ -92,7 +91,7 @@ def resolve_chain_weights(
           "permute_backward": [0, 3, 1, 2],
         }
 
-    Returns None if any required weight cannot be resolved.
+    Returns {} if any required weight cannot be resolved.
     """
     ops = dag.get("ops", {})
     chain_uids = chain_spec["chain_uids"]
@@ -203,12 +202,8 @@ def resolve_chain_weights(
 
 
 # ---------------------------------------------------------------------------
-# NBX-PURE TRITON variant - R33 zero-torch port of band_streamed_chain_torch.
+# The band-streamed chain.
 # ---------------------------------------------------------------------------
-# Same band-streaming algorithm, same correctness invariant (halo_carry),
-# same memory shape. The only difference is the backend: every ATen op
-# is replaced by its NBX wrapper from `nbxtensor._impl.ops.wrappers`.
-#
 # P-TRITON-LIVE-WATERMARK-AUDIT 2026-05-14 L4: closes the R30 chain wrapper
 # gap left open by commit c9d2581 ("future band_streamed_chain_nbx would
 # close this gap"). On Sana 4Kpx 16g triton the L2 LIVE_DUMP showed two
@@ -226,15 +221,12 @@ def band_streamed_chain_nbx(
     halo: int,
     contract_half: bool = False,
 ) -> "Any":
-    """Tensor band-streamed residual chain (R33-pure mirror of
-    `band_streamed_chain_torch`).
+    """Tensor band-streamed residual chain.
 
     Args:
       t_base: Tensor, the fork tensor (residual base). Mutated in
         place to hold the merge output. Returned for caller convenience.
-      chain_weights: dict from `resolve_chain_weights` - same shape as
-        for the torch variant, but weight values are Tensor when
-        the executor is in triton mode.
+      chain_weights: dict from `resolve_chain_weights`.
       tile_factor: number of bands along H.
       halo: rows of halo on each side per band.
       contract_half: the store width of the chain's two convolutions, the caller's decision (True only when it
@@ -245,8 +237,8 @@ def band_streamed_chain_nbx(
     R33: no `torch.*`, no `F.*`. All ops via
     `nbxtensor._impl.ops.wrappers` and Tensor methods.
 
-    Correctness invariant: halo_carry is a clone of the rows the NEXT
-    band needs as its top halo, captured BEFORE the current band's
+    Correctness invariant: halo_carry is a clone of the `halo` rows the NEXT
+    band needs as its top halo (of several bands when one is shorter), captured BEFORE the current band's
     `add_` overwrites them. The first band uses t_base directly because
     no top halo has been overwritten yet.
     """
@@ -302,9 +294,10 @@ def band_streamed_chain_nbx(
         # Save halo for next band BEFORE overwriting (clone detaches
         # from t_base storage).
         if i + 1 < tile_factor:
-            halo_save_size = min(halo, h_end - h_start)
-            halo_carry = t_base[:, :,
-                                h_end - halo_save_size:h_end, :].clone()
+            own = t_base[:, :, h_start:h_end, :]
+            if halo_carry is not None and h_end - h_start < halo:      # a halo taller than the band reads older ones
+                own = _nt.cat([halo_carry, own], dim=2)
+            halo_carry = own[:, :, max(own.shape[2] - halo, 0):, :].clone()
 
         # conv1 - anchor device per op (the band size at 4096² is
         # 1 GiB; the allocator path inside the tensor module's empty cudaSetDevice

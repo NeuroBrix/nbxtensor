@@ -130,13 +130,14 @@ def softplus(input, beta=1.0, threshold=20.0):
 
 
 def threshold(input, threshold, value, inplace=False):
-    """input where input > threshold, `value` elsewhere (op `threshold`)."""
+    """`value` where input <= threshold, input elsewhere, so a NaN stays NaN (op `threshold`)."""
     _refuse("nn.functional.threshold", inplace=inplace)
     return _op("threshold")(input, threshold, value)
 
 
 def glu(input, dim=-1):
-    """The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`)."""
+    """The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`).
+    An integer or bool input is a TypeError, an axis of odd length a ValueError, an axis out of range an IndexError."""
     return _op("glu")(input, dim)
 
 
@@ -198,7 +199,7 @@ def log_softmax(input, dim=None, _stacklevel=3, dtype=None):
 
 def dropout(input, p=0.5, training=True, inplace=False):
     """Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself
-    otherwise (op `dropout`)."""
+    otherwise (op `dropout`). `p` outside [0, 1] is a ValueError."""
     _refuse("nn.functional.dropout", inplace=inplace)
     return _op("dropout")(input, p, training)
 
@@ -206,8 +207,8 @@ def dropout(input, p=0.5, training=True, inplace=False):
 # --- linear, embedding, normalisation ------------------------------------------------------------------------------
 
 def linear(input, weight, bias=None, *, contract_half: bool = False):
-    """input @ weight.T + bias (op `linear`); `contract_half` the product's store width the caller decided (False:
-    conservative)."""
+    """input @ weight.T + bias (op `linear`). A half-precision product of at most 4 rows, none included, is stored at
+    float32; `contract_half=True` asks for the input's own type on a taller one."""
     return _op("linear")(input, weight, bias, contract_half=contract_half)
 
 
@@ -223,20 +224,21 @@ def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, sca
 
 
 def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05):
-    """`input` normalised over its last axes `normalized_shape` (zero mean, unit variance), then scaled by `weight` and
-    shifted by `bias` (op `layer_norm`)."""
+    """`input` normalised over its last axes `normalized_shape` (an int or a sequence; zero mean, unit variance), then
+    scaled by `weight` and shifted by `bias` (op `layer_norm`)."""
     return _op("layer_norm")(input, normalized_shape, weight, bias, eps)
 
 
 def group_norm(input, num_groups, weight=None, bias=None, eps=1e-05):
     """`input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted
-    per channel (op `group_norm`)."""
+    per channel (op `group_norm`). Channels `num_groups` does not divide are a ValueError."""
     return _op("group_norm")(input, num_groups, weight, bias, eps)
 
 
 def batch_norm(input, running_mean, running_var, weight=None, bias=None, training=False, momentum=0.1, eps=1e-05):
     """`input` [N, C, *] normalised per channel by the running statistics (by the batch's own, and the running ones
-    updated, when `training`), then scaled and shifted (op `batch_norm`)."""
+    updated, when `training`), then scaled and shifted (op `batch_norm`). No element gives no element; under
+    `training` it is a ValueError."""
     return _op("batch_norm")(input, weight, bias, running_mean, running_var, training, momentum, eps)
 
 
@@ -298,24 +300,32 @@ def rms_norm(input, normalized_shape, weight=None, eps=None, weight_dtype=None, 
 # --- pooling, resampling, patches ----------------------------------------------------------------------------------
 
 def avg_pool1d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True):
-    """The mean over each `kernel_size` window of [N, C, L] or [C, L] (op `avg_pool1d`)."""
+    """The mean over each `kernel_size` window of [N, C, L] or [C, L] (op `avg_pool1d`).
+    `ceil_mode` keeps a last window that starts inside
+    the input or its left padding; a window that fits nowhere is a ValueError."""
     return _op("avg_pool1d")(input, kernel_size, stride, padding, ceil_mode, count_include_pad)
 
 
 def avg_pool2d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True,
                divisor_override=None):
-    """The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`)."""
+    """The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`).
+    `ceil_mode` keeps a last window that starts inside
+    the input or its left padding; a window that fits nowhere is a ValueError.
+    `count_include_pad` counts the padded entries of a window, never those past the padding."""
     return _op("avg_pool2d")(input, kernel_size, stride, padding, ceil_mode, count_include_pad, divisor_override)
 
 
 def adaptive_avg_pool2d(input, output_size):
-    """The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`)."""
+    """The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`). An
+    entry None of `output_size` keeps the input's extent; an input of another rank is a ValueError."""
     return _op("adaptive_avg_pool2d")(input, output_size)
 
 
 def max_pool2d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False):
     """The largest entry of each window of [N, C, H, W], with the flat index of each when `return_indices`
-    (ops `max_pool2d` / `max_pool2d_with_indices`)."""
+    (ops `max_pool2d` / `max_pool2d_with_indices`).
+    `ceil_mode` keeps a last window that starts inside
+    the input or its left padding; a window that fits nowhere is a ValueError."""
     if return_indices:
         return _op("max_pool2d_with_indices")(input, kernel_size, stride, padding, dilation, ceil_mode)
     return _op("max_pool2d")(input, kernel_size, stride, padding, dilation, ceil_mode)
@@ -323,7 +333,9 @@ def max_pool2d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode
 
 def max_pool3d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False):
     """The largest entry of each window of [N, C, D, H, W], with the flat index of each when `return_indices`
-    (ops `max_pool3d` / `max_pool3d_with_indices`)."""
+    (ops `max_pool3d` / `max_pool3d_with_indices`).
+    `ceil_mode` keeps a last window that starts inside
+    the input or its left padding; a window that fits nowhere is a ValueError."""
     if return_indices:
         return _op("max_pool3d_with_indices")(input, kernel_size, stride, padding, dilation, ceil_mode)
     return _op("max_pool3d")(input, kernel_size, stride, padding, dilation, ceil_mode)
@@ -449,20 +461,25 @@ def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", we
 
 
 def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, reduce=None, reduction="mean"):
-    """The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`)."""
+    """The negative log-likelihood of the classes `target` under the log-probabilities `input`, [C], [N, C] or
+    [N, C, *], `target` the same shape without C (a ValueError otherwise) (op `nll_loss`). Targets equal to
+    `ignore_index` count for nothing; "none" answers in the shape of `target`. Over no element: an empty tensor
+    ("none"), 0.0 ("sum"), NaN ("mean")."""
     return _op("nll_loss")(input, target, weight, _reduction("nll_loss", reduction, size_average, reduce),
                            ignore_index)
 
 
 def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=None):
-    """Normalize `input` along `dim` with Lp norm clamped below by `eps` (op `normalize`)."""
+    """Normalize `input` along `dim` with Lp norm clamped below by `eps` (op `normalize`); a float16 or bfloat16 input
+    is divided in float32 and answered in its own dtype."""
     _refuse("normalize", out=out)
     return _op("normalize")(input, p=p, dim=dim, eps=eps)
 
 
 def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropout: float = 0.0,
          train: bool = False, bidirectional: bool = False, batch_first: bool = False):
-    """Run an LSTM layer sequence (op `lstm`)."""
+    """Run an LSTM layer sequence (op `lstm`): (output, h_n, c_n), all in `input`'s dtype. A batch of 0 gives empty
+    results; a sequence of length 0, or `dropout` under `train`, is a ValueError."""
     return _op("lstm")(
         input,
         hx,

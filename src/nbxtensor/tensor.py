@@ -1058,6 +1058,7 @@ class Tensor(_TensorBase):
         if np is None:
             import numpy as np
             _FROM_NUMPY_NP = np
+        arr = np.asarray(arr)                       # a NumPy scalar is an array of shape (), not of (1,)
         dtype_name = str(arr.dtype)
         if dtype is not None:
             nbx_dt = dtype if isinstance(dtype, DType) else parse_dtype(dtype)
@@ -1076,7 +1077,7 @@ class Tensor(_TensorBase):
                 f"equivalent. Pass dtype=DType.<t> to declare what the "
                 f"bits are (bf16 travels as uint16); do not let the element "
                 f"size be guessed.")
-        arr_c = arr if (isinstance(arr, np.ndarray) and arr.flags.c_contiguous) else np.ascontiguousarray(arr)
+        arr_c = arr if arr.flags.c_contiguous else np.ascontiguousarray(arr)
         nbytes = arr_c.nbytes
         shape = arr_c.shape
         is_cpu_fn = _IS_CPU_DEVICE_FN

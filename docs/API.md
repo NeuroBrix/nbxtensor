@@ -606,13 +606,13 @@ nt.empty_like(a).shape
 
 ```python
 def adaptive_avg_pool2d(input, output_size)
-    # The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`).
+    # The mean over the windows that cut [N, C, H, W] into `output_size` (op `adaptive_avg_pool2d`). An entry None of `output_size` keeps the input's extent; an input of another rank is a ValueError.
 def avg_pool1d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True)
-    # The mean over each `kernel_size` window of [N, C, L] or [C, L] (op `avg_pool1d`).
+    # The mean over each `kernel_size` window of [N, C, L] or [C, L] (op `avg_pool1d`). `ceil_mode` keeps a last window that starts inside the input or its left padding. A window that fits nowhere is a ValueError.
 def avg_pool2d(input, kernel_size, stride=None, padding=0, ceil_mode=False, count_include_pad=True, divisor_override=None)
-    # The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`).
+    # The mean over each `kernel_size` window of [N, C, H, W] (op `avg_pool2d`). `ceil_mode` keeps a last window that starts inside the input or its left padding. A window that fits nowhere is a ValueError. `count_include_pad` counts the padded entries of a window, never those past the padding.
 def batch_norm(input, running_mean, running_var, weight=None, bias=None, training=False, momentum=0.1, eps=1e-05)
-    # `input` [N, C, *] normalised per channel by the running statistics (by the batch's own, and the running ones updated, when `training`), then scaled and shifted (op `batch_norm`).
+    # `input` [N, C, *] normalised per channel by the running statistics (by the batch's own, and the running ones updated, when `training`), then scaled and shifted (op `batch_norm`). No element gives no element; under `training` it is a ValueError.
 def celu(input, alpha=1.0, inplace=False)
     # max(0, input) + min(0, alpha * (exp(input / alpha) - 1)) (op `celu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
@@ -627,7 +627,7 @@ def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_paddi
 def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`).
 def dropout(input, p=0.5, training=True, inplace=False)
-    # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`).
+    # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`). `p` outside [0, 1] is a ValueError.
 def elu(input, alpha=1.0, inplace=False)
     # input where positive, alpha * (exp(input) - 1) elsewhere (op `elu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, scale_grad_by_freq=False, sparse=False)
@@ -635,35 +635,35 @@ def embedding(input, weight, padding_idx=None, max_norm=None, norm_type=2.0, sca
 def gelu(input, approximate="none")
     # The Gaussian error linear unit, exact ("none") or its tanh approximation ("tanh") (op `gelu`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def glu(input, dim=-1)
-    # The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`).
+    # The gated linear unit: the first half of `input` along `dim` times sigmoid of the second half (op `glu`). Takes a real floating tensor; an integer or bool one is a TypeError, an axis of odd length a ValueError, an axis out of range an IndexError.
 def group_norm(input, num_groups, weight=None, bias=None, eps=1e-05)
-    # `input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted per channel (op `group_norm`).
+    # `input` [N, C, *] normalised per sample over each of `num_groups` groups of channels, then scaled and shifted per channel (op `group_norm`). Channels `num_groups` does not divide are a ValueError.
 def interpolate(input, size=None, scale_factor=None, mode="nearest", align_corners=None, recompute_scale_factor=None, antialias=False)
-    # `input` resampled to `size` or by `scale_factor`, whole or fractional, in `mode`: "nearest" and "nearest-exact" ([N, C, L], [N, C, H, W], [N, C, D, H, W]), "linear" ([N, C, L]), "bilinear" ([N, C, H, W]) (op `interpolate`); `recompute_scale_factor` and `antialias` are refused.
+    # `input` resampled to `size` or by `scale_factor`, whole or fractional, in `mode`: "nearest" and "nearest-exact" ([N, C, L], [N, C, H, W], [N, C, D, H, W]), "linear" ([N, C, L]), "bilinear" ([N, C, H, W]) (op `interpolate`); the source position of each output entry is an exact fraction of the sizes, rounded once as a weight; `recompute_scale_factor` and `antialias` are refused.
 def layer_norm(input, normalized_shape, weight=None, bias=None, eps=1e-05)
-    # `input` normalised over its last axes `normalized_shape` (zero mean, unit variance), then scaled by `weight` and shifted by `bias` (op `layer_norm`).
+    # `input` normalised over its last axes `normalized_shape` (an int or a sequence; zero mean, unit variance), then scaled by `weight` and shifted by `bias` (op `layer_norm`).
 def leaky_relu(input, negative_slope=0.01, inplace=False)
-    # input where positive, negative_slope * input elsewhere (op `leaky_relu`). Takes a real floating tensor; an integer or bool one is a TypeError.
+    # input where positive, negative_slope * input elsewhere (op `leaky_relu`); NaN stays NaN and -0.0 stays -0.0. Takes a real floating tensor; an integer or bool one is a TypeError.
 def prelu(input, weight)
     # input where positive, weight * input elsewhere, `weight` one slope or one for each channel (op `prelu`).
 def linear(input, weight, bias=None, *, contract_half: bool=False)
-    # input @ weight.T + bias (op `linear`).
+    # input @ weight.T + bias (op `linear`). A half-precision product of at most 4 rows, none included, is stored at float32; `contract_half=True` asks for the input's own type on a taller one.
 def log_softmax(input, dim=None, _stacklevel=3, dtype=None)
     # log(softmax(input)) along `dim`, computed stably, the input cast to `dtype` first when given (op `log_softmax`).
 def max_pool2d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
-    # The largest entry of each window of [N, C, H, W], with the flat index of each when `return_indices` (ops `max_pool2d` / `max_pool2d_with_indices`).
+    # The largest entry of each window of [N, C, H, W], with the flat index of each when `return_indices` (ops `max_pool2d` / `max_pool2d_with_indices`). `ceil_mode` keeps a last window that starts inside the input or its left padding. A window that fits nowhere is a ValueError.
 def max_pool3d(input, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False, return_indices=False)
-    # The largest entry of each window of [N, C, D, H, W], with the flat index of each when `return_indices` (ops `max_pool3d` / `max_pool3d_with_indices`).
+    # The largest entry of each window of [N, C, D, H, W], with the flat index of each when `return_indices` (ops `max_pool3d` / `max_pool3d_with_indices`). `ceil_mode` keeps a last window that starts inside the input or its left padding. A window that fits nowhere is a ValueError.
 def mish(input, inplace=False)
     # input * tanh(softplus(input)) (op `mish`). Takes a real floating tensor; an integer or bool one is a TypeError.
 def mse_loss(input, target, size_average=None, reduce=None, reduction="mean", weight=None)
     # The squared difference of `input` and `target`, averaged, summed or per entry by `reduction` (op `mse_loss`); `weight` is refused. The two are real floating tensors (an integer or bool one is a TypeError) whose shapes broadcast (a ValueError otherwise); the answer is in `input`'s dtype. Over no element: an empty tensor of the broadcast shape ("none"), 0.0 ("sum"), NaN ("mean").
 def nll_loss(input, target, weight=None, size_average=None, ignore_index=-100, reduce=None, reduction="mean")
-    # The negative log-likelihood of the classes `target` under the log-probabilities `input` (op `nll_loss`).
+    # The negative log-likelihood of the classes `target` under the log-probabilities `input`, [C], [N, C] or [N, C, *], `target` the same shape without C (a ValueError otherwise) (op `nll_loss`). Targets equal to `ignore_index` count for nothing; "none" answers in the shape of `target`. Over no element: an empty tensor ("none"), 0.0 ("sum"), NaN ("mean").
 def normalize(input, p: float = 2.0, dim: int = 1, eps: float = 1e-12, *, out=None)
-    # Normalize `input` along `dim` with Lp norm clamped below by `eps`.
+    # Normalize `input` along `dim` with Lp norm clamped below by `eps`; a float16 or bfloat16 input is divided in float32 and answered in its own dtype.
 def lstm(input, hx, params, has_biases: bool = True, num_layers: int = 1, dropout: float = 0.0, train: bool = False, bidirectional: bool = False, batch_first: bool = False)
-    # Run an LSTM layer sequence through the backend seam.
+    # Run an LSTM layer sequence: (output, h_n, c_n), all in `input`'s dtype. A batch of 0 gives empty results; a sequence of length 0, or `dropout` under `train`, is a ValueError.
 def fused_moe(gate_scores, hidden_states, gate_weights, up_weights, down_weights, top_k: int, num_experts: int, *, activation: str = "silu", **kwargs)
     # Run a routed gated mixture-of-experts layer through the backend seam (`activation`: "silu", "gelu", "gelu_tanh").
 def tiled_conv2d(input_tensor, weight, bias, sh_st, sw_st, pad_h, pad_w, dh, dw, groups, tile_factor, *, contract_half: bool=False)
@@ -697,9 +697,9 @@ def softplus(input, beta=1.0, threshold=20.0)
 def tanh(input)
     # The hyperbolic tangent (op `tanh`). An integer or bool tensor is read in float32.
 def threshold(input, threshold, value, inplace=False)
-    # input where input > threshold, `value` elsewhere (op `threshold`).
+    # `value` where input <= threshold, input elsewhere, so a NaN stays NaN (op `threshold`).
 def unfold(input, kernel_size, dilation=1, padding=0, stride=1)
-    # The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`).
+    # The sliding `kernel_size` blocks of [N, C, H, W] as columns [N, C * kh * kw, L] (op `im2col`). A block that fits nowhere is a ValueError.
 def fold(input, output_size, kernel_size, dilation=1, padding=0, stride=1)
     # Combine an array of sliding local blocks into a large containing tensor (op `fold`).
 ```
@@ -1543,7 +1543,7 @@ current device); "cpu" and a backend other than the one in force are refused (`D
 def tensor(data, dtype=None, device=None) -> Tensor       # (`nbxtensor.tensor` is also the submodule holding
     # Tensor: the module is callable, its call is this function) a copy of a scalar, nested list or NumPy array; Python
     # data takes torch's dtype (bool, int64, float32, complex64); bfloat16 / float8 reached from float32 by the cast
-def from_numpy(arr, device=None, dtype=None) -> Tensor    # wrap/copy NumPy array; device="cpu" shares contiguous host memory without a GPU runtime
+def from_numpy(arr, device=None, dtype=None) -> Tensor    # wrap/copy NumPy array; device="cpu" shares contiguous host memory without a GPU runtime; a NumPy scalar gives shape ()
 def zeros(*size, dtype=None, device=None) -> Tensor       # op `zeros` (float32 unless dtype)
 def ones(*size, dtype=None, device=None) -> Tensor        # op `ones`
 def empty(*size, dtype=None, device=None) -> Tensor       # op `empty`: values are whatever the memory held

@@ -83,12 +83,12 @@ def batch_norm_forward_kernel(
                 mask = batch_mask[:, None] & spatial_mask[None, :]
                 curr_input = tl.load(curr_input_pointer, mask=mask).to(tl.float32)
 
-                step = m_step * n_num_steps + n_step + 1
-                new_mean = tl.where(mask, mean + (curr_input - mean) / step, mean)
+                # each lane divides by the elements IT has seen: a lane past the end of the last block saw none there
+                cnt += mask.to(tl.int32)
+                new_mean = tl.where(mask, mean + (curr_input - mean) / tl.maximum(cnt, 1), mean)
                 new_var = tl.where(
                     mask, var + (curr_input - new_mean) * (curr_input - mean), var
                 )
-                cnt += mask.to(tl.int32)
                 mean = new_mean
                 var = new_var
 

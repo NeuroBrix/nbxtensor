@@ -45,7 +45,7 @@ __all__ = ["Launch", "F32", "BF16", "F16", "MATMUL", "ADDMM", "BADDBMM", "CONV2D
            "conv_patches_key",
            "conv_width_representative", "conv_dtypes", "conv_out_dtype", "conv_out_hw", "conv2d_route",
            "conv2d_launches", "tiled_conv2d_bands", "tiled_conv2d_launches", "conv_launches",
-           "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
+           "causal_conv1d_launches", "SOFTMAX_FUSED_MAX_FEAT", "ROW_NORM_MAX_FEAT", "softmax_feat_bucket", "softmax_launches",
            "layer_norm_launches", "rms_norm_launches", "residual_rms_norm_launches", "elementwise_launches",
            "elementwise_classes", "group_norm_launches",
            "row_reduce_launches", "fused_moe_launches", "moe_align_classes", "moe_align_launches",
@@ -1220,6 +1220,10 @@ def causal_conv1d_launches(x_shape, w_shape, x: DType, w: DType, compute: Option
 #: wrapper so the wrapper and the census read ONE value.
 SOFTMAX_FUSED_MAX_FEAT = 16384
 
+#: The longest row the layer norm and the RMS norm hold in registers, padded to a power of two; a longer one is walked
+#: in chunks by the group norm's kernels, a single group whose channels are the row (`norm_wrappers`).
+ROW_NORM_MAX_FEAT = 32768
+
 
 def softmax_feat_bucket(feat: int) -> int:
     """The row length's class in a softmax key: the padded row the program holds (`BLOCK_SIZE_FEAT`, the next power of
@@ -1248,6 +1252,8 @@ def layer_norm_launches(rows: int, feat: int, has_weight: bool, has_bias: bool, 
     weight (the input standing in when there is none), bias (likewise), mean and inverse deviation (fp32), output."""
     if rows < 1 or feat < 1:
         return []
+    if feat > ROW_NORM_MAX_FEAT:                       # one group whose channels are the row, walked in chunks
+        return group_norm_launches(rows, feat, 1, 1, has_weight, has_bias, x, w, b)
     bias = bool(has_bias)
     wt = w if has_weight else x
     bt = b if bias else x
@@ -1259,8 +1265,9 @@ def rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, w: Optio
                       out: DType) -> List[Launch]:
     """`wrappers.rms_norm` over rows of `feat` (the last dim): the key - the rows' bucket, the padded row, the weight
     flag, the protected fp16 store (`nbx_tensor._saturating_cast` from fp32, the kernel's accumulator, to the output's
-    dtype) - then the dtype tags of input, weight (the input standing in when there is none), output."""
-    if rows < 1 or feat < 1:
+    dtype) - then the dtype tags of input, weight (the input standing in when there is none), output. A row past
+    `ROW_NORM_MAX_FEAT` launches no certified kernel."""
+    if rows < 1 or feat < 1 or feat > ROW_NORM_MAX_FEAT:
         return []
     from nbxtensor.tensor import _saturating_cast
     return [(RMS_NORM, (bucket_of(RMS_NORM_ROWS, rows), softmax_feat_bucket(feat), bool(has_weight),

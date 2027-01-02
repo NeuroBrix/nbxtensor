@@ -258,11 +258,25 @@ def mse_loss_wrapper(input, target,
 def nll_loss_wrapper(input, target,
                      weight=None, reduction: int = 1,
                      ignore_index: int = -100) :
-    """aten::nll_loss: the negative log-likelihood of the classes `target` [N] under the log-probabilities `input`
-    [N, C], rows of class `ignore_index` left out. reduction: 0=none, 1=mean, 2=sum."""
-    input = input.contiguous()
-    target = target.contiguous()
-    N, C = input.shape
+    """aten::nll_loss: the negative log-likelihood of the classes `target` [N, *] under the log-probabilities `input`
+    [N, C, *] (or [C] and one class), rows of class `ignore_index` left out. reduction: 0=none, 1=mean, 2=sum. Over no
+    row at all: an empty tensor, NaN (0 / 0) and 0."""
+    if input.ndim == 0:
+        raise ValueError("nll_loss: the input has no axis of classes")
+    C = input.shape[0] if input.ndim == 1 else input.shape[1]
+    rows = tuple(input.shape[:1] + input.shape[2:]) if input.ndim > 1 else ()
+    if tuple(target.shape) != rows and not (input.ndim == 1 and tuple(target.shape) == (1,)):
+        raise ValueError(f"nll_loss: an input of shape {tuple(input.shape)} takes a target of shape {rows}, "
+                         f"not {tuple(target.shape)}")
+    rows = tuple(target.shape)
+    if math.prod(rows) == 0:
+        if reduction == 0:
+            return _nt.empty(rows, dtype=input.nbx_dtype, device=input.device)
+        from nbxtensor.functional.creation import full
+        return full([], float("nan") if reduction == 1 else 0.0, dtype=input.nbx_dtype, device=input.device)
+    input = (input if input.ndim < 3 else input.movedim(1, -1)).contiguous().view(-1, C)
+    target = target.contiguous().view(-1)
+    N = target.shape[0]
 
     BLOCK_N = min(triton.next_power_of_2(N), 4096)
     num_blocks = triton.cdiv(N, BLOCK_N)
@@ -285,7 +299,7 @@ def nll_loss_wrapper(input, target,
     )
 
     if reduction == 0:
-        return out.to(input.nbx_dtype)
+        return out.to(input.nbx_dtype).view(rows)
     elif reduction == 1:
         return out[3].to(input.nbx_dtype)
     else:

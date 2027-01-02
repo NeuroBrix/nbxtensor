@@ -21,13 +21,10 @@ def upsample_bilinear2d_kernel(
     N, C,
     IH, IW,
     OH, OW,
-    # Precomputed scale factors: how input coords map to output coords
-    # For align_corners=False: scale_h = IH / OH, scale_w = IW / OW
-    # For align_corners=True:  scale_h = (IH-1)/(OH-1), scale_w = (IW-1)/(OW-1)
-    scale_h,
-    scale_w,
-    # 0.0 for align_corners=True, 0.5 for align_corners=False
-    offset,
+    # The source position of output entry o, as the exact fraction (o * step + start) / den (`_source_steps`), and the
+    # last input entry on the same scale, (I - 1) * den: integers of 64 bits, no coordinate is rounded.
+    step_h, start_h, den_h, last_h,
+    step_w, start_w, den_w, last_w,
     BLOCK_X: tl.constexpr,
     BLOCK_Y: tl.constexpr,
 ):
@@ -43,30 +40,18 @@ def upsample_bilinear2d_kernel(
     ow = pid_x * BLOCK_X + tl.arange(0, BLOCK_X)  # [BLOCK_X]
     oh = pid_y * BLOCK_Y + tl.arange(0, BLOCK_Y)  # [BLOCK_Y]
 
-    # Map output coords to input coords (floating point)
-    # align_corners=False: src = (dst + 0.5) * scale - 0.5
-    # align_corners=True:  src = dst * scale
-    src_h = (oh.to(tl.float32) + offset) * scale_h - offset  # [BLOCK_Y]
-    src_w = (ow.to(tl.float32) + offset) * scale_w - offset  # [BLOCK_X]
+    pos_h = tl.minimum(tl.maximum(oh * step_h + start_h, 0), last_h)  # [BLOCK_Y]
+    pos_w = tl.minimum(tl.maximum(ow * step_w + start_w, 0), last_w)  # [BLOCK_X]
 
-    # Clamp to valid range
-    src_h = tl.maximum(src_h, 0.0)
-    src_w = tl.maximum(src_w, 0.0)
-    # IH/IW may arrive as a Python int (Triton-specialized) or a tl scalar
-    # depending on the call's shape - `.to()` fails on the former, float() on the
-    # latter. `* 1.0` promotes to float robustly for both.
-    src_h = tl.minimum(src_h, (IH - 1) * 1.0)
-    src_w = tl.minimum(src_w, (IW - 1) * 1.0)
-
-    # Floor and ceil indices
-    h0 = src_h.to(tl.int32)                         # [BLOCK_Y]
-    w0 = src_w.to(tl.int32)                         # [BLOCK_X]
+    # The entry at or before the position, and the next one
+    h0 = pos_h // den_h                            # [BLOCK_Y]
+    w0 = pos_w // den_w                            # [BLOCK_X]
     h1 = tl.minimum(h0 + 1, IH - 1)                # [BLOCK_Y]
     w1 = tl.minimum(w0 + 1, IW - 1)                # [BLOCK_X]
 
-    # Fractional parts (bilinear weights)
-    fh = src_h - h0.to(tl.float32)                  # [BLOCK_Y]
-    fw = src_w - w0.to(tl.float32)                  # [BLOCK_X]
+    # Fractional parts (bilinear weights): the one rounding of a position
+    fh = (pos_h - h0 * den_h).to(tl.float32) / (den_h * 1.0)  # [BLOCK_Y]
+    fw = (pos_w - w0 * den_w).to(tl.float32) / (den_w * 1.0)  # [BLOCK_X]
 
     # Bilinear weights for 4 corners
     w_h0 = 1.0 - fh   # [BLOCK_Y]
