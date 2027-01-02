@@ -95,9 +95,11 @@ def weight_bytes(*tables) -> int:
 
 
 def pool_enabled() -> bool:
-    """Whether the allocator parks freed blocks (`pool.parks_freed_blocks`)."""
+    """Whether the allocator parks a freed block in its pool: what it does now, so False inside
+    `inspect.without_pool`; before its first allocation, what `NBX_ALLOC_POOL` asks (`pool.parks_freed_blocks`)."""
+    from nbxtensor.memory.allocator import DeviceAllocator
     from nbxtensor.memory.pool import parks_freed_blocks
-    return parks_freed_blocks()
+    return DeviceAllocator._pool_enabled if DeviceAllocator._pool_enabled_init else parks_freed_blocks()
 
 
 def pool_parked_cap_bytes(vendor: str, architecture: str, total_bytes: float) -> int:

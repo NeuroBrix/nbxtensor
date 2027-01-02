@@ -122,3 +122,16 @@ def test_on_a_device_a_block_served_again_is_counted_to_the_byte(serve):
     assert nbx_inspect.allocation_bytes(out) == nbytes
     del out
     assert DA.blocks_in_use(dev) == before and DA.pool_cached_bytes(dev) == parked
+
+
+def test_a_shadowed_card_never_serves_a_block_the_process_parked(card_free):
+    """A pool with no range yet let the native paths of `empty` and `empty_like` pop a real parked block inside the
+    shadow: a real address among shadow ones, which the shadow's counters never saw (2027-01-01, on a V100)."""
+    with nbx_inspect.shadowed_card(device=_DEV, vmm_chunk_bytes=2 * _MIB):
+        a = _nt.empty((1000,), dtype=_nt.DType.uint8, device=_DEV)
+        b = _nt.empty_like(a)
+        for t in (a, b):
+            assert not _BASE <= t.data_ptr() < _BASE + 4 * _MIB
+            assert nbx_inspect.allocation_bytes(t) >= 1000
+        del t, a, b
+    assert DA.pool_cached_bytes(_DEV) == 4 * _MIB                 # the parked block is still there, whole

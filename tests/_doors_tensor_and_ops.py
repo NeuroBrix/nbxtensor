@@ -14,8 +14,7 @@ import numpy as np
 import pytest
 
 import nbxtensor as nt
-from nbxtensor import device as nbx_device, vision
-from nbxtensor.ops import launch_keys
+from nbxtensor import device as nbx_device, tuning, vision
 
 from _door_core import AsDtype, DoorInfo, DoorSample, values
 
@@ -597,8 +596,38 @@ def _save_load(device):
             nt.load_quantized_weight(bad)
 
 
+def _quantized_record(device):
+    """What a weight says of itself, and its two layouts, on the host as on a card."""
+    place = "cpu" if device is None else device
+    data, scale = np.arange(-12, 12, dtype=np.int8).reshape(4, 6), values((4, 3), "float32", 0.1, 1.0, start=23)
+    kept = nt.QuantizedWeight("int8", nt.tensor(data, device=place), nt.tensor(scale, device=place), (4, 6), nt.DType.float16)
+    assert (kept.mode, kept.orig_shape, kept.orig_dtype) == ("int8", (4, 6), nt.DType.float16)
+    assert (kept.group_size, kept.hadamard, kept.pretransposed) == (64, False, False)
+    assert kept.nbytes_total() == data.nbytes + scale.nbytes == 24 + 48
+    turned = kept.with_pretransposed()
+    assert turned.pretransposed and not kept.pretransposed and turned.orig_shape == (4, 6)
+    assert np.array_equal(turned.data.numpy(), data.T) and np.array_equal(turned.scale.numpy(), scale.T)
+    assert turned.with_pretransposed(True) is turned
+    back = turned.with_pretransposed(False)
+    assert np.array_equal(back.data.numpy(), data) and np.array_equal(back.scale.numpy(), scale) and not back.pretransposed
+    host = turned.to("cpu")
+    assert host.data.is_cpu and host.scale.is_cpu and host.pretransposed and np.array_equal(host.data.numpy(), data.T)
+    whole = nt.QuantizedWeight("none", nt.tensor(scale, device=place), None, (4, 3), nt.DType.float32, 32, True, True)
+    assert whole.nbytes_total() == scale.nbytes and whole.to("cpu").scale is None
+    assert (whole.group_size, whole.hadamard, whole.to("cpu").group_size, whole.to("cpu").hadamard) == (32, True, 32, True)
+    weight = values((64, 128), "float32", start=24)
+    for mode in ("int8", "int4", "int4_hadamard"):                                       # the same weight, as it is stored
+        made = nt.quantize_weight_2d(nt.tensor(weight, device=place), mode)
+        assert type(made) is nt.QuantizedWeight and made.nbytes_total() < weight.nbytes
+        straight = nt.dequantize_weight_2d(made).numpy()
+        assert np.array_equal(nt.dequantize_weight_2d(made.with_pretransposed()).numpy(), straight.T)
+
+
 def _quantized_weight(device):
     """A weight of each mode multiplies, through the three quantized products, as its dequantized values do."""
+    _quantized_record(device)
+    if device is None:                                                                   # the products need a card
+        return
     where = _where(device)
     for regime, (n, k) in _QUANT_SIZES.items():
         w = values((n, k), "float32", -1.0, 1.0, start=1)
@@ -615,9 +644,8 @@ def _quantized_weight(device):
                 np.testing.assert_allclose(nt.quantized_linear(xt, weight, bt).numpy(), x @ dense.T + bias, **tol)
                 np.testing.assert_allclose(nt.quantized_matmul(xt, weight).numpy(), x @ dense.T, **tol)
                 np.testing.assert_allclose(nt.quantized_addmm(bt, xt, weight).numpy(), x @ dense.T + bias, **tol)
-            if device is not None:
-                with pytest.raises(ValueError, match="device mismatch"):
-                    nt.quantized_linear(nt.Tensor.from_numpy(x, device="cpu"), qw)
+            with pytest.raises(ValueError, match="device mismatch"):
+                nt.quantized_linear(nt.Tensor.from_numpy(x, device="cpu"), qw)
 
 
 def _dense_product(kind):
@@ -627,7 +655,7 @@ def _dense_product(kind):
 
     def build(regime, dtype):
         rtol = {"float32": 2e-5, "float16": 2e-3, "bfloat16": 1.6e-2}[dtype]
-        decode = launch_keys.declared_decode_rows()
+        decode = tuning.launch_keys().declared_decode_rows()
         out = []
         for i, (m, k, n) in enumerate(shapes[regime]):
             x = _arr((m, k), dtype, i, -1.0, 1.0)
@@ -999,7 +1027,7 @@ TABLE = (
     DoorInfo.contract(_T, "to_device_async", _to_device_async, requires_device=True),
     DoorInfo.contract(_T, "to_host_async", _to_host_async, requires_device=True),
     # quantized weights
-    DoorInfo.contract("nbxtensor", "QuantizedWeight", _quantized_weight, requires_device=True),
+    DoorInfo.contract("nbxtensor", "QuantizedWeight", _quantized_weight),
     DoorInfo.contract("nbxtensor", "parse_weight_quant_mode", _parse_weight_quant_mode),
     DoorInfo.contract("nbxtensor", "quantize_weight_2d", _quantize_weight_2d),
     DoorInfo.contract("nbxtensor", "dequantize_weight_2d", _dequantize_weight_2d, requires_device=True),

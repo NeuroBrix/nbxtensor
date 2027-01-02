@@ -51,6 +51,9 @@ CUDA_ONLY_CARD_TEST_FILES: dict[str, str] = {
 }
 
 UNIT_CONTRACT_OR_FAKE_CARD_FILES: dict[str, str] = {
+    "tests/_doors_namespaces_and_tensor.py": (
+        "the doors that read a device's name are given the spellings their contract lists; no card is addressed by them"
+    ),
     "tests/test_a_bf16_weight_past_the_half_range_is_held_at_65504_and_a_nan_stays_one.py": (
         "unit test using simulated _direct_card.HostCard"
     ),

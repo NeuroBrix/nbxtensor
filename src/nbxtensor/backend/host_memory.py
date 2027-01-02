@@ -81,7 +81,7 @@ def _run(cmd) -> Optional[str]:
 
 def _largest_residents(count: int = 3) -> Tuple[Tuple[str, int], ...]:
     """The biggest resident processes, by RSS. Named, never acted on."""
-    out = _run(["ps", "-Ao", "rss,comm", "-r"])
+    out = _run(["ps", "-Ao", "rss,comm"])
     if not out:
         return ()
     found = []
@@ -96,9 +96,8 @@ def _largest_residents(count: int = 3) -> Tuple[Tuple[str, int], ...]:
         if mb <= 0:
             continue
         found.append((comm.strip().rsplit("/", 1)[-1], mb))
-        if len(found) >= count:
-            break
-    return tuple(found)
+    # `ps -r` orders by processor use on macOS and keeps only the running processes on Linux: the order is made here.
+    return tuple(sorted(found, key=lambda process: -process[1])[:count])
 
 
 def _available_mb_from_vm_stat(vm: str) -> int:

@@ -506,7 +506,7 @@ class DeviceAllocator:
         `pool_peak` is the most the free-list ever parked; `slack` is the
         smallest-fit over-allocation (allocated − requested) summed over
         every fit hit, and its maximum for one hit."""
-        st = DeviceAllocator._POOL.stats
+        st = DeviceAllocator._POOL.counters()
         devs = sorted(set(DeviceAllocator._cuda_peak_bytes) | set(DeviceAllocator._POOL.cached_peak)
                       | set(DeviceAllocator._POOL.devices()))
         for d in devs:
@@ -585,7 +585,7 @@ class DeviceAllocator:
     @classmethod
     def return_to_driver(cls, dev: int) -> None:
         """After the card's work ends, its cached free memory back to the driver: the expandable range's free chunks
-        (when the card has one) and the pool's free blocks."""
+        (when the card has one) and the pool's wholly free segments (a free block beside a live one stays parked)."""
         cls.device_synchronize(dev)
         if cls._range_vmm(dev) is not None:
             cls._range_reclaim(dev, None)
@@ -1605,8 +1605,8 @@ class DeviceAllocator:
     @classmethod
     def pool_stats(cls) -> Dict[str, int]:
         """A copy of the pool's counters since the process began: hits (`exact`, `fit`), `miss`, `flushes`,
-        `evictions` and the bytes they returned."""
-        return dict(cls._POOL.stats)
+        `evictions` and the bytes they returned. An operation's own blocks are counted as an allocation's are."""
+        return cls._POOL.counters()
 
     @classmethod
     def blocks_in_use(cls, device_idx: Optional[int] = None) -> Dict[int, int]:

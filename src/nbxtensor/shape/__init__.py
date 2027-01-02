@@ -44,10 +44,10 @@ def is_contiguous(shape: Sequence[int], strides: Sequence[int]) -> bool:
     never walked) and an empty tensor is contiguous. Comparing the strides to the canonical ones instead called a
     decode-step view such as (1, 32, 64, 1) with strides (2048, 64, 1, 64) - a transposed single-token head block -
     non-contiguous and copied it before every element-wise kernel (NeuroBrix's copy census of 2026-09-07)."""
+    if 0 in shape:
+        return True
     expected = 1
     for extent, stride in zip(reversed(shape), reversed(strides)):
-        if extent == 0:
-            return True
         if extent == 1:
             continue
         if stride != expected:
@@ -58,7 +58,9 @@ def is_contiguous(shape: Sequence[int], strides: Sequence[int]) -> bool:
 
 def is_one_run(shape: Sequence[int], strides: Sequence[int]) -> bool:
     """Whether the elements fill one run of memory in SOME order of the axes: a permute of a contiguous tensor does, a
-    cut across its rows or a stretched axis does not."""
+    cut across its rows or a stretched axis does not. An empty tensor is one run, of no element."""
+    if 0 in shape:
+        return True
     expected = 1
     for stride, extent in sorted((stride, extent) for extent, stride in zip(shape, strides) if extent != 1):
         if stride != expected:
@@ -97,7 +99,7 @@ def view_strides(old_shape: Sequence[int], old_strides: Sequence[int],
 
 def broadcast_shapes(*shapes: Sequence[int]) -> Tuple[int, ...]:
     """The shape two or more shapes broadcast to (numpy's rule: right-aligned, an extent of 1 stretches); shapes
-    that do not broadcast are refused by name."""
+    that do not broadcast are refused by name (`ShapeRefused`)."""
     if len(shapes) == 1:
         return tuple(shapes[0])
     result = tuple(shapes[0])
@@ -115,7 +117,7 @@ def broadcast_shapes(*shapes: Sequence[int]) -> Tuple[int, ...]:
             elif sb == 1:
                 new.append(sa)
             else:
-                raise ValueError(f"Cannot broadcast {result} and {s}")
+                raise ShapeRefused(f"Cannot broadcast {result} and {s}")
         result = tuple(new)
     return result
 
@@ -159,13 +161,15 @@ def broadcast_strides(shape: Sequence[int], strides: Sequence[int],
 def view_shape(count: int, shape: Sequence[int]) -> Tuple[int, ...]:
     """The shape a view or reshape of `count` elements to `shape` takes: one entry of -1 is inferred from the
     others, as ATen's `infer_size` does; a shape that does not hold exactly `count` elements, or more than one -1,
-    or a -1 the others do not divide, is refused by name (`ShapeRefused`). A view never re-strides blindly over
+    or a -1 the others do not divide, or another negative extent, is refused by name (`ShapeRefused`). A view never re-strides blindly over
     a different element count: before this rule `Tensor.view` read past or short of its storage, and the graph
     dispatch guessed which axis of a graph's size had changed, a silent repair of a size frozen in a container."""
     shape, count = tuple(int(d) for d in shape), int(count)
     free = [i for i, d in enumerate(shape) if d == -1]
     if len(free) > 1:
         raise ShapeRefused(f"view of {count} elements to {list(shape)}: more than one axis is -1")
+    if any(d < -1 for d in shape):
+        raise ShapeRefused(f"view of {count} elements to {list(shape)}: an extent is negative")
     known = numel(d for d in shape if d != -1)
     if free:
         if known == 0 or count % known:

@@ -99,3 +99,29 @@ def test_an_undeclarable_target_is_refused_by_name_and_binds_nothing(bound, make
     with pytest.raises(device.TargetNotDeclarable, match=r"declare_target\("):
         device.declare_target(maker, capability)
     assert launcher._TARGET is None and forgot == []
+
+
+def test_a_shadow_without_an_observer_launches_and_measures_nothing():
+    """An autotuned kernel met in a shadow has no device to be measured on: with no launch observer installed it runs
+    dry, and the removal of an observer leaves it dry. Red if the kernel starts its benchmark."""
+    r = _in_own_interpreter(0, """
+        from types import SimpleNamespace
+        from nbxtensor._impl.ops._configs import _announce_first_sweep
+        from nbxtensor.ops.launch_observer import launch_observer, set_launch_observer
+        assert launch_observer().active() is False
+        shadow.install_shadow(1)
+        assert launch_observer().active() is True and launch_observer().shadow_run(1, grid=(1,)) is None
+        def bench(*args, **kwargs):
+            raise AssertionError("a benchmark started in a shadow")
+        tuned = SimpleNamespace(cache={}, run=bench, key_names=["M"], build_key=lambda args, kwargs: (8,),
+                                fn=bench, configs=[1, 2])
+        _announce_first_sweep(tuned)
+        assert tuned.run(1, grid=(1,)) is None and tuned.cache == {}
+        mine = SimpleNamespace(active=lambda: False, record=lambda *a: None, shadow_run=lambda *a, **k: None)
+        set_launch_observer(mine)
+        assert launch_observer() is mine
+        set_launch_observer(None)
+        assert launch_observer().active() is True
+        print("DRY")
+    """)
+    assert r.returncode == 0 and "DRY" in r.stdout, r.stderr[-1500:]

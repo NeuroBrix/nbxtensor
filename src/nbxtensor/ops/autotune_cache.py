@@ -110,7 +110,7 @@ _KERNEL_SITES = (
 
 def arch_fingerprint() -> Optional[str]:
     """The architecture key a measured or calibrated record is filed under: `device.target_name()`
-    (`<backend>-<arch>`, "cuda-70", "metal-apple-m4-pro"). None when the driver query fails - no fingerprint means NO
+    (`<backend>-<arch>`, "cuda-70", "mps-apple-m4-pro"). None when the driver query fails - no fingerprint means NO
     artifact (capture/seed no-op), never a shared cross-arch bucket
     (an sm_80 config seeded onto sm_70 fails at compile inside a user
     run)."""
