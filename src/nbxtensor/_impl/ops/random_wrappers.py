@@ -204,15 +204,26 @@ from nbxtensor.backend.runtime import gpu_backend as _gpu_backend
 
 
 def dropout_wrapper(x, p: float = 0.5, train: bool = False) :
-    """Dropout at inference = identity. Training dropout not implemented in Triton yet."""
+    """Each entry zeroed with probability `p` and the others divided by 1 - p when `train`, drawn from the device's
+    random state; the entries themselves otherwise."""
+    p = float(p)
+    if not 0.0 <= p <= 1.0:
+        raise ValueError(f"dropout: p is {p}; a probability lies between 0 and 1")
+    x = x.contiguous()
+    output = _nt.empty_like(x)
+    if x.numel() == 0:
+        return output
     if not train or p == 0.0:
-        # Inference mode: passthrough
-        x = x.contiguous()
-        output = _nt.empty_like(x)
         set_device(x)
         dropout_inference_kernel[_ew._1d_grid(x.numel())](x, output, x.numel(), **_ew_meta(x.numel()))
         return output
-    raise NotImplementedError("Training dropout with Triton RNG not implemented yet")
+    if p == 1.0:
+        return output.zero_()
+    from nbxtensor._impl.ops.index_wrappers import masked_fill
+    from nbxtensor._impl.ops.rand_op import rand_kernel, rand_state_kernel
+    draw = _nt.empty_like(x, dtype=DType.float32)
+    _launch_state_rng(rand_state_kernel, draw, draw.numel(), stateless_kernel=rand_kernel)
+    return masked_fill(_ew.mul(x, 1.0 / (1.0 - p)), _ew.lt(draw, p), 0.0)
 
 
 # ===========================================================================

@@ -1180,44 +1180,41 @@ def conv_transpose2d_wrapper(x, weight, bias=None, stride=1, padding=0,
 # Avg Pool 2D
 # ---------------------------------------------------------------------------
 
+def _pool_plan(op, x, axes, kernel_size, stride=None, padding=0, dilation=1, ceil_mode=False):
+    """(kernel, stride, padding, dilation, output extents) of a pooling over the last axes of `x`, one entry an axis.
+
+    A rounded up extent (`ceil_mode`) leaves out a last window that would start past the input and its left padding:
+    it would hold no element. An input of another rank, and an axis no window fits in, are refused by name."""
+    if x.ndim != len(axes):
+        raise ValueError(f"{op}: an input of axes [{', '.join(axes)}] is expected, got shape {tuple(x.shape)}")
+
+    def each(v):
+        v = tuple(v) if isinstance(v, (list, tuple)) else (v,)
+        return tuple(int(i) for i in (v * (len(axes) - 2) if len(v) == 1 else v))
+
+    kernel, pads, steps = each(kernel_size), each(0 if padding in ([], ()) else padding), each(dilation)
+    strides = kernel if stride is None or stride in ([], ()) else each(stride)
+    sizes = []
+    for n, k, s, p, d in zip(x.shape[2:], kernel, strides, pads, steps):
+        room = n + 2 * p - d * (k - 1) - 1
+        if n == 0 or room < 0:
+            raise ValueError(f"{op}: no window of {k} elements, dilation {d}, fits in {n} elements padded by {p}")
+        out = (room + (s - 1 if ceil_mode else 0)) // s + 1
+        sizes.append(out - 1 if ceil_mode and (out - 1) * s >= n + p else out)
+    return kernel, strides, pads, steps, tuple(sizes)
+
+
 def avg_pool2d_wrapper(
     x, kernel_size, stride=None, padding=0,
     ceil_mode=False, count_include_pad=True, divisor_override=None,
 ) :
     """Average pooling 2D forward."""
-    assert x.ndim == 4
+    (kh, kw), (sh, sw), (ph, pw), _, (oh, ow) = _pool_plan(
+        "avg_pool2d", x, "NCHW", kernel_size, stride, padding, 1, ceil_mode)
     N, C, H, W = x.shape
-
-    # ATen broadcast for single-element lists (same contract as
-    # conv2d_wrapper - the latent IndexError class).
-    if isinstance(kernel_size, int):
-        kh, kw = kernel_size, kernel_size
-    else:
-        kh = kernel_size[0]
-        kw = kernel_size[1] if len(kernel_size) > 1 else kh
-
-    if stride is None or (isinstance(stride, (list, tuple)) and not stride):
-        sh, sw = kh, kw
-    elif isinstance(stride, int):
-        sh, sw = stride, stride
-    else:
-        sh = stride[0]
-        sw = stride[1] if len(stride) > 1 else sh
-
-    if isinstance(padding, int):
-        ph, pw = padding, padding
-    else:
-        ph = padding[0] if len(padding) > 0 else 0
-        pw = padding[1] if len(padding) > 1 else ph
-
-    if ceil_mode:
-        oh = (H + 2 * ph - kh + sh - 1) // sh + 1
-        ow = (W + 2 * pw - kw + sw - 1) // sw + 1
-    else:
-        oh = (H + 2 * ph - kh) // sh + 1
-        ow = (W + 2 * pw - kw) // sw + 1
-
     output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.nbx_dtype)
+    if output.numel() == 0:
+        return output
 
     # Contiguous-guard (manifesto pattern): materialize ONCE and launch
     # with THAT tensor's strides. The previous form passed
@@ -1251,40 +1248,13 @@ def avg_pool1d_wrapper(
 ):
     """Average pooling 1D forward over [N, C, L] or [C, L] by delegating to avg_pool2d_wrapper."""
     if x.ndim not in (2, 3):
-        raise ValueError(f"avg_pool1d expects 2D [C, L] or 3D [N, C, L] input, got shape {tuple(x.shape)}")
-    k = int(kernel_size[0]) if isinstance(kernel_size, (list, tuple)) else int(kernel_size)
-    if stride is None or (isinstance(stride, (list, tuple)) and not stride):
-        s = k
-    elif isinstance(stride, (list, tuple)):
-        s = int(stride[0])
-    else:
-        s = int(stride)
-    if isinstance(padding, (list, tuple)):
-        pad = int(padding[0]) if padding else 0
-    else:
-        pad = int(padding)
-    xc = x.contiguous()
-    if xc.ndim == 2:
-        C, L = xc.shape
-        out4 = avg_pool2d_wrapper(
-            xc.reshape((1, C, 1, L)),
-            (1, k),
-            (1, s),
-            (0, pad),
-            ceil_mode=ceil_mode,
-            count_include_pad=count_include_pad,
-        )
-        return out4.reshape((C, out4.shape[3]))
-    N, C, L = xc.shape
-    out4 = avg_pool2d_wrapper(
-        xc.reshape((N, C, 1, L)),
-        (1, k),
-        (1, s),
-        (0, pad),
-        ceil_mode=ceil_mode,
-        count_include_pad=count_include_pad,
-    )
-    return out4.reshape((N, C, out4.shape[3]))
+        raise ValueError(f"avg_pool1d expects 2D [C, L] or 3D [N, C, L] input axes, got shape {tuple(x.shape)}")
+    *batch, C, L = x.shape
+    rows = x.contiguous().reshape((*(batch or [1]), C, L))
+    (k,), (s,), (pad,), _, _ = _pool_plan("avg_pool1d", rows, "NCL", kernel_size, stride, padding, 1, ceil_mode)
+    out4 = avg_pool2d_wrapper(rows.reshape((rows.shape[0], C, 1, L)), (1, k), (1, s), (0, pad), ceil_mode=ceil_mode,
+                              count_include_pad=count_include_pad)
+    return out4.reshape((*batch, C, out4.shape[3]))
 
 
 # ---------------------------------------------------------------------------
@@ -1296,51 +1266,13 @@ def max_pool2d_wrapper(
     dilation=1, ceil_mode=False, return_indices=False,
 ) :
     """Max pooling 2D forward."""
-    assert x.ndim == 4
+    (kh, kw), (sh, sw), (ph, pw), (dh, dw), (oh, ow) = _pool_plan(
+        "max_pool2d", x, "NCHW", kernel_size, stride, padding, dilation, ceil_mode)
     N, C, H, W = x.shape
-
-    # ATen broadcast for single-element lists (same contract as
-    # conv2d_wrapper/avg_pool2d_wrapper).
-    if isinstance(kernel_size, (list, tuple)) and len(kernel_size) == 1:
-        kernel_size = [kernel_size[0], kernel_size[0]]
-    if isinstance(stride, (list, tuple)) and len(stride) == 1:
-        stride = [stride[0], stride[0]]
-    if isinstance(padding, (list, tuple)) and len(padding) == 1:
-        padding = [padding[0], padding[0]]
-    if isinstance(dilation, (list, tuple)) and len(dilation) == 1:
-        dilation = [dilation[0], dilation[0]]
-
-    if isinstance(kernel_size, int):
-        kh, kw = kernel_size, kernel_size
-    else:
-        kh, kw = kernel_size[0], kernel_size[1]
-
-    if stride is None:
-        sh, sw = kh, kw
-    elif isinstance(stride, int):
-        sh, sw = stride, stride
-    else:
-        sh, sw = stride[0], stride[1]
-
-    if isinstance(padding, int):
-        ph, pw = padding, padding
-    else:
-        ph, pw = padding[0], padding[1]
-
-    if isinstance(dilation, int):
-        dh, dw = dilation, dilation
-    else:
-        dh, dw = dilation[0], dilation[1]
-
-    if ceil_mode:
-        oh = (H + 2 * ph - dh * (kh - 1) - 1 + sh - 1) // sh + 1
-        ow = (W + 2 * pw - dw * (kw - 1) - 1 + sw - 1) // sw + 1
-    else:
-        oh = (H + 2 * ph - dh * (kh - 1) - 1) // sh + 1
-        ow = (W + 2 * pw - dw * (kw - 1) - 1) // sw + 1
-
     output = _nt.empty((N, C, oh, ow), device=x.device, dtype=x.nbx_dtype)
     indices = _nt.empty((N, C, oh, ow), device=x.device, dtype=DType.int64)
+    if output.numel() == 0:
+        return (output, indices) if return_indices else output
 
     # Contiguous-guard: same fix as avg_pool2d_wrapper - one
     # materialization, ITS strides.
@@ -1374,35 +1306,14 @@ def max_pool3d_with_indices_wrapper(
     of the 2D pool kernel. Video conditioning masks (e.g. Allegro-TI2V
     state_video_mask downsampled to the latent grid) trace to this op.
     """
-    assert x.ndim == 5
+    (kt, kh, kw), (st_, sh, sw), (pt, ph, pw), (dt_, dh, dw), (ot, oh, ow) = _pool_plan(
+        "max_pool3d", x, "NCTHW", kernel_size, stride, padding, dilation, ceil_mode)
     N, C, T, H, W = x.shape
-
-    def _t3(v, default):
-        if v is None:
-            return default
-        if isinstance(v, int):
-            return (v, v, v)
-        return (v[0], v[1], v[2]) if len(v) >= 3 else (v[0], v[0], v[0])
-
-    kt, kh, kw = _t3(kernel_size, None)
-    st_, sh, sw = _t3(stride, (kt, kh, kw)) if stride not in (None, [], ()) \
-        else (kt, kh, kw)
-    pt, ph, pw = _t3(padding, (0, 0, 0))
-    dt_, dh, dw = _t3(dilation, (1, 1, 1))
-
-    def _odim(inp, k, s, p, d):
-        if ceil_mode:
-            return (inp + 2 * p - d * (k - 1) - 1 + s - 1) // s + 1
-        return (inp + 2 * p - d * (k - 1) - 1) // s + 1
-
-    ot = _odim(T, kt, st_, pt, dt_)
-    oh = _odim(H, kh, sh, ph, dh)
-    ow = _odim(W, kw, sw, pw, dw)
-
     x_c = x.contiguous()
     output = _nt.empty((N, C, ot, oh, ow), device=x_c.device, dtype=x_c.nbx_dtype)
-    indices = _nt.empty((N, C, ot, oh, ow), device=x_c.device,
-                              dtype=DType.int64)
+    indices = _nt.empty((N, C, ot, oh, ow), device=x_c.device, dtype=DType.int64)
+    if output.numel() == 0:
+        return output, indices
 
     bh, bw = tiles_within(oh, _POOL_BH, ow, _POOL_BW)
     grid = (N * C * ot, triton.cdiv(oh, bh) * triton.cdiv(ow, bw))
@@ -1429,14 +1340,18 @@ def max_pool3d_wrapper(
 
 
 def adaptive_avg_pool2d_wrapper(x, output_size) :
-    """Adaptive average pooling 2D."""
+    """Adaptive average pooling 2D. `None` in `output_size` keeps the input's extent on that axis."""
+    if x.ndim != 4:
+        raise ValueError(f"adaptive_avg_pool2d: an input of axes [N, C, H, W] is expected, got shape {tuple(x.shape)}")
     N, C, IH, IW = x.shape
-    if isinstance(output_size, int):
-        OH = OW = output_size
-    else:
-        OH, OW = output_size
+    sizes = output_size if isinstance(output_size, (list, tuple)) else (output_size, output_size)
+    OH, OW = (n if o is None else int(o) for o, n in zip(sizes, (IH, IW), strict=True))
     output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
     total = N * C * OH * OW
+    if total == 0:
+        return output
+    if IH * IW == 0:
+        raise ValueError(f"adaptive_avg_pool2d: a plane of no element, {IH} x {IW}, has no mean")
     grid = _ew._1d_grid(total)
     x_c = x.contiguous()
     set_device(x_c)
@@ -1533,8 +1448,13 @@ def im2col_wrapper(x, kernel_size, dilation, padding, stride):
     stride_h, stride_w = _pair(stride)
     OH = (IH + 2 * pad_h - dil_h * (KH - 1) - 1) // stride_h + 1
     OW = (IW + 2 * pad_w - dil_w * (KW - 1) - 1) // stride_w + 1
+    if OH < 1 or OW < 1:
+        raise ValueError(f"im2col: no window of {KH} x {KW} elements, dilation {dil_h} x {dil_w}, fits in {IH} x {IW} "
+                         f"elements padded by {pad_h} x {pad_w}")
     L = OH * OW
     out = _nt.empty((N, C * KH * KW, L), dtype=x.nbx_dtype, device=x.device)
+    if out.numel() == 0:
+        return out
     in_sn, in_sc, in_sh, in_sw = C * IH * IW, IH * IW, IW, 1
     out_sn, out_sc, out_sl = C * KH * KW * L, L, 1
     BLOCK_L = min(1024, triton.next_power_of_2(L))

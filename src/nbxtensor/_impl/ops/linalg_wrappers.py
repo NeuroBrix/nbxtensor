@@ -203,6 +203,7 @@ from nbxtensor._impl.ops.repeat_interleave import repeat_interleave_tensor_kerne
 from nbxtensor._impl.ops.elementwise_launch import ew_meta as _ew_meta, ew_grid as _ew_grid
 from nbxtensor.ops import tiling_sizes as _ts
 import math
+from fractions import Fraction
 from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import shape_wrappers as _sh
 from nbxtensor._impl.ops import wrappers as _core
@@ -1549,6 +1550,21 @@ def addmv_wrapper(
     return out
 
 
+def _source_steps(size, out_size, align_corners, scale):
+    """(step, start, den, last): output entry o reads the input at (o * step + start) / den, clamped to [0, last / den],
+    last / den = size - 1. The fraction is exact for a step set by the sizes; a given `scale` steps by the fraction
+    nearest 1 / scale whose products stay within 62 bits."""
+    if align_corners:                                  # an axis of one output entry reads the first input entry
+        step = Fraction(size - 1, out_size - 1) if out_size > 1 else Fraction(0)
+        return 2 * step.numerator, 0, 2 * step.denominator, (size - 1) * 2 * step.denominator
+    step = Fraction(size, out_size)
+    if scale:
+        step = Fraction(1.0 / scale)
+        step = step.limit_denominator(max(1, 2 ** 60 // max(size, out_size * math.ceil(step))))
+    p, q = step.numerator, step.denominator
+    return 2 * p, p - q, 2 * q, (size - 1) * 2 * q
+
+
 def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
                                 scales_h=None, scales_w=None) :
     """Bilinear upsampling. The output is `output_size`, or without one the input times the scales, rounded down. A
@@ -1558,14 +1574,9 @@ def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
     scales_h, scales_w = _sh.axis_scales((scales_h, scales_w))
     OH, OW = _sh.upsampled_size("upsample_bilinear2d", output_size, (IH, IW), (scales_h, scales_w))
     output = _nt.empty((N, C, OH, OW), device=x.device, dtype=x.nbx_dtype)
-    if align_corners:                                  # an axis of one output entry reads the first input entry
-        scale_h = (IH - 1) / (OH - 1) if OH > 1 else 0.0
-        scale_w = (IW - 1) / (OW - 1) if OW > 1 else 0.0
-        offset = 0.0
-    else:
-        scale_h = 1.0 / scales_h if scales_h else IH / OH
-        scale_w = 1.0 / scales_w if scales_w else IW / OW
-        offset = 0.5
+    if output.numel() == 0:
+        return output
+    steps = (*_source_steps(IH, OH, align_corners, scales_h), *_source_steps(IW, OW, align_corners, scales_w))
     # Grid must match the kernel's axis use: program_id(0)→ow (OW, BLOCK_X),
     # program_id(1)→oh (OH, BLOCK_Y). The OH/OW axes were swapped here, which is
     # invisible for square outputs (OH==OW, the image-upscaler case) but drops
@@ -1582,7 +1593,7 @@ def upsample_bilinear2d_wrapper(x, output_size, align_corners=False,
         upsample_bilinear2d_kernel[grid](
             x_n, out_n,
             n, C, IH, IW, OH, OW,
-            scale_h, scale_w, offset,
+            *steps,
             BLOCK_X=_core._BILINEAR_BX, BLOCK_Y=_core._BILINEAR_BY,
             num_warps=4)
     return output

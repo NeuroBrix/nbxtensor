@@ -5,7 +5,6 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 import triton.language as tl
 from triton.language.extra import libdevice
 
-from ._common import tanh_fn
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 @kernel_identity("mish.forward")
@@ -25,6 +24,8 @@ def mish_forward_kernel(
         tl.store(output_ptr + offset, out, mask=mask)
     else:
         x_fp32 = x.to(tl.float32)
-        # mish = x * tanh(softplus(x)) = x * tanh(ln(1 + exp(x)))
-        out = x_fp32 * tanh_fn(tl.log(1.0 + tl.exp(x_fp32)))
+        # tanh(ln(1 + e)) = (e^2 + 2e) / (e^2 + 2e + 2), e = exp(x): no logarithm rounds 1 + e; past 20 it is 1
+        e = tl.exp(tl.minimum(x_fp32, 20.0))
+        grown = e * (e + 2.0)
+        out = x_fp32 * (grown / (grown + 2.0))
         tl.store(output_ptr + offset, out, mask=mask)

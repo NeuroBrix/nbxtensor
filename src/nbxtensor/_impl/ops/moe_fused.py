@@ -228,6 +228,8 @@ def _topk_routing(c: _Call, gate_scores, norm: bool):
 
 def _dispatch(c: _Call, int4_band: bool, split_down: bool):
     """The call's path, from its shape and its experts' placement."""
+    if c.M == 0:            # no token: nothing to route, and a kernel takes no address of an empty tensor
+        return _nt.empty(tuple(c.orig_shape), dtype=c.hidden.nbx_dtype, device=f"{_gpu_backend()}:{c.act_dev}")
     if c.store is not None and c.M == 1 and c.store.decodes_on_card(c.layer):
         return _decode_on_card(c)
     routed = None
