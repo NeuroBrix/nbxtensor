@@ -2556,6 +2556,10 @@ def tiled_conv2d_bands(IH: int, out_h: int, kh: int, sh: int, dh: int, pad_h: in
 SOFTMAX_FUSED_MAX_FEAT: int = 16384
     # The longest row the single-program softmax holds (a row's padded length in registers); a longer one runs the
     # looped kernel (`softmax_forward_looped_kernel`, one tile at a time, keyed as the single-program one)
+ROW_NORM_MAX_FEAT: int = 32768
+    # The longest row the layer norm and the RMS norm hold in registers, padded to a power of two. Past it the layer
+    # norm's launches are `group_norm_launches(rows, feat, 1, 1, ...)` and `rms_norm_launches` answers []; compare a
+    # row length with it to know which form runs: `feat > launch_keys.ROW_NORM_MAX_FEAT`
 def residual_rms_norm_launches(rows: int, feat: int, has_weight: bool, x: DType, residual: DType, w: Optional[DType],
         out: DType) -> List[Launch]
     # `fused_ops.fused_residual_rms_norm` over rows of `feat` (the last dim): `rms_norm(x + residual)` and the sum in
