@@ -300,17 +300,17 @@ def rms_norm(x, weight, eps=1e-6, epsilon=None, out_dtype=None, weight_dtype=Non
     The kernel widens every input load to fp32 and stores in the output buffer's dtype, so a
     half input needs no materialised fp32 copy before the call and an fp32 output no cast
     after it: the dtype engine's fp32-internal wrap asks for the output dtype instead (the
-    copy lever, 2026-09-07 - 48 + 48 copies a token on TinyLlama). The rounding at the store
+    copy lever, avoiding redundant fp16/fp32 copies per layer). The rounding at the store
     is the one the materialised path applied at its cast back.
 
     When `x.contiguous()` materializes a new tensor (input is a strided
-    view such as the NHWC permute pattern in DC-AE VAEs), the rms_norm
+    view such as a permuted NHWC layout), the rms_norm
     kernel can safely write its output back into that fresh contiguous
     buffer in place: each program block reads its full BLOCK_SIZE_BATCH
     x BLOCK_SIZE_FEAT tile via `tl.load` before any `tl.store`, so
     input==output is per-tile safe and no other Python consumer sees
-    the materialized copy. This saves an 8 GiB transient on the
-    Sana 4Kpx VAE rms_norm::24 (post-pixel_shuffle NHWC chain).
+    the materialized copy. This avoids a large transient allocation on
+    high-resolution post-pixel_shuffle NHWC tensors.
     """
     if epsilon is not None:
         eps = epsilon
@@ -368,11 +368,11 @@ def _rms_norm_of_long_rows(x, weight, eps, out_dtype, weight_dtype):
     return y.to(x.nbx_dtype if out_dtype is None else out_dtype).view(*x.shape)
 
 
-# NOT `_nbx_widens_on_load`: the kernel widening an fp16 INPUT on load is another
-# compilation than the fp32 input the certified rows ran it with - 12–15 % of the
-# elements differ at T5's shapes (PixArt-XL-2, the machine-set gate of 2026-09-08),
-# invisible on TinyLlama whose stream reaches rms_norm in fp32. The dtype engine's
-# wrap pre-casts as it always did; `out_dtype` stays for callers that store fp32.
+# NOT `_nbx_widens_on_load`: widening an fp16 input on load compiles a different
+# specialization than the fp32-input certified path, causing 12-15 % of elements
+# to diverge on fp16-input row shapes (invisible when the input stream already
+# arrives in fp32). The dtype engine's wrap pre-casts as before; `out_dtype` stays
+# for callers that store fp32.
 rms_norm._nbx_widens_on_load = False
 
 
@@ -380,7 +380,7 @@ def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None):
     """aten::norm(self, p, dim, keepdim, dtype) - Lp norm reduction over ``dim``, the input cast to ``dtype`` first
     when one is asked.
 
-    The DAC codec's only norm is weight-norm: ``||v|| = sqrt(sum(v*v, dim))``
+    Supports p=2 weight-norm: ``||v|| = sqrt(sum(v*v, dim))``
     with p=2 over a single dim. Composed from existing triton kernels
     (mul + sum + sqrt) - R33-pure, no new @triton.jit needed; sum_wrapper
     accumulates in fp32 so the reduction over a long row does not overflow fp16.
@@ -389,7 +389,7 @@ def norm_wrapper(x, p=2, dim=None, keepdim=False, dtype=None):
     pv = _core._to_scalar(p) if isinstance(p, Tensor) else (2 if p is None else p)
     if float(pv) != 2.0:
         raise NotImplementedError(
-            f"aten::norm p={pv} unwired (DAC weight-norm uses p=2) - "
+            f"aten::norm p={pv} unwired (only p=2 weight-norm is implemented) - "
             "follow-up P-TRITON-NORM-GENERAL-P.")
     dtype = _core._reduction_dtype("norm", dtype)
     if dtype is not None and x.nbx_dtype != dtype:

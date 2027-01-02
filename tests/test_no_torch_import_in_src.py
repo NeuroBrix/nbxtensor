@@ -2,12 +2,13 @@
 
 Mentions of PyTorch in comments, docstrings, or dtype/operator interface strings such as
 `"torch.float32"` or `"aten::add"` are allowed; importing `torch` (directly, dynamically,
-via aliases, string concatenation, or subprocess) or linking/calling `torch`/`libtorch`/`tch`
-in `native/` is strictly forbidden.
+via aliases, string concatenation/formatting, exec/eval, sys.modules, or subprocess) or
+linking/calling `torch`/`libtorch`/`tch`/`c10` in `native/` is strictly forbidden.
 """
 from __future__ import annotations
 
 import ast
+import itertools
 import re
 import shlex
 from pathlib import Path
@@ -30,6 +31,19 @@ IMPORTERS: dict[str, str] = {
     "pkgutil.find_loader": "fullname",
     "pkgutil.get_loader": "module_or_name",
     "pkgutil.resolve_name": "name",
+}
+
+EXEC_EVAL_CALLS: set[str] = {
+    "exec",
+    "builtins.exec",
+    "eval",
+    "builtins.eval",
+}
+
+SYS_MODULES_LOOKUPS: set[str] = {
+    "sys.modules.get",
+    "sys.modules.setdefault",
+    "sys.modules.pop",
 }
 
 SUBPROCESS_CALLS: set[str] = {
@@ -108,7 +122,7 @@ class _Names:
         if isinstance(node, ast.Name):
             if node.id in self.paths:
                 return set(self.paths[node.id])
-            return {node.id} if node.id in ("__import__", "getattr") else set()
+            return {node.id} if node.id in ("__import__", "getattr", "exec", "eval") else set()
         if isinstance(node, ast.Attribute):
             key = _target_key(node)
             out: set[str] = set(self.paths.get(key, set())) if key is not None else set()
@@ -123,6 +137,14 @@ class _Names:
                 attrs = self.text(node.args[1])
                 return {f"{b}.{a}" for b in bases for a in attrs if f"{b}.{a}".count(".") <= 2}
         return set()
+
+    def _format_arg_values(self, node: ast.expr) -> list[object]:
+        texts = sorted(self.text(node))
+        if texts:
+            return list(texts)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float, bool)):
+            return [node.value]
+        return []
 
     def text(self, node: ast.expr) -> set[str]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -140,6 +162,61 @@ class _Names:
                 for b in rights:
                     if len(a) + len(b) <= _MAX_STR_LEN:
                         out.add(a + b)
+                        if len(out) >= _MAX_VALUES_PER_NAME:
+                            return out
+            return out
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+            templates = sorted(self.text(node.left))
+            if not templates:
+                return set()
+            out = set()
+            if isinstance(node.right, ast.Tuple):
+                arg_lists = [self._format_arg_values(el) for el in node.right.elts]
+                if not arg_lists or any(not al for al in arg_lists):
+                    return set()
+                for tmpl in templates:
+                    for combo in itertools.islice(itertools.product(*arg_lists), _MAX_VALUES_PER_NAME):
+                        try:
+                            res = tmpl % combo
+                        except (TypeError, ValueError, KeyError):
+                            continue
+                        if isinstance(res, str) and len(res) <= _MAX_STR_LEN:
+                            out.add(res)
+                            if len(out) >= _MAX_VALUES_PER_NAME:
+                                return out
+                return out
+            if isinstance(node.right, ast.Dict):
+                if any(k is None for k in node.right.keys):
+                    return set()
+                keys: list[str] = []
+                val_lists: list[list[object]] = []
+                for k_node, v_node in zip(node.right.keys, node.right.values):
+                    k_vals = sorted(self.text(k_node))
+                    v_vals = self._format_arg_values(v_node)
+                    if len(k_vals) != 1 or not v_vals:
+                        return set()
+                    keys.append(k_vals[0])
+                    val_lists.append(v_vals)
+                for tmpl in templates:
+                    for combo in itertools.islice(itertools.product(*val_lists), _MAX_VALUES_PER_NAME):
+                        try:
+                            res = tmpl % dict(zip(keys, combo))
+                        except (TypeError, ValueError, KeyError):
+                            continue
+                        if isinstance(res, str) and len(res) <= _MAX_STR_LEN:
+                            out.add(res)
+                            if len(out) >= _MAX_VALUES_PER_NAME:
+                                return out
+                return out
+            rhs_vals = self._format_arg_values(node.right)
+            for tmpl in templates:
+                for val in rhs_vals:
+                    try:
+                        res = tmpl % val
+                    except (TypeError, ValueError, KeyError):
+                        continue
+                    if isinstance(res, str) and len(res) <= _MAX_STR_LEN:
+                        out.add(res)
                         if len(out) >= _MAX_VALUES_PER_NAME:
                             return out
             return out
@@ -181,13 +258,47 @@ class _Names:
                         acc = set(sorted(acc)[:_MAX_VALUES_PER_NAME])
                 out.update(acc)
             return out
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "format"
+        ):
+            templates = sorted(self.text(node.func.value))
+            if not templates:
+                return set()
+            if any(k.arg is None for k in node.keywords):
+                return set()
+            pos_lists = [self._format_arg_values(a) for a in node.args]
+            kw_names = [k.arg for k in node.keywords if k.arg is not None]
+            kw_lists = [self._format_arg_values(k.value) for k in node.keywords]
+            if any(not pl for pl in pos_lists) or any(not kl for kl in kw_lists):
+                return set()
+            out = set()
+            all_lists = pos_lists + kw_lists
+            n_pos = len(pos_lists)
+            for tmpl in templates:
+                combos = [()] if not all_lists else list(
+                    itertools.islice(itertools.product(*all_lists), _MAX_VALUES_PER_NAME)
+                )
+                for combo in combos:
+                    pos = combo[:n_pos]
+                    kw = dict(zip(kw_names, combo[n_pos:]))
+                    try:
+                        res = tmpl.format(*pos, **kw)
+                    except (IndexError, KeyError, ValueError, TypeError):
+                        continue
+                    if isinstance(res, str) and len(res) <= _MAX_STR_LEN:
+                        out.add(res)
+                        if len(out) >= _MAX_VALUES_PER_NAME:
+                            return out
+            return out
         return set()
 
 
 def _scan_inline_python(snippet: str) -> list[str]:
-    """Return forms of torch imports found inside a Python -c snippet."""
+    """Return forms of torch imports found inside a Python -c / exec / eval snippet."""
     try:
-        sub_hits = scan_torch_imports(snippet, filename="<subprocess>")
+        sub_hits = scan_torch_imports(snippet, filename="<inline>")
         return [form for _, form in sub_hits]
     except SyntaxError:
         if re.search(r"\b(?:import\s+torch\b|from\s+torch(?:\.[\w.]+)?\s+import\b)", snippet):
@@ -212,7 +323,7 @@ def _scan_command_string(cmd: str) -> list[str]:
 
 
 def scan_torch_imports(source: str, filename: str = "<memory>") -> list[tuple[int, str]]:
-    """Return (line, form) for every import, lookup, or subprocess import of torch in `source`."""
+    """Return (line, form) for every import, lookup, exec/eval, or subprocess import of torch in `source`."""
     tree = ast.parse(source, filename=filename)
     names = _Names(tree)
     hits: list[tuple[int, str]] = []
@@ -222,6 +333,11 @@ def scan_torch_imports(source: str, filename: str = "<memory>") -> list[tuple[in
             hits += [(node.lineno, f"import {a.name}") for a in node.names if _is_torch(a.name)]
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level and _is_torch(node.module):
             hits.append((node.lineno, f"from {node.module} import"))
+        elif isinstance(node, ast.Subscript):
+            if "sys.modules" in names.dotted(node.value):
+                for m in sorted(names.text(node.slice)):
+                    if _is_torch(m):
+                        hits.append((node.lineno, f'sys.modules["{m}"]'))
         elif isinstance(node, ast.Call):
             callees = names.dotted(node.func)
             for importer in sorted(callees & IMPORTERS.keys()):
@@ -229,6 +345,20 @@ def scan_torch_imports(source: str, filename: str = "<memory>") -> list[tuple[in
                 asked = [*node.args[:1], *(k.value for k in node.keywords if k.arg == kw_name)]
                 hits += [
                     (node.lineno, f'{importer}("{m}")')
+                    for a in asked
+                    for m in sorted(names.text(a))
+                    if _is_torch(m)
+                ]
+            for dyn_call in sorted(callees & EXEC_EVAL_CALLS):
+                asked = [*node.args[:1], *(k.value for k in node.keywords if k.arg == "source")]
+                for a in asked:
+                    for snippet in sorted(names.text(a)):
+                        for form in _scan_inline_python(snippet):
+                            hits.append((node.lineno, f"{dyn_call} ({form})"))
+            for mod_lookup in sorted(callees & SYS_MODULES_LOOKUPS):
+                asked = [*node.args[:1], *(k.value for k in node.keywords if k.arg == "key")]
+                hits += [
+                    (node.lineno, f'{mod_lookup}("{m}")')
                     for a in asked
                     for m in sorted(names.text(a))
                     if _is_torch(m)
@@ -260,32 +390,110 @@ def scan_torch_imports(source: str, filename: str = "<memory>") -> list[tuple[in
     return sorted(set(hits))
 
 
-_RUST_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
-_RUST_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
+_TORCH_CRATE_RE = r"(?:torch|libtorch|tch|tch-sys|torch-sys|libtorch-sys)"
 _CARGO_TORCH_DEP_RE = re.compile(
-    r'^\s*(?:torch|libtorch|tch|tch-sys|torch-sys|libtorch-sys)\s*='
-    r'|package\s*=\s*"(?:torch|libtorch|tch|tch-sys|torch-sys|libtorch-sys)"'
-    r'|links\s*=\s*"(?:torch|libtorch|tch)"',
+    rf"^\s*{_TORCH_CRATE_RE}\s*="
+    rf'|^\s*\[\s*(?:(?:workspace|target\.[^\]]+)\.)?(?:dev-|build-)?dependencies\.(?:["\x27]?){_TORCH_CRATE_RE}(?:["\x27]?)\s*\]'
+    rf'|package\s*=\s*["\x27]{_TORCH_CRATE_RE}["\x27]'
+    r'|links\s*=\s*["\x27](?:torch|libtorch|tch)["\x27]',
     re.I,
 )
 _RUST_TORCH_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("extern crate", re.compile(r"\bextern\s+crate\s+(?:tch|torch|libtorch)\b")),
     ("use crate", re.compile(r"\buse\s+(?:::)?(?:tch|torch|libtorch)(?:::|;|\s+as\b)")),
     ("crate path", re.compile(r"\b(?:tch|torch|libtorch)::")),
-    ("link libtorch", re.compile(r"cargo:rustc-link-lib=[^\n]*(?:torch|libtorch|tch)\b", re.I)),
-    ("link attribute", re.compile(r'#\[link\([^)]*name\s*=\s*"[^"]*(?:torch|libtorch)[^"]*"', re.I)),
+    ("link libtorch", re.compile(r"cargo:rustc-link-lib=[^\n\"]*(?:\b|=)(?:libtorch|torch|c10|tch)(?:_[a-z0-9_]+)?\b", re.I)),
+    ("link attribute", re.compile(r'#\[link\([^)]*name\s*=\s*"[^"]*(?:libtorch|torch|\bc10(?:_[a-z0-9_]+)?\b)[^"]*"', re.I)),
     ("dynamic libtorch", re.compile(r'"[^"]*libtorch[^"]*"', re.I)),
     ("pyo3 import torch", re.compile(r'\bimport(?:_bound)?\s*\([^)]*"torch(?:\.[^"]*)?"')),
 )
 
 
 def _strip_rust_comments(source: str) -> str:
-    """Replace Rust comments with spaces/newlines while preserving line numbers."""
-    def _blank(match: re.Match[str]) -> str:
-        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
-
-    no_block = _RUST_BLOCK_COMMENT_RE.sub(_blank, source)
-    return _RUST_LINE_COMMENT_RE.sub(_blank, no_block)
+    """Replace Rust comments with spaces/newlines while preserving line numbers and string literals."""
+    out: list[str] = []
+    n = len(source)
+    i = 0
+    while i < n:
+        ch = source[i]
+        # Line comment // ...
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            while i < n and source[i] != "\n":
+                out.append(" ")
+                i += 1
+            continue
+        # Block comment /* ... */ (supports Rust nesting)
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            depth = 1
+            out.append("  ")
+            i += 2
+            while i < n and depth > 0:
+                if source[i] == "/" and i + 1 < n and source[i + 1] == "*":
+                    depth += 1
+                    out.append("  ")
+                    i += 2
+                elif source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                    depth -= 1
+                    out.append("  ")
+                    i += 2
+                elif source[i] == "\n":
+                    out.append("\n")
+                    i += 1
+                else:
+                    out.append(" ")
+                    i += 1
+            continue
+        # Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#
+        raw_prefix = 0
+        if ch == "r":
+            raw_prefix = 1
+        elif ch in ("b", "c") and i + 1 < n and source[i + 1] == "r":
+            raw_prefix = 2
+        if raw_prefix:
+            j = i + raw_prefix
+            hashes = 0
+            while j < n and source[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and source[j] == '"':
+                end_marker = '"' + ("#" * hashes)
+                end_pos = source.find(end_marker, j + 1)
+                if end_pos == -1:
+                    out.append(source[i:])
+                    break
+                end_idx = end_pos + len(end_marker)
+                out.append(source[i:end_idx])
+                i = end_idx
+                continue
+        # Normal / byte / c string literal: "..."
+        if ch == '"':
+            j = i + 1
+            while j < n:
+                if source[j] == "\\" and j + 1 < n:
+                    j += 2
+                elif source[j] == '"':
+                    j += 1
+                    break
+                else:
+                    j += 1
+            out.append(source[i:j])
+            i = j
+            continue
+        # Char literal ('x' or '\x') so '"' or '/' inside a char literal does not start a string/comment
+        if ch == "'":
+            if i + 2 < n and source[i + 1] == "\\":
+                end_q = source.find("'", i + 3)
+                if end_q != -1 and "\n" not in source[i:end_q] and end_q - i <= 10:
+                    out.append(source[i : end_q + 1])
+                    i = end_q + 1
+                    continue
+            elif i + 2 < n and source[i + 1] != "'" and source[i + 1] != "\n" and source[i + 2] == "'":
+                out.append(source[i : i + 3])
+                i += 3
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def scan_cargo_toml(source: str) -> list[tuple[int, str]]:
@@ -299,13 +507,13 @@ def scan_cargo_toml(source: str) -> list[tuple[int, str]]:
 
 
 def scan_rust_source(source: str) -> list[tuple[int, str]]:
-    """Return (line, kind) if Rust source links, imports, or calls torch/libtorch/tch."""
+    """Return (line, kind) if Rust source links, imports, or calls torch/libtorch/tch/c10."""
     cleaned = _strip_rust_comments(source)
     hits: list[tuple[int, str]] = []
-    for lineno, line in enumerate(cleaned.splitlines(), start=1):
-        for label, pattern in _RUST_TORCH_PATTERNS:
-            if pattern.search(line):
-                hits.append((lineno, label))
+    for label, pattern in _RUST_TORCH_PATTERNS:
+        for match in pattern.finditer(cleaned):
+            lineno = cleaned.count("\n", 0, match.start()) + 1
+            hits.append((lineno, label))
     return sorted(set(hits))
 
 
@@ -363,7 +571,7 @@ def test_no_native_file_uses_torch() -> None:
     ('import pkgutil\npkgutil.find_loader("torch")', [(2, 'pkgutil.find_loader("torch")')]),
     ('import pkgutil as pu\npu.resolve_name("torch.nn:Linear")',
      [(2, 'pkgutil.resolve_name("torch.nn:Linear")')]),
-    # variables, attributes, and string concatenations
+    # variables, attributes, string concatenations, and formatting
     ('import importlib\nM = "tor" + "ch"\nimportlib.import_module(name=M)',
      [(3, 'importlib.import_module("torch")')]),
     ('import importlib\nclass X:\n    def f(self):\n        self.mod = "tor" + "ch"\n        self.imp = importlib.import_module\n        self.imp(self.mod)',
@@ -372,6 +580,23 @@ def test_no_native_file_uses_torch() -> None:
      [(4, 'importlib.import_module("torch")')]),
     ('import importlib\nimportlib.import_module("".join(["tor", "ch"]))',
      [(2, 'importlib.import_module("torch")')]),
+    ('import importlib\nimportlib.import_module("%s%s" % ("tor", "ch"))',
+     [(2, 'importlib.import_module("torch")')]),
+    ('import importlib\nimportlib.import_module("%(a)s.%(b)s" % {"a": "torch", "b": "nn"})',
+     [(2, 'importlib.import_module("torch.nn")')]),
+    ('import importlib\nimportlib.import_module("{}{}".format("tor", "ch"))',
+     [(2, 'importlib.import_module("torch")')]),
+    ('import importlib\nimportlib.import_module("{pkg}.{sub}".format(pkg="torch", sub="cuda"))',
+     [(2, 'importlib.import_module("torch.cuda")')]),
+    # dynamic exec / eval and sys.modules lookups
+    ('exec("import torch")', [(1, "exec (import torch)")]),
+    ('eval("__import__(\'torch\')")', [(1, 'eval (__import__("torch"))')]),
+    ('import builtins\nbuiltins.exec("from %s import nn" % "torch")',
+     [(2, "builtins.exec (from torch import)")]),
+    ('import sys\nsys.modules["torch"]', [(2, 'sys.modules["torch"]')]),
+    ('import sys\nsys.modules.get("torch.nn")', [(2, 'sys.modules.get("torch.nn")')]),
+    ('from sys import modules as mods\nmods["{}".format("torch")]',
+     [(2, 'sys.modules["torch"]')]),
     # subprocess invocations
     ('import subprocess, sys\nsubprocess.run([sys.executable, "-c", "import torch"])',
      [(2, "subprocess.run -c (import torch)")]),
@@ -389,6 +614,10 @@ def test_src_scanner_rejects_torch_imports(source: str, expected: list[tuple[int
 @pytest.mark.parametrize("source", [
     '"""PyTorch equivalent: import torch; torch.float32"""\n# import torch\n',
     'import sys\nassert "torch" not in sys.modules',
+    'import sys\nsys.modules["nbxtensor"]\nsys.modules.get("nbxtensor.backend.launcher")',
+    'exec("x = 1 + 2")\neval("1 + 2")',
+    'import importlib\nimportlib.import_module("%s.%s" % ("nbxtensor", "ops"))',
+    'import importlib\nimportlib.import_module("{}.{}".format("nbxtensor", "functional"))',
     'DTYPES = {"fp16": "torch.float16", "fp32": "torch.float32"}\nOP = "aten::add.Tensor"',
     "import torchless\nfrom torchless.nn import x",
     "from .torch import reference\nfrom . import torch",
@@ -405,14 +634,23 @@ def test_src_scanner_allows_docs_and_interface_strings(source: str) -> None:
     '[dependencies]\ntch = "0.14"\n',
     '[dependencies]\nmy_torch = { package = "libtorch-sys", version = "0.1" }\n',
     '[package]\nlinks = "libtorch"\n',
+    '[dependencies.tch]\nversion = "0.14"\n',
+    '[dev-dependencies.torch-sys]\nversion = "0.1"\n',
+    '[build-dependencies.libtorch]\nversion = "0.2"\n',
+    '[target.\'cfg(unix)\'.dependencies.tch]\nversion = "0.14"\n',
+    '[target.x86_64-unknown-linux-gnu.dependencies.torch]\nversion = "0.1"\n',
 ])
 def test_cargo_scanner_rejects_torch_crates(cargo_src: str) -> None:
     assert scan_cargo_toml(cargo_src)
 
 
-def test_cargo_scanner_allows_clean_manifest() -> None:
-    manifest = '# No PyTorch or tch dependency\n[dependencies]\npyo3 = "0.23"\nlibloading = "0.8"\n'
-    assert scan_cargo_toml(manifest) == []
+@pytest.mark.parametrize("cargo_src", [
+    '# No PyTorch or tch dependency\n[dependencies]\npyo3 = "0.23"\nlibloading = "0.8"\n',
+    '[dependencies.pyo3]\nversion = "0.23"\n[target.\'cfg(target_os = "macos")\'.dependencies.objc2]\nversion = "0.5"\n',
+    '# [dependencies.tch]\n# version = "0.14"\n',
+])
+def test_cargo_scanner_allows_clean_manifest(cargo_src: str) -> None:
+    assert scan_cargo_toml(cargo_src) == []
 
 
 @pytest.mark.parametrize("rust_src", [
@@ -421,15 +659,23 @@ def test_cargo_scanner_allows_clean_manifest() -> None:
     "fn f() { let _ = libtorch::init(); }\n",
     'fn f(py: Python) { let _ = py.import("torch"); }\n',
     'fn f(py: Python) { let _ = PyModule::import_bound(py, "torch.nn"); }\n',
+    'fn f(py: Python) {\n    let _ = py.import(\n        "torch"\n    );\n}\n',
+    'fn f(py: Python) {\n    let _ = PyModule::import_bound(\n        py,\n        "torch.nn"\n    );\n}\n',
+    'fn f(py: Python) { let _url = "http://example.com"; let _ = py.import("torch"); }\n',
+    'fn f(py: Python) { let _url = r#"https://example.com"#; let _ = py.import("torch"); }\n',
     'fn f() { let _ = unsafe { Library::new("libtorch_cpu.so") }; }\n',
     'fn main() { println!("cargo:rustc-link-lib=torch"); }\n',
+    'fn main() { println!("cargo:rustc-link-lib=dylib=torch_cpu"); }\n',
+    'fn main() { println!("cargo:rustc-link-lib=static=torch_cuda"); }\n',
+    'fn main() { println!("cargo:rustc-link-lib=dylib=c10"); }\n',
+    'fn main() { println!("cargo:rustc-link-lib=static=libtorch"); }\n',
 ])
 def test_rust_scanner_rejects_torch_usage(rust_src: str) -> None:
     assert scan_rust_source(rust_src)
 
 
-def test_rust_scanner_allows_comments_and_normal_identifiers() -> None:
-    rust_src = """
+@pytest.mark.parametrize("rust_src", [
+    """
     // Inspired by PyTorch; never calls tch::Tensor or py.import("torch").
     /* Multi-line comment mentioning libtorch and extern crate tch */
     fn dispatch_scratch(x: usize) -> usize {
@@ -438,5 +684,11 @@ def test_rust_scanner_allows_comments_and_normal_identifiers() -> None:
             other => other,
         }
     }
-    """
+    """,
+    'fn main() { println!("cargo:rustc-link-lib=framework=Metal"); }\n',
+    'fn main() { println!("cargo:rustc-link-lib=dylib=cublas"); }\n',
+    'fn f() { let _url = "http://example.com"; // py.import("torch")\n}\n',
+    'fn f(py: Python) {\n    let _ = py.import(\n        "nbxtensor"\n    );\n}\n',
+])
+def test_rust_scanner_allows_comments_and_normal_identifiers(rust_src: str) -> None:
     assert scan_rust_source(rust_src) == []

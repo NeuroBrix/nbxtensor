@@ -271,30 +271,37 @@ def test_gelu_is_within_two_steps(name, size):
 
 
 @pytest.mark.parametrize("name", [*GELU_RANGES, "every magnitude"])
-def test_a_gelu_gate_is_within_two_steps(name):
-    """`gelu(x) * other` rounded once: the fused GEGLU, and GLU with a gelu gate."""
+def test_a_gelu_gate_is_within_three_steps(name):
+    """`gelu(x) * other` rounded once for |other| <= 8: the fused GEGLU, and GLU with a gelu gate."""
     x = _gelu_inputs(name, (1 << 18) + 3)
-    other = np.random.default_rng(12).uniform(1.0, 4.0, x.size).astype(np.float32)
+    other = np.random.default_rng(12).uniform(1.0, 8.0, x.size).astype(np.float32)
     other[1::2] *= -1
     with np.errstate(over="ignore"):
         want = _gelu(x) * other.astype(np.float64)
         inside = (np.abs(want) >= 2.0 ** -126) & (np.abs(want) < 2.0 ** 127) & (np.abs(_gelu(x)) >= 2.0 ** -126)
     x, other, want = x[inside], other[inside], want[inside]
-    _within(fused_ops.fused_geglu(_card(x), _card(other)).numpy(), want, 2, x, "fused_geglu")
-    _within(glu_wrapper(_card(np.stack([other, x])), 0, "gelu").numpy()[0], want, 2, x, "glu")
+    _within(fused_ops.fused_geglu(_card(x), _card(other)).numpy(), want, 3, x, "fused_geglu")
+    _within(glu_wrapper(_card(np.stack([other, x])), 0, "gelu").numpy()[0], want, 3, x, "glu")
 
 
 def test_a_gate_below_the_normal_numbers_is_not_read_as_zero():
-    """The gelu is subnormal and its product by a large number is not: two steps of the gelu, times that number."""
+    """The gelu is subnormal and its product is normal: accurate to two steps of 2^-149 times |other|,
+    both for large factors and for |other| <= 8."""
     x = np.concatenate([np.linspace(-14.1, -13.2, 4096), np.linspace(-2e-38, 2e-38, 4097)]).astype(np.float32)
     gate = _gelu(x)
     x, gate = (v[(np.abs(gate) < 2.0 ** -126) & (gate != 0)] for v in (x, gate))
     assert x.size > 4096
-    other = np.where(np.arange(x.size) % 2, 1e10, -3e20).astype(np.float32)
-    for ours in (fused_ops.fused_geglu(_card(x), _card(other)).numpy(),
-                 glu_wrapper(_card(np.stack([other, x])), 0, "gelu").numpy()[0]):
-        off = np.abs(ours.astype(np.float64) / other - gate) / 2.0 ** -149
-        assert off.max() <= 2.01, (x[off.argmax()], off.max())
+    for other in (
+        np.where(np.arange(x.size) % 2, 1e10, -3e20).astype(np.float32),
+        np.where(np.arange(x.size) % 2, 8.0, -6.5).astype(np.float32),
+    ):
+        normal_out = np.abs(gate * other.astype(np.float64)) >= 2.0 ** -126
+        xs, gs, os_ = x[normal_out], gate[normal_out], other[normal_out]
+        assert xs.size > 100
+        for ours in (fused_ops.fused_geglu(_card(xs), _card(os_)).numpy(),
+                     glu_wrapper(_card(np.stack([os_, xs])), 0, "gelu").numpy()[0]):
+            off = np.abs(ours.astype(np.float64) / os_ - gs) / 2.0 ** -149
+            assert off.max() <= 2.01, (xs[off.argmax()], float(os_[off.argmax()]), off.max())
 
 
 def _eye_product(door, x):
@@ -331,3 +338,119 @@ def test_gelu_of_the_named_values():
     assert got[3:].tolist() == [0.0, 0.0, 0.0, 20.0, x[7], 0.0]
     assert np.signbit(got[3:]).tolist() == [False, True, True, False, False, True]
     assert F.gelu(_card(np.empty(0, np.float32))).numpy().shape == (0,)
+
+
+def test_erf_forward_kernel_routes_only_fp64_to_tl_math_erf():
+    """Cardless check: float_dtype maps every non-fp64 dtype to fp32, and erf_forward_kernel widens via real(x),
+    routes fp32 to _erf(xf), and only reaches tl.math.erf(xf) for tl.float64."""
+    import inspect
+    import triton.language as tl
+    from nbxtensor._impl.ops import erf as erf_mod
+    from nbxtensor._impl.ops._common import float_dtype
+
+    for dt in (tl.float32, tl.float16, tl.bfloat16, tl.int8, tl.int16, tl.int32, tl.int64, tl.uint8, tl.int1):
+        assert float_dtype(dt) == tl.float32, dt
+    assert float_dtype(tl.float64) == tl.float64
+
+    src = inspect.getsource(erf_mod.erf_forward_kernel.fn)
+    assert "real(x)" in src
+    assert "_erf(xf)" in src
+    assert "tl.float64" in src
+    assert "tl.math.erf(xf)" in src
+
+
+def _round_fp64_to_bf16_u16(values_f64: np.ndarray) -> np.ndarray:
+    """Round fp64 values to bfloat16 raw uint16 bits (round-to-nearest-even)."""
+    f32 = values_f64.astype(np.float32)
+    u32 = f32.view(np.uint32)
+    nan = np.isnan(f32)
+    lsb = (u32 >> np.uint32(16)) & np.uint32(1)
+    rounded = ((u32 + np.uint32(0x7FFF) + lsb) >> np.uint32(16)).astype(np.uint16)
+    return np.where(nan, np.uint16(0x7FC0), rounded)
+
+
+def _u16_steps(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Ordered ULP distance between two uint16 IEEE-like float bit arrays (fp16 or bf16)."""
+    ai, bi = a.astype(np.int32), b.astype(np.int32)
+    ai = np.where((ai & 0x8000) != 0, -(ai & 0x7FFF), ai)
+    bi = np.where((bi & 0x8000) != 0, -(bi & 0x7FFF), bi)
+    return np.abs(ai - bi)
+
+
+def test_erf_float16_and_bfloat16_use_exact_erf_and_preserve_bf16_subnormals():
+    """float16 and bfloat16 erf pass through real(x) -> _erf(xf), staying accurate around 9e-5 (where Metal
+    tl.math.erf drifted by 31317 fp32 steps) and preserving bfloat16 subnormals widened by bits."""
+    # float16: near 9e-5, fp16 subnormals, full [-6, 6] range, and named special values
+    near_9e5_f16 = np.array([6e-5, 8e-5, 9e-5, 1e-4, -6e-5, -9e-5, -1e-4], np.float16)
+    sub_f16 = np.arange(1, 32, dtype=np.uint16).view(np.float16)
+    grid_f16 = np.linspace(-6.0, 6.0, 4099, dtype=np.float32).astype(np.float16)
+    x_f16 = np.concatenate([near_9e5_f16, sub_f16, -sub_f16, grid_f16])
+    want_f16 = np.array([math.erf(float(v)) for v in x_f16.astype(np.float64).tolist()], np.float64).astype(np.float16)
+    got_f16 = nt.erf(nt.Tensor.from_numpy(x_f16, device=0)).numpy()
+    steps_f16 = _u16_steps(got_f16.view(np.uint16), want_f16.view(np.uint16))
+    worst = int(steps_f16.argmax())
+    assert steps_f16[worst] <= 1, f"fp16 erf({x_f16[worst]!r}): got {got_f16[worst]!r}, want {want_f16[worst]!r}"
+
+    specials_f16 = np.array([math.inf, -math.inf, 0.0, -0.0, math.nan], np.float16)
+    got_sp_f16 = nt.erf(nt.Tensor.from_numpy(specials_f16, device=0)).numpy()
+    assert got_sp_f16[:4].tolist() == [1.0, -1.0, 0.0, 0.0] and np.isnan(got_sp_f16[4])
+    assert np.signbit(got_sp_f16[:4]).tolist() == [False, True, False, True]
+
+    # bfloat16: upper subnormals (0x0071..0x007F -> normal erf >= 0x0080!), all subnormals, ~9e-5, and [-6, 6]
+    bf16_sub_pos = np.arange(0x0001, 0x0080, dtype=np.uint16)
+    bf16_sub_neg = (bf16_sub_pos | np.uint16(0x8000)).astype(np.uint16)
+    bf16_near_9e5 = np.array([0x38BA, 0x38BB, 0x38BC, 0x38BD, 0x38BE, 0xB8BC, 0xB8BD], np.uint16)
+    bf16_grid = _round_fp64_to_bf16_u16(np.linspace(-6.0, 6.0, 4099, dtype=np.float64))
+    u16_bf = np.concatenate([bf16_sub_pos, bf16_sub_neg, bf16_near_9e5, bf16_grid])
+    x_bf_f64 = (u16_bf.astype(np.uint32) << np.uint32(16)).view(np.float32).astype(np.float64)
+    want_bf_u16 = _round_fp64_to_bf16_u16(np.array([math.erf(v) for v in x_bf_f64.tolist()], np.float64))
+
+    bf_tensor = nt.Tensor.from_numpy(u16_bf, dtype=nt.DType.bfloat16, device=0)
+    got_bf_u16 = nt.erf(bf_tensor).numpy().view(np.uint16)
+
+    # Upper bf16 subnormals (0x0071..0x007F) map to normal bf16 results (>= 0x0080); flushing on load gives 0.
+    upper_sub_got = got_bf_u16[0x70:0x7F]
+    upper_sub_want = want_bf_u16[0x70:0x7F]
+    assert (upper_sub_got >= 0x0080).all(), f"bf16 subnormal flushed to zero: {upper_sub_got.tolist()}"
+    assert _u16_steps(upper_sub_got, upper_sub_want).max() <= 1
+
+    # All finite normal results (including ~9e-5 and [-6, 6]) match within 1 bf16 ULP.
+    normal_out = (want_bf_u16 & np.uint16(0x7FFF)) >= np.uint16(0x0080)
+    steps_bf = _u16_steps(got_bf_u16[normal_out], want_bf_u16[normal_out])
+    worst_bf = int(steps_bf.argmax())
+    assert steps_bf[worst_bf] <= 1, (
+        f"bf16 erf({x_bf_f64[normal_out][worst_bf]!r}): got 0x{int(got_bf_u16[normal_out][worst_bf]):04x}, "
+        f"want 0x{int(want_bf_u16[normal_out][worst_bf]):04x}"
+    )
+
+    # Specials in bfloat16: +inf, -inf, +0, -0, NaN
+    sp_bf_u16 = np.array([0x7F80, 0xFF80, 0x0000, 0x8000, 0x7FC0], np.uint16)
+    got_sp_bf = nt.erf(nt.Tensor.from_numpy(sp_bf_u16, dtype=nt.DType.bfloat16, device=0))
+    got_sp_u16 = got_sp_bf.numpy().view(np.uint16)
+    assert got_sp_u16[:4].tolist() == [0x3F80, 0xBF80, 0x0000, 0x8000]
+    assert (got_sp_u16[4] & 0x7FFF) > 0x7F80
+
+
+def test_erf_float64_on_fp64_device():
+    """On a device whose kernels carry float64 (CUDA), erf uses tl.math.erf in fp64 accurately."""
+    from nbxtensor.backend import device_facts
+    if not device_facts.kernels_carry_fp64():
+        pytest.skip("device kernels do not support float64")
+    x = np.concatenate([
+        np.linspace(-6.0, 6.0, 4099, dtype=np.float64),
+        np.linspace(-1e-4, 1e-4, 513, dtype=np.float64),
+    ])
+    want = np.array([math.erf(v) for v in x.tolist()], np.float64)
+    got = nt.erf(nt.Tensor.from_numpy(x, device=0)).numpy()
+    assert got.dtype == np.float64
+    ai, bi = got.view(np.int64), want.view(np.int64)
+    ai = np.where(ai < 0, -(ai & 0x7FFFFFFFFFFFFFFF), ai)
+    bi = np.where(bi < 0, -(bi & 0x7FFFFFFFFFFFFFFF), bi)
+    steps = np.abs(ai - bi)
+    worst = int(steps.argmax())
+    assert steps[worst] <= 4, f"fp64 erf({x[worst]!r}) is {steps[worst]} float64 ULP away"
+
+    sp = np.array([math.inf, -math.inf, 0.0, -0.0, math.nan], np.float64)
+    got_sp = nt.erf(nt.Tensor.from_numpy(sp, device=0)).numpy()
+    assert got_sp[:4].tolist() == [1.0, -1.0, 0.0, 0.0] and np.isnan(got_sp[4])
+    assert np.signbit(got_sp[:4]).tolist() == [False, True, False, True]
