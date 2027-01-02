@@ -3,11 +3,10 @@
 # Original notice: the provenance statement in the docstring below, unchanged, and THIRD_PARTY_NOTICES.md.
 """Count Nonzero - pure @triton.jit kernel.
 
-Counts non-zero elements in a flattened tensor using atomic addition.
-Each block counts its local non-zeros, then atomically adds to the output.
+Counts the non-zero elements of each row of a dim-compressed tensor; a whole-tensor count is the one-row case.
 Extracted from FlagGems (Apache 2.0).
 
-Grid: (ceil(numel / BLOCK_SIZE),)
+Grid: (M,)
 """
 
 import triton
@@ -15,33 +14,6 @@ import nbxtensor._impl.ops._launch_seam  # noqa: F401  this module's launches go
 import triton.language as tl
 from nbxtensor._impl.kernel_identity import kernel_identity
 from nbxtensor._impl.ops.floor import _not_zero
-
-@kernel_identity("count_nonzero")
-@triton.jit
-def count_nonzero_kernel(
-    x_ptr,
-    out_ptr,
-    numel,
-    BLOCK_SIZE: tl.constexpr,
-):
-    """Count non-zero elements via block-local sum + atomic global add.
-
-    Each program loads a block of elements, compares != 0, sums the
-    boolean result, then atomically adds the count to the output scalar.
-    """
-    pid = tl.program_id(0).to(tl.int64)
-    block_start = pid * BLOCK_SIZE
-    offsets = block_start + tl.arange(0, BLOCK_SIZE)
-    mask = offsets < numel
-
-    x = tl.load(x_ptr + offsets, mask=mask, other=0)
-    if x.dtype == tl.float32:       # by its bits: an Apple GPU compares a subnormal as zero
-        is_nonzero = _not_zero(x).to(tl.int64)
-    else:
-        is_nonzero = (x != 0).to(tl.int64)
-    nonzero_count = tl.sum(is_nonzero, axis=0)
-
-    tl.atomic_add(out_ptr, nonzero_count)
 
 @kernel_identity("count_nonzero.dim")
 @triton.jit

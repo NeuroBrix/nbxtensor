@@ -190,7 +190,6 @@ from nbxtensor._impl.ops.rand_op import rand_kernel, randn_kernel
 from nbxtensor._impl.ops.conv_transpose2d import conv_transpose2d_kernel
 from nbxtensor._impl.ops.cummax import scan_part_max_kernel
 from nbxtensor._impl.ops.cummin import scan_part_min_kernel
-from nbxtensor._impl.ops.count_nonzero import count_nonzero_kernel
 from nbxtensor._impl.ops.trace_op import trace_kernel
 from nbxtensor._impl.ops.linspace_op import linspace_kernel
 from nbxtensor._impl.ops.full_op import full_kernel

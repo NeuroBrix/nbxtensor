@@ -11,7 +11,9 @@ import pytest
 
 import nbxtensor as nt
 import nbxtensor.functional as functional
+import nbxtensor.fused_ops as fused_ops
 import nbxtensor.nn.functional as F
+from nbxtensor._impl.ops.elementwise_wrappers import glu_wrapper
 
 SIGN = 0x80000000
 # 0, 1.4e-45, 1e-40, the largest subnormal, the smallest normal and the next, 1e-30, 1 and the next, the largest, inf
@@ -234,3 +236,92 @@ def test_erf_of_the_named_values():
     assert np.signbit(got[:4]).tolist() == [False, True, False, True]
     assert _steps(got[5:], _erf(x[5:])).max() <= 4
     assert nt.erf(_card(np.empty(0, np.float32))).numpy().shape == (0,)
+
+
+def _gelu(x):
+    """x * (1 + erf(x / sqrt(2))) / 2 in fp64, by erfc: below zero nothing cancels."""
+    return np.array([v * 0.5 * math.erfc(-v / math.sqrt(2)) if v > -math.inf else math.nan
+                     for v in x.astype(np.float64).tolist()], np.float64)
+
+
+def _within(ours, want, most, x, label):
+    steps = _steps(ours, want.astype(np.float32))
+    worst = int(steps.argmax())
+    assert steps[worst] <= most, (f"{label}({x[worst]!r}) is {steps[worst]} float32 away, "
+                                  f"{int((steps > most).sum())} of {x.size} past {most}")
+
+
+GELU_RANGES = {"all": (-15.0, 15.0), "near zero": (-1e-4, 1e-4), "under one": (-1.0, 1.0), "the middle": (-3.0, -0.5),
+               "the tail": (-14.5, -3.0), "above": (0.5, 6.0)}
+
+
+def _gelu_inputs(name, n):
+    if name != "every magnitude":
+        return np.linspace(*GELU_RANGES[name], n).astype(np.float32)
+    bits = np.random.default_rng(11).integers(0, 0x7F800000, n, dtype=np.uint32)
+    return _numbers(bits | np.where(np.arange(n) % 2, np.uint32(SIGN), np.uint32(0)).astype(np.uint32))
+
+
+@pytest.mark.parametrize("size", ["medium", "large"])
+@pytest.mark.parametrize("name", [*GELU_RANGES, "every magnitude"])
+def test_gelu_is_within_two_steps(name, size):
+    x = _gelu_inputs(name, {"medium": 4099, "large": (1 << 18) + 3}[size])
+    for strided in (False, True):
+        _within(F.gelu(_card(x, strided)).numpy(), _gelu(x), 2, x, "gelu")
+
+
+@pytest.mark.parametrize("name", [*GELU_RANGES, "every magnitude"])
+def test_a_gelu_gate_is_within_two_steps(name):
+    """`gelu(x) * other` rounded once: the fused GEGLU, and GLU with a gelu gate."""
+    x = _gelu_inputs(name, (1 << 18) + 3)
+    other = np.random.default_rng(12).uniform(1.0, 4.0, x.size).astype(np.float32)
+    other[1::2] *= -1
+    with np.errstate(over="ignore"):
+        want = _gelu(x) * other.astype(np.float64)
+        inside = (np.abs(want) >= 2.0 ** -126) & (np.abs(want) < 2.0 ** 127) & (np.abs(_gelu(x)) >= 2.0 ** -126)
+    x, other, want = x[inside], other[inside], want[inside]
+    _within(fused_ops.fused_geglu(_card(x), _card(other)).numpy(), want, 2, x, "fused_geglu")
+    _within(glu_wrapper(_card(np.stack([other, x])), 0, "gelu").numpy()[0], want, 2, x, "glu")
+
+
+def test_a_gate_below_the_normal_numbers_is_not_read_as_zero():
+    """The gelu is subnormal and its product by a large number is not: two steps of the gelu, times that number."""
+    x = np.concatenate([np.linspace(-14.1, -13.2, 4096), np.linspace(-2e-38, 2e-38, 4097)]).astype(np.float32)
+    gate = _gelu(x)
+    x, gate = (v[(np.abs(gate) < 2.0 ** -126) & (gate != 0)] for v in (x, gate))
+    assert x.size > 4096
+    other = np.where(np.arange(x.size) % 2, 1e10, -3e20).astype(np.float32)
+    for ours in (fused_ops.fused_geglu(_card(x), _card(other)).numpy(),
+                 glu_wrapper(_card(np.stack([other, x])), 0, "gelu").numpy()[0]):
+        off = np.abs(ours.astype(np.float64) / other - gate) / 2.0 ** -149
+        assert off.max() <= 2.01, (x[off.argmax()], off.max())
+
+
+def _eye_product(door, x):
+    """`door` on x and the identity: the product is x itself, so the answer is the epilogue's alone."""
+    table = x[:x.size // 64 * 64].reshape(-1, 64)
+    eye = np.eye(64, dtype=np.float32)
+    if door == "mm":
+        return table, nt.mm_epilogue(_card(table), _card(eye), epilogue="gelu")
+    if door == "addmm":
+        return table, nt.addmm_epilogue(_card(np.zeros_like(table)), _card(table), _card(eye), epilogue="gelu")
+    three = table[:table.shape[0] // 4 * 4].reshape(4, -1, 64)
+    return three, nt.bmm_epilogue(_card(three), _card(np.stack([eye] * 4)), epilogue="gelu")
+
+
+@pytest.mark.parametrize("door", ["mm", "addmm", "bmm"])
+@pytest.mark.parametrize("name", GELU_RANGES)
+def test_a_gelu_epilogue_is_within_two_steps(name, door):
+    x = _gelu_inputs(name, 64 * 256)
+    source, ours = _eye_product(door, x)
+    source = source.reshape(-1)
+    _within(ours.numpy().reshape(-1), _gelu(source), 2, source, f"{door}_epilogue")
+
+
+def test_gelu_of_the_named_values():
+    x = np.array([math.inf, -math.inf, math.nan, 0.0, -0.0, -20.0, 20.0, 3e38, -3e38], np.float32)
+    got = F.gelu(_card(x)).numpy()
+    assert got[0] == math.inf and np.isnan(got[1]) and np.isnan(got[2])
+    assert got[3:].tolist() == [0.0, 0.0, 0.0, 20.0, x[7], 0.0]
+    assert np.signbit(got[3:]).tolist() == [False, True, True, False, False, True]
+    assert F.gelu(_card(np.empty(0, np.float32))).numpy().shape == (0,)

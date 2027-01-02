@@ -173,6 +173,63 @@ def test_on_a_device_the_allocator_hands_out_the_announced_bytes(op, M, name, co
     assert list(sizes) == want
 
 
+class _Refused:
+    """A kernel a product of no term has no reason to launch."""
+
+    def __getitem__(self, _grid):
+        raise AssertionError("a product of no term launched its kernel")
+
+
+@pytest.fixture
+def made_of_no_term(made_on_the_host, monkeypatch):
+    """`made_on_the_host` for the products no kernel computes: a zeroed tensor, a dtype change and an element-wise
+    operation make one tensor each, and a product's own kernel is refused."""
+    made, to = made_on_the_host, Tensor.to
+
+    def counted_to(x, *args, **kwargs):
+        out = to(x, *args, **kwargs)
+        if out is not x:
+            made.append(out.nbytes())
+        return out
+
+    def made_like(x, *_args, **_kwargs):
+        return W._nt.empty(tuple(x.shape), dtype=x.nbx_dtype)
+
+    monkeypatch.setattr(Tensor, "to", counted_to)
+    monkeypatch.setattr(Tensor, "copy_", lambda x, _other: x)
+    monkeypatch.setattr(W._nt, "zeros", W._nt.empty)
+    monkeypatch.setattr(W, "_ew", types.SimpleNamespace(**dict(
+        vars(W._ew), **dict.fromkeys(("mul", "silu", "gelu", "relu", "tanh_wrapper", "sigmoid_wrapper"), made_like))))
+    for home, kernel in ((W, "matmul_kernel"), (W, "addmm_kernel"), (W, "addmv_kernel"),
+                         (W._gemv_vec, "gemv_vec_kernel"), (W._gemv_vec, "gemv_rows_kernel")):
+        monkeypatch.setattr(home, kernel, _Refused())
+    return made
+
+
+@pytest.mark.parametrize("held", [np.float16, np.float32])
+@pytest.mark.parametrize("epilogue", [0, 1, 6])
+@pytest.mark.parametrize("op, bias", [("mm", None), ("addmm", "N"), ("addmm", ()), ("addmm", (1, 1))])
+@pytest.mark.parametrize("M, K, N", [(M, 0, 6) for M in ROWS] + [(0, 7, 6), (1, 7, 0), (33, 7, 0), (0, 0, 6), (1, 0, 0),
+                                                                 (0, 0, 0)])
+def test_a_product_of_no_term_makes_what_its_cost_announces(M, K, N, op, bias, epilogue, held, made_of_no_term):
+    """No term to sum, or no value to write: the output, the bias weighted, the epilogue's output, and nothing else -
+    what the product makes, in order, is what its cost announces and what those steps hold."""
+    shapes = (*(() if bias is None else ((N,) if bias == "N" else bias,)), (M, K), (K, N))
+    operands = [Tensor.from_numpy(np.ones(shape, held), device="cpu") for shape in shapes]
+    buffers = getattr(W, f"{op}_cost")(*_specs(operands), epilogue=epilogue).buffers
+    made_of_no_term.clear()
+    out = getattr(W, op)(*operands, _epilogue=epilogue)
+    assert tuple(out.shape) == (M, N)
+    made = [n for n in made_of_no_term if n]
+    assert made == [x.nbytes for x in buffers if x.nbytes]
+    assert [x.nbytes for x in buffers if x.returned] == [out.nbytes()]
+    if M * N:
+        value = 4 if M <= 4 else np.dtype(held).itemsize              # a few rows are stored in fp32
+        count = int(np.prod(shapes[0]))
+        weighted = [] if bias is None else [4 * count] * (1 + (held == np.float16))
+        assert made == [M * N * value] + weighted + [M * N * value] * bool(epilogue)
+
+
 @pytest.mark.usefixtures("needs_device")
 @pytest.mark.parametrize("held", [np.float16, np.float32])
 @pytest.mark.parametrize("epilogue", [0, 1, 6])

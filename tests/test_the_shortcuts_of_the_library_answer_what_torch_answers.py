@@ -62,7 +62,6 @@ from nbxtensor import DType, Tensor
 from nbxtensor._impl.kernel_identity import kernel as declared_kernel
 from nbxtensor._impl.ops.attention_wrappers import flash_route_heads
 from nbxtensor._impl.ops.matmul_m8n8k4 import matmul_m8n8k4_kernel
-from nbxtensor.device import gpu_backend
 from nbxtensor.dtype import policy as dtype_policy
 from nbxtensor.memory.expert_slots import ExpertSlotStore
 from nbxtensor.memory.paged_kv import PagedKVCache, chunk_attention
@@ -445,7 +444,7 @@ def test_pr221_permuted_unary_exact_copies_nothing_and_matches_torch(np_dtype, n
 
 @pytest.mark.parametrize("np_dtype", NP_DTYPES, ids=["fp16", "fp32"])
 @pytest.mark.parametrize("name", sorted(UNARY_FLOAT))
-def test_pr221_permuted_unary_float_copies_nothing_and_matches_torch(np_dtype, name, counted_allocations, request):
+def test_pr221_permuted_unary_float_copies_nothing_and_matches_torch(np_dtype, name, counted_allocations):
     """PR 221: floating unary op reads permuted input where it lies and matches its formula within the equivalent orders' spread."""
     nbx_fn, formula, equivalent = UNARY_FLOAT[name]
     rng = np.random.default_rng(2211)
@@ -467,12 +466,6 @@ def test_pr221_permuted_unary_float_copies_nothing_and_matches_torch(np_dtype, n
     assert len(sizes) == 1, f"PR 221 {name}: expected 1 allocation (output only), got {sizes}"
     assert tuple(out.stride()) == tuple(nx.stride())
 
-    if name == "gelu" and np_dtype is np.float32 and gpu_backend() == "metal":
-        # the Metal code generator writes `tl.math.erf`, which gelu calls, as Abramowitz-Stegun 7.1.26, 1.5e-7 ABSOLUTE:
-        # far from the last bit of a small fp32 value. Strict, so its cure turns this cell red. `nbxtensor.erf` has its
-        # own fp32 polynomial (`ops/erf.py`) and owes the bound here too.
-        request.node.add_marker(pytest.mark.xfail(strict=True, raises=AssertionError,
-                                                  reason="Metal's erf helper is 1.5e-7 absolute in fp32"))
     x = host.transpose(0, 2, 3, 1)
     exact, single = formula(x.astype(np.float64)), x.astype(np.float32)
     orders = [formula(single), equivalent(single)]

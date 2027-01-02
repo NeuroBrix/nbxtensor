@@ -159,7 +159,7 @@ def _apply_epilogue_f64(out: np.ndarray, epilogue: int) -> np.ndarray:
         return out / (1.0 + np.exp(-np.clip(out, -500.0, 500.0)))
     if epilogue == 2:
         erf_v = np.vectorize(math.erf, otypes=[np.float64])
-        return 0.5 * out * (1.0 + erf_v(0.707106781 * out))
+        return 0.5 * out * (1.0 + erf_v(0.7071067811865476 * out))
     if epilogue == 3:
         return 0.5 * out * (1.0 + np.tanh(0.7978845608 * out * (1.0 + 0.044715 * out * out)))
     if epilogue == 4:

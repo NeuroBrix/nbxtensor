@@ -15,6 +15,7 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 
 
 from nbxtensor._impl.ops._common import float_dtype, sigmoid
+from nbxtensor._impl.ops.gelu import gelu_erf_fp64, gelu_gate_fp32
 from nbxtensor._impl.kernel_identity import kernel_identity
 
 @tile_independent
@@ -39,15 +40,14 @@ def glu_forward_kernel(
     x2 = tl.load(input2_ptr + offset, mask=mask)
 
     x2f = x2.to(float_dtype(x2.dtype))
-    if act_func == 'sigmoid':
-        gate = sigmoid(x2f)
-    elif act_func == 'silu':
-        gate = x2f * sigmoid(x2f)
+    if act_func == 'silu':
+        out = x1 * (x2f * sigmoid(x2f))
+    elif act_func == 'gelu' and x2f.dtype == tl.float64:
+        out = x1 * gelu_erf_fp64(x2f)
     elif act_func == 'gelu':
-        gate = 0.5 * x2f * (1.0 + tl.math.erf(0.7071067811865476 * x2f))
+        out = gelu_gate_fp32(x2f, x1.to(tl.float32))
     elif act_func == 'relu':
-        gate = tl.maximum(0, x2f)
+        out = x1 * tl.maximum(0, x2f)
     else:
-        gate = sigmoid(x2f)
-
-    tl.store(output_ptr + offset, x1 * gate, mask=mask)
+        out = x1 * sigmoid(x2f)
+    tl.store(output_ptr + offset, out, mask=mask)

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 COMPUTES = frozenset("""
     abs.complex abs.magnitude add.scalar_dev argmin atan2 atan2.single binary_strided.elements_strided_nd
-    celu.forward clamp.forward common.real copy count_nonzero count_nonzero.dim cummax.scan_part_max
+    celu.forward clamp.forward common.real copy count_nonzero.dim cummax.scan_part_max
     cummin.scan_part_min cumsum.scan_part_sum cumsum.scan_part_sum_abc div.scalar_dev elu.forward eq.forward
     eq.scalar erf.forward exp.forward exp.reduced exp2.forward floor.of_subnormals floor.round_forward
     floor.round_half_even floor.whole_above floor.whole_below floor_divide.of_floats floor_divide.scalar ge.forward

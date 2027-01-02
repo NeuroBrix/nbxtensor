@@ -63,3 +63,26 @@ def test_the_rms_norm_launch_is_its_key(monkeypatch, rows, feat, weight):
     F = DType.float32
     want = LK.rms_norm_launches(rows, feat, weight, F, F if weight else None, F)
     assert seen == [want[0][1]], (seen, want)
+
+
+@pytest.mark.parametrize("rows,feat", [(3, 32769), (1, 40000), (40, 32769)])
+@pytest.mark.parametrize("x_dt", [DType.float32, DType.float16, DType.bfloat16])
+@pytest.mark.parametrize("w_dt", [None, DType.float32, DType.float16, DType.bfloat16])
+def test_the_rms_norm_of_a_row_no_program_holds_launches_the_classes_of_its_keys(monkeypatch, rows, feat, x_dt, w_dt):
+    """Past `ROW_NORM_MAX_FEAT` the RMS norm is element-wise: the classes its launches ask a tile of are its keys'."""
+    from nbxtensor._impl.ops import elementwise_launch as EL
+    from nbxtensor._impl.ops.rmsnorm import rms_norm_forward_kernel
+    assert feat > LK.ROW_NORM_MAX_FEAT
+    x = _t((rows, feat)).to(x_dt)
+    w = None if w_dt is None else _t((feat,)).to(w_dt)
+    of_a_row = _capture(monkeypatch, rms_norm_forward_kernel)
+    asked, bucket = set(), EL.ew_bucket
+
+    def noted(n):
+        asked.add(bucket(n))
+        return bucket(n)
+    monkeypatch.setattr(EL, "ew_bucket", noted)
+    _nbx_norm_wrappers.rms_norm(x, w)
+    want = LK.rms_norm_launches(rows, feat, w is not None, x_dt, w_dt, x_dt)
+    assert {name for name, _key in want} == {LK.ELEMENTWISE} and len(want) == len(set(want))
+    assert asked == {key[0] for _name, key in want} and of_a_row == []

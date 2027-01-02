@@ -1,6 +1,7 @@
 """CPU + GPU (`NBX_CARD_TEST=1`) tests for universal fused ops and conv_transpose1d GEMM."""
 from __future__ import annotations
 
+import math
 import os
 from types import SimpleNamespace
 import numpy as np
@@ -111,3 +112,21 @@ def test_gpu_fused_ops_and_conv_transpose1d_parity(dtype):
         cb = Tensor.from_numpy(rng.normal(0.0, 0.1, size=(32,)).astype(np.float16), device=0)
         y_gemm = nbxtensor.conv_transpose1d(cx, cw, cb, stride=2, padding=1, output_padding=1, dilation=1)
         assert tuple(int(d) for d in y_gemm.shape) == (batch, 32, 25)
+
+
+@pytest.mark.skipif(os.environ.get("NBX_CARD_TEST") != "1", reason="a device test: NBX_CARD_TEST=1")
+def test_an_fp32_geglu_is_its_gate_to_two_steps():
+    """`fused_geglu(gate, up, approximate="none")` in fp32 is up * gate * (1 + erf(gate / sqrt(2))) / 2 within two steps
+    of its last place, beside the standard library's erf and erfc in float64, the left tail (where erf alone cancels)
+    included."""
+    rng = np.random.default_rng(5)
+    gate = np.concatenate([rng.uniform(-9.0, 9.0, 60000), rng.normal(0.0, 1.0, 60000),
+                           rng.choice([-1.0, 1.0], 8000) * 10.0 ** rng.uniform(-12.0, 0.0, 8000)]).astype(np.float32)
+    gate = gate.reshape(1000, 128)
+    up = rng.uniform(0.5, 2.0, gate.shape).astype(np.float32)
+    half = np.array([0.5 * math.erfc(-g / math.sqrt(2.0)) for g in gate.ravel().tolist()]).reshape(gate.shape)
+    want = gate.astype(np.float64) * half * up.astype(np.float64)
+    got = fused_geglu(Tensor.from_numpy(gate, device=0), Tensor.from_numpy(up, device=0), approximate="none").numpy()
+    steps = np.abs(got.astype(np.float64) - want) / np.spacing(np.abs(want).astype(np.float32)).astype(np.float64)
+    at = np.unravel_index(int(steps.argmax()), steps.shape)
+    assert steps.max() <= 2.0, (float(steps.max()), float(gate[at]), float(up[at]))
