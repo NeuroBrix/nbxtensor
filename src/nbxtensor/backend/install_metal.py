@@ -48,54 +48,54 @@ NOT_PUBLISHED_STATUS = 404
 MACOS_SYSTEM_CA = "/etc/ssl/cert.pem"
 
 #: the Metal wheels per CPython tag: (URL of the release asset, sha256 of the file), Triton first within each build;
-#: a tag absent here is refused by name. Two releases of the project's fork: apple-v0.1.0+triton3.8.0 (2026-11-07),
-#: Triton 3.8.0 (git 4a15f415) built with TRITON_EXT_ENABLED=1 and nbx-triton-apple 0.1.0 for CPython 3.12, macOS 15.0
-#: arm64; apple-v0.1.0+triton3.8.0-macos14 (2026-11-09), the same sources for CPython 3.10-3.13, macOS 14.0 arm64. A Mac
-#: on macOS 15 or later under CPython 3.12 installs the 15.0 build, any other covered Mac the 14.0 build (`wheels`).
-#: CPython 3.14 and 3.15 joined the macos14 release (2026-12-03): 3.14 from the same sources; 3.15 from Triton 4a15f415
-#: with upstream's own MAX_PYTHON (3, 15) bump (git 12d320ee) and a backend whose torch bridge is built only where torch
-#: is (torch 2.14 publishes no 3.15 build; its native Metal runtime serves it).
+#: a tag absent here is refused by name. Two releases of the project's fork (2027-01-02), the same sources:
+#: apple-v0.1.1+triton3.8.0, Triton 3.8.0 (git 4a15f415) built with TRITON_EXT_ENABLED=1 and nbx-triton-apple 0.1.1 for
+#: CPython 3.12, macOS 15.0 arm64; apple-v0.1.1+triton3.8.0-macos14, CPython 3.10-3.15, macOS 14.0 arm64. A Mac on
+#: macOS 15 or later under CPython 3.12 installs the 15.0 build, any other covered Mac the 14.0 build (`wheels`).
+#: nbx-triton-apple 0.1.1 chooses between two bfloat16 values in float: Metal's compiler loses a choice made between two
+#: `bfloat` registers, and a masked store then wrote wrong numbers (triton-lang/triton-ext#230). The Triton wheels are
+#: the files of 0.1.0. CPython 3.15 takes Triton 4a15f415 with upstream's own MAX_PYTHON (3, 15) bump (git 12d320ee).
 #: sha256 read on the downloaded assets (each matches the release's SHA256SUMS).
 METAL_WHEELS: dict = {
     "cp310": (
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp310-cp310-macosx_14_0_arm64.whl",
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp310-cp310-macosx_14_0_arm64.whl",
          "77d9c1e43c77a490264ad810a0a624f15963b120eff96384bf2c921748352f8c"),
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp310-cp310-macosx_14_0_arm64.whl",
-         "4ac872b376f113e40c15772aa81a3c95b2e83a412f4bbfb12211129cec03b284"),
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.1-cp310-cp310-macosx_14_0_arm64.whl",
+         "5d66290f0411f7e4aaa13046db83a22e6a595907a78d16d4112adf915c2511fa"),
     ),
     "cp311": (
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp311-cp311-macosx_14_0_arm64.whl",
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp311-cp311-macosx_14_0_arm64.whl",
          "8af8dbce2acb4d32de26b3e745696bd52fea6f54723fe96cb229c9feee70668c"),
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp311-cp311-macosx_14_0_arm64.whl",
-         "fd6a9e309d0f37c719d33e921267dc6413edd406920055fed1563ad942062148"),
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.1-cp311-cp311-macosx_14_0_arm64.whl",
+         "9ff1fea599d9d8d5b1b6d111ce5c35f66f9e83e70c386c5cb4fa89d2cebdf768"),
     ),
     "cp312": (
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0/triton-3.8.0%2Bgit4a15f415.nbx1-cp312-cp312-macosx_15_0_arm64.whl",
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0/triton-3.8.0%2Bgit4a15f415.nbx1-cp312-cp312-macosx_15_0_arm64.whl",
          "b9084dc93ae7f1468062a03e713d49c9add9a1c9a609fae753a7b32a13b7a223"),
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0/nbx_triton_apple-0.1.0-cp312-cp312-macosx_15_0_arm64.whl",
-         "b9ed95c983b220b1fbf1300481b1e2f52a0435c10ee618ef7ccf60a132fe263c"),
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp312-cp312-macosx_14_0_arm64.whl",
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0/nbx_triton_apple-0.1.1-cp312-cp312-macosx_15_0_arm64.whl",
+         "49a10563304dc646f81e7820948edaa73a728ac465f5cfeca88fc1f2f277ebe9"),
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp312-cp312-macosx_14_0_arm64.whl",
          "daad78ec3e8a8cfe28dc531f9372aaf7d5a16a347b59d2df2759866f78c7c78f"),
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp312-cp312-macosx_14_0_arm64.whl",
-         "f09c969635255f67350a3ca4f9ef2fa416934193cea3dd5b2b930ff9d78c6bab"),
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.1-cp312-cp312-macosx_14_0_arm64.whl",
+         "f4bb28c587a786fb7840cb5154ec6c0c7d164a7bc854a53321bb59b1022588b7"),
     ),
     "cp313": (
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp313-cp313-macosx_14_0_arm64.whl",
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp313-cp313-macosx_14_0_arm64.whl",
          "4099a5199cc4b0114aae75a325a139acdc737b2d7ed56493c27a3ca4e7a5a703"),
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp313-cp313-macosx_14_0_arm64.whl",
-         "21d96a90e3d74c6bd4a478610de4135a2fb71bed245f10684ba5eab7829528c7"),
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.1-cp313-cp313-macosx_14_0_arm64.whl",
+         "aadc08d26091033ea2e1b6eeff839ad67432651f110b0f2e217716df6d6ec18f"),
     ),
     "cp314": (
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp314-cp314-macosx_14_0_arm64.whl",
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit4a15f415.nbx1-cp314-cp314-macosx_14_0_arm64.whl",
          "307178740f59059100e80a1d478c0408fa98d366bd24ee20b26ced5310c07d48"),
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp314-cp314-macosx_14_0_arm64.whl",
-         "fc546ce668f71a8d9b2539c8f1983e7acfc31cd003bf2e86c0341f89c0c6d6ea"),
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.1-cp314-cp314-macosx_14_0_arm64.whl",
+         "3bb3f4d4171b36ce0e8598bcd5fc0f6daeb23a7113bb7348b5ea131223193000"),
     ),
     "cp315": (
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit12d320ee.nbx1-cp315-cp315-macosx_14_0_arm64.whl",
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/triton-3.8.0%2Bgit12d320ee.nbx1-cp315-cp315-macosx_14_0_arm64.whl",
          "ab5838504a1dc8e83599a8c4a31a733272a50c3c5d072e0d1abd9e6994b060ae"),
-        (RELEASES + "apple-v0.1.0%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.0-cp315-cp315-macosx_14_0_arm64.whl",
-         "49c94c1e34671ecf7d92fe5041efd77d6e8f5f26df434485504df810baac6378"),
+        (RELEASES + "apple-v0.1.1%2Btriton3.8.0-macos14/nbx_triton_apple-0.1.1-cp315-cp315-macosx_14_0_arm64.whl",
+         "6c19ac0b6ea023a0fb5bb368a16590f63905089a046d861589ce09a736a9c660"),
     ),
 }
 

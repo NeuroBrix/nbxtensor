@@ -39,11 +39,16 @@ def test_a_table_tag_whose_wheels_are_not_uploaded_is_not_covered(monkeypatch):
     assert M.published_tags() == ("cp310", "cp311", "cp312", "cp313")
 
 
+def test_every_python_of_the_releases_is_covered_once_its_wheels_are_uploaded(monkeypatch):
+    _published(monkeypatch)
+    assert M.published_tags() == ("cp310", "cp311", "cp312", "cp313", "cp314", "cp315")
+
+
 def test_wheels_refuses_an_unpublished_tag_by_name_and_names_the_missing_asset(monkeypatch):
     _mac(monkeypatch)
     _published(monkeypatch, "cp315")
     monkeypatch.setattr(M, "_python_tag", lambda: "cp315")
-    with pytest.raises(M.InstallMetalRefused, match=r"not published yet.*nbx_triton_apple-0\.1\.0-cp315") as refused:
+    with pytest.raises(M.InstallMetalRefused, match=r"not published yet.*nbx_triton_apple-0\.1\.1-cp315") as refused:
         M.wheels("0.1.18")
     assert "cp314" in str(refused.value)                       # the published tags are said
     calls = []
