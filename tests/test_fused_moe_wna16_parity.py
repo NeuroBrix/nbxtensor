@@ -78,22 +78,16 @@ def _dl(t, np_dtype):
 def _tables(experts):
     """The experts' address tables as the runtime builds them (`memory.pointer_tables.build_ptr_tables`, one list
     standing for the three projections): on Metal a shader reads addresses captured under a pinned scope, never a
-    buffer's `data_ptr()`, and a table of raw pointers read zeros there (2026-12-13). The library refuses by name a
-    table it has not proven on the backend in force."""
+    buffer's `data_ptr()`, and a table of raw pointers read zeros there (2026-12-13)."""
     from nbxtensor.memory.pointer_tables import build_ptr_tables
     return build_ptr_tables(experts, experts, experts)
 
 
 def _w4_tables(qws, scs, mns, K, N):
-    """The W4 experts' (packed, scales, mins) tables, or the library's refusal where it has not proven them."""
+    """The W4 experts' (packed, scales, mins) tables."""
     from nbxtensor.quant.quantized_tensor import QuantizedTensor
     experts = [QuantizedTensor(q, s, m, (N, K), transposed=True) for q, s, m in zip(qws, scs, mns)]
-    try:
-        return _tables(experts)
-    except RuntimeError as refusal:
-        if "not proven on" in str(refusal) and pytest is not None:
-            pytest.skip(f"the library refuses this table on this backend: {refusal}")
-        raise
+    return _tables(experts)
 
 
 def _run_case(M, K, N, E, top_k, mul_routed, seed):

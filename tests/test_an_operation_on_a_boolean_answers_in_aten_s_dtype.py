@@ -221,8 +221,6 @@ NAMES = ("copy", "transposed copy", "expand", "index_select", "index_select 1", 
 @pytest.mark.parametrize("dtype", OPERANDS)
 @pytest.mark.parametrize("name", NAMES)
 def test_an_operation_answers_in_aten_s_dtype(name, dtype):
-    if dtype == "float16" and name in ("amax scatter", "amin scatter alone"):
-        pytest.skip("a card has no atomic maximum on a float16: the compiler refuses the launch by name")
     ours, ref_fn = _ops()[name]
     x, i = _values(dtype, (4, 6)), np.random.default_rng(1).integers(0, 4, (4, 6))
     try:
