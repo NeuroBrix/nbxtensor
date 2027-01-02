@@ -316,8 +316,7 @@ def _arange(regime, dtype):
         cases = [(0, 2048, 1)] if is_half else [(0, 4096, 1), (100, 4196, 2)]
     elif regime == "grand":
         if is_half:
-            # float16 overflows above 65504; use step=0.0005 over [0, 524.288) -> 1,048,576 elements?
-            # Wait: 0.0005 is representable in float32; arange computes start + i*step in float32 then casts
+            # float16 overflows past 65504; step 0.0005 over [0, 524.288) gives 1,048,576 finite values
             cases = [(0.0, 524.288, 0.0005)]
         else:
             cases = [(0, 1_048_576, 1)]
@@ -762,9 +761,6 @@ def _unique_rows(shape, dtype, dim):
     n_total = _numel(shape)
     if n_total == 0:
         return _vals(shape, dtype)
-    # Deterministic permutation of 0..n_axis-1 along `dim`
-    perm = (np.arange(n_axis, dtype=np.int64) * 2654435761) % n_axis
-    # Actually use a bijective permutation: (i * prime + offset) % n_axis when coprime, or argsort of uniform
     order = np.argsort(values((n_axis,), "float32", 0.0, 1.0))
     if dtype in ("int32", "int64"):
         base = (order - n_axis // 2).astype(dtype)
@@ -786,8 +782,8 @@ def _unique_rows(shape, dtype, dim):
 def _sort(regime, dtype):
     cases = {
         "petit": [((7,), -1, False), ((3, 5), 1, True), ((3, 5), 0, False)],
-        "moyen": [((32, 41), -1, False), ((32, 41), -1, True)],
-        "grand": [((4_096, 257), -1, False)],
+        "moyen": [((32, 41), -1, False), ((32, 41), -1, True), ((41, 32), 0, False)],
+        "grand": [((4_096, 257), -1, False), ((257, 4_096), 0, False)],
         "vide": [((0,), -1, False), ((2, 0, 4), 1, False)],
     }[regime]
 
@@ -806,8 +802,8 @@ def _sort(regime, dtype):
 def _topk(regime, dtype):
     cases = {
         "petit": [((7,), 3, -1, True), ((3, 5), 2, 1, False), ((3, 5), 2, 0, True)],
-        "moyen": [((32, 41), 5, -1, True), ((32, 41), 5, -1, False)],
-        "grand": [((4_096, 257), 4, -1, True)],
+        "moyen": [((32, 41), 5, -1, True), ((32, 41), 5, -1, False), ((41, 32), 4, 0, True)],
+        "grand": [((4_096, 257), 4, -1, True), ((257, 4_096), 4, 0, True)],
         "vide": [((2, 0, 4), 0, 1, True), ((0, 5), 2, 1, True)],
     }[regime]
 
@@ -874,12 +870,27 @@ def _bincount(regime, dtype):
 
 
 def _histc(regime, dtype):
+    # Place samples at bin interiors (away from bin edges) so counts are exact (rtol=0, atol=0)
+    # even in float16, and keep bin counts within float16's exact integer range (<= 2048) for float16 grand.
     cases = {
-        "petit": [((16,), 4, -2.0, 2.0), ((3, 5), 5, 0.0, 0.0)],
-        "moyen": [((4_096,), 16, -3.0, 3.0)],
-        "grand": [((1_048_576,), 32, -3.0, 3.0)],
+        "petit": [((16,), 4, -2.0, 2.0), ((3, 5), 4, 0.0, 0.0)],
+        "moyen": [((4_096,), 16, -4.0, 4.0)],
+        "grand": [((1_048_576,), 1024 if dtype == "float16" else 32, -4.0, 4.0)],
         "vide": [((0,), 4, -1.0, 1.0)],
     }[regime]
+
+    def _interior_vals(shape, bins, lo, hi):
+        n = _numel(shape)
+        if n == 0:
+            return _vals(shape, dtype)
+        eff_lo, eff_hi = (-2.0, 2.0) if lo == hi else (lo, hi)
+        width = (eff_hi - eff_lo) / bins
+        bin_ids = values((n,), "int32", 0, bins)
+        centers = eff_lo + (bin_ids.astype(np.float64) + 0.5) * width
+        if lo == hi and n >= 2:
+            centers[0] = eff_lo + 0.5 * width
+            centers[-1] = eff_hi - 0.5 * width
+        return _as_input(centers.astype("float32" if dtype == "bfloat16" else dtype).reshape(shape), dtype)
 
     def _ref(x, bins=100, min=0, max=0):
         a = _raw(x).astype(np.float64).reshape(-1)
@@ -891,8 +902,7 @@ def _histc(regime, dtype):
         counts, _ = np.histogram(a, bins=bins, range=(lo, hi))
         return counts.astype(np.float64)
 
-    rtol, atol = _rtol_atol(dtype, f32=(1e-5, 1.0), f16=(1e-2, 2.0))
-    return [DoorSample((_vals(s, dtype, -2.5, 2.5),), {"bins": b, "min": lo, "max": hi}, _ref, rtol=rtol, atol=atol)
+    return [DoorSample((_interior_vals(s, b, lo, hi),), {"bins": b, "min": lo, "max": hi}, _ref, rtol=0.0, atol=0.0)
             for s, b, lo, hi in cases]
 
 
@@ -1113,8 +1123,8 @@ def _flip(regime, dtype):
 def _movedim(regime, dtype):
     cases = {
         "petit": [((2, 3, 4), 0, 2), ((2, 3, 4), (0, 2), (2, 0))],
-        "moyen": [((4, 17, 19), 2, 0)],
-        "grand": [((64, 128, 129), 0, -1)],
+        "moyen": [((4, 17, 19), 2, 0), ((4, 17, 19), (0, 2), (2, 0))],
+        "grand": [((64, 128, 129), 0, -1), ((64, 128, 129), (0, 2), (2, 0))],
         "vide": [((2, 0, 4), 0, 2)],
     }[regime]
     ref = lambda x, src, dst: np.moveaxis(_raw(x), src, dst).astype(_ref_dtype(dtype))
@@ -1198,7 +1208,7 @@ def _reshape(regime, dtype):
     cases = {
         "petit": [((6,), (2, 3)), ((2, 3, 4), (-1, 4))],
         "moyen": [((32, 41), (41, 32)), ((4, 17, 19), (-1,))],
-        "grand": [((1_024, 1_025), (2_048, -1)) if False else ((1_024, 1_024), (512, 2_048))],
+        "grand": [((1_024, 1_024), (512, 2_048))],
         "vide": [((0,), (0, 4)), ((2, 0, 4), (0, 8))],
     }[regime]
     ref = lambda x, shape: _raw(x).reshape(shape).astype(_ref_dtype(dtype))
@@ -1473,16 +1483,52 @@ def _scatter_add(regime, dtype):
 
 def _scatter_reduce(regime, dtype):
     cases = {
-        "petit": [((3, 5), 1, (3, 6), "sum", True), ((3, 5), 1, (3, 6), "amax", True),
-                  ((3, 5), 1, (3, 6), "amin", True), ((3, 5), 1, (3, 6), "mean", True),
-                  ((3, 5), 1, (3, 6), "prod", True), ((3, 5), 1, (3, 6), "sum", False)],
-        "moyen": [((32, 41), 1, (32, 30), "sum", True), ((32, 41), 1, (32, 30), "amax", True)],
+        "petit": [
+            ((3, 5), 1, (3, 6), m, inc)
+            for m in ("sum", "prod", "mean", "amax", "amin")
+            for inc in (True, False)
+        ],
+        "moyen": [((32, 41), 1, (32, 30), "sum", True), ((32, 41), 1, (32, 30), "amax", False),
+                  ((32, 41), 1, (32, 30), "mean", False), ((32, 41), 1, (32, 30), "prod", False)],
         "grand": [((1_024, 1_025), 1, (1_024, 256), "sum", True)],
         "vide": [((3, 5), 1, (3, 0), "sum", True)],
     }[regime]
+    is_float = dtype in ("float16", "bfloat16", "float32")
     rtol, atol = _rtol_atol(dtype, f32=(2e-5, 1e-5), f16=(5e-3, 5e-3), bf16=(2e-2, 2e-2))
 
     def _ref(x, dim, idx, src, reduce, include_self=True):
+        out_dt = _ref_dtype(dtype)
+        if not is_float:
+            a = _raw(x).astype(np.int64)
+            s = _raw(src).astype(np.int64)
+            if idx.size == 0:
+                return a.astype(out_dt)
+            coords = tuple(idx if i == dim else g for i, g in enumerate(np.indices(idx.shape, dtype=np.int64)))
+            touched = np.zeros(a.shape, dtype=bool)
+            touched[coords] = True
+            if reduce == "sum":
+                out = a.copy() if include_self else np.zeros_like(a)
+                np.add.at(out, coords, s)
+                res = out if include_self else np.where(touched, out, a)
+            elif reduce == "mean":
+                acc = a.copy() if include_self else np.zeros_like(a)
+                cnt = np.ones(a.shape, dtype=np.int64) if include_self else np.zeros(a.shape, dtype=np.int64)
+                np.add.at(acc, coords, s)
+                np.add.at(cnt, coords, 1)
+                res = np.where(cnt > 0, np.floor_divide(acc, np.where(cnt > 0, cnt, 1)), a)
+            elif reduce == "prod":
+                out = a.copy() if include_self else np.ones_like(a)
+                np.multiply.at(out, coords, s)
+                res = out if include_self else np.where(touched, out, a)
+            else:
+                init_val = np.iinfo(np.int64).min if reduce == "amax" else np.iinfo(np.int64).max
+                out = a.copy() if include_self else np.full_like(a, init_val)
+                if reduce == "amax":
+                    np.maximum.at(out, coords, s)
+                else:
+                    np.minimum.at(out, coords, s)
+                res = out if include_self else np.where(touched, out, a)
+            return res.astype(out_dt)
         a = _raw(x).astype(np.float64)
         s = _raw(src).astype(np.float64)
         if idx.size == 0:
@@ -1514,8 +1560,15 @@ def _scatter_reduce(regime, dtype):
 
     samples = []
     for s, d, si, red, inc in cases:
-        idx = values(si, "int64", 0, s[d])
-        lo, hi = (0.5, 1.5) if red == "prod" else (-2.0, 2.0)
+        # Leave at least one unreached position along dim in petit when include_self=False
+        idx_hi = max(1, s[d] - 1) if (regime == "petit" and not inc and s[d] > 1) else s[d]
+        idx = values(si, "int64", 0, idx_hi)
+        if dtype == "uint8":
+            lo, hi = (1, 2) if red == "prod" else (0, 5)
+        elif dtype in ("int32", "int64"):
+            lo, hi = (-2, 3) if red == "prod" else (-5, 5)
+        else:
+            lo, hi = (0.5, 1.5) if red == "prod" else (-2.0, 2.0)
         samples.append(DoorSample((_vals(s, dtype, lo, hi), d, idx, _vals(si, dtype, lo, hi, start=37), red),
                                   {"include_self": inc}, _ref, rtol=rtol, atol=atol))
     return samples
@@ -1825,7 +1878,7 @@ TABLE = (
                     aliases=(("nbxtensor.functional", "scatter"),)),
     DoorInfo.tensor("nbxtensor", "scatter_add", dtypes=_FLOATS, sample_builder=_scatter_add,
                     aliases=(("nbxtensor.functional", "scatter_add"),)),
-    DoorInfo.tensor("nbxtensor", "scatter_reduce", dtypes=_FLOATS, sample_builder=_scatter_reduce,
+    DoorInfo.tensor("nbxtensor", "scatter_reduce", dtypes=_ALL_COMMON, sample_builder=_scatter_reduce,
                     aliases=(("nbxtensor.functional", "scatter_reduce"),)),
     DoorInfo.tensor("nbxtensor", "select_scatter", dtypes=("float32", "float16", "int32"),
                     sample_builder=_select_scatter,

@@ -3205,7 +3205,7 @@ def reshape(self, *shape)
 def expand(self, *shape)
 def permute(self, *dims)
 def transpose(self, dim0: int, dim1: int)
-def movedim(self, src: int, dst: int)
+def movedim(self, src, dst)  # single axis int or sequence of axes
 def narrow(self, dim: int, start: int, length: int)
 def select(self, dim: int, index: int)
 def unsqueeze(self, dim: int)

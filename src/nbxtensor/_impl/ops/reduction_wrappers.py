@@ -997,8 +997,10 @@ def scatter_reduce_wrapper(input, dim: int, index,
                            src, reduce: str,
                            include_self: bool = True) :
     """scatter_reduce: accumulate src into input along dim using reduce mode.
-    Supported modes: sum, amax, amin (Triton atomics; every integer but the 32-bit one, and the amax / amin of a
-    16-bit float, by one owner per output cell, `scatter_by_owner`); prod and mean are refused by name.
+    Supported modes: sum, prod, mean, amax, amin (Triton atomics for 32-bit sum/amax/amin; prod, every integer but
+    32-bit, and 16-bit float amax/amin by one owner per output cell, `scatter_by_owner`; mean divides sum by count in
+    the accumulation dtype: float64 for float64, float32 for float32/float16/bfloat16, int64 floor division for
+    integers and bool).
 
     include_self=False (aten): a position some index reaches is the reduction of the values scattered there alone;
     a position no index reaches keeps `input`'s value. The output starts as a copy of `input`; one scatter writes the
@@ -1009,18 +1011,27 @@ def scatter_reduce_wrapper(input, dim: int, index,
         if index.numel() == 0:
             return input.clone()
         orig_dt = input.nbx_dtype
-        acc_dt = DType.float32 if orig_dt in (DType.float16, DType.bfloat16) else orig_dt
+        is_float = input.is_floating_point()
+        if is_float:
+            acc_dt = DType.float32 if orig_dt in (DType.float16, DType.bfloat16) else orig_dt
+        else:
+            acc_dt = DType.int64
         inp_acc = input if orig_dt == acc_dt else input.to(acc_dt)
         src_acc = src if src.nbx_dtype == acc_dt else src.to(acc_dt)
         sum_out = scatter_reduce_wrapper(inp_acc, dim, index, src_acc, "sum", include_self=include_self)
-        ones_src = _nt.ones(tuple(index.shape), dtype=DType.float32, device=input.device)
-        init_cnt = (_nt.ones(tuple(input.shape), dtype=DType.float32, device=input.device) if include_self
-                    else _nt.zeros(tuple(input.shape), dtype=DType.float32, device=input.device))
+        ones_src = _nt.ones(tuple(index.shape), dtype=acc_dt, device=input.device)
+        init_cnt = (_nt.ones(tuple(input.shape), dtype=acc_dt, device=input.device) if include_self
+                    else _nt.zeros(tuple(input.shape), dtype=acc_dt, device=input.device))
         cnt = scatter_reduce_wrapper(init_cnt, dim, index, ones_src, "sum", include_self=True)
         from nbxtensor._impl.ops.index_wrappers import where_wrapper as _where
-        safe_cnt = _where(_ew.gt(cnt, 0.0), cnt, _nt.ones(tuple(input.shape), dtype=DType.float32, device=input.device))
-        mean_out = _ew.div(sum_out.to(DType.float32), safe_cnt).to(orig_dt)
-        return mean_out if include_self else _where(_ew.gt(cnt, 0.0), mean_out, input)
+        has_cnt = _ew.gt(cnt, 0.0 if is_float else 0)
+        safe_cnt = _where(has_cnt, cnt, _nt.ones(tuple(input.shape), dtype=acc_dt, device=input.device))
+        if is_float:
+            mean_acc = _ew.div(sum_out, safe_cnt)
+        else:
+            mean_acc = _ew.div(sum_out, safe_cnt, rounding_mode="floor")
+        mean_out = mean_acc if orig_dt == acc_dt else mean_acc.to(orig_dt)
+        return mean_out if include_self else _where(has_cnt, mean_out, input)
     if reduce not in _SCATTER_REDUCE_KERNELS and reduce != "prod":
         raise RuntimeError(f"[--triton] scatter_reduce mode '{reduce}' not implemented (sum, prod, mean, amax, amin are)")
     _core.refuse_apart("scatter_reduce", input=input, index=index, src=src)

@@ -203,8 +203,12 @@ from nbxtensor._impl.ops import elementwise_wrappers as _ew
 from nbxtensor._impl.ops import linalg_wrappers as _la
 from nbxtensor._impl.ops import reduction_wrappers as _red
 from nbxtensor._impl.ops import wrappers as _core
-_TRIU_MBS, _TRIU_NBS = 32, 128            # triu / tril 2D (4096 elems/tile: avoids Metal bf16 spill)
-_TRIU_BATCH_BS, _TRIU_MN_BS = 32, 1024    # triu / tril batch
+# Both 2D and batch triu/tril keep 4096 elems/block (32 elems/thread at 4 warps): at 32768 elems/block (256
+# elems/thread), Triton emits identical MSL for half and bfloat (0 non-type diffs), and Apple Metal's AGX compiler
+# miscompiles the >32-elem/thread bfloat register spill across the loop (273664 corrupted elems at 64x512 nw=4,
+# 137344 at nw=8, 0 at 32x128 nw=4).
+_TRIU_MBS, _TRIU_NBS = 32, 128            # triu / tril 2D
+_TRIU_BATCH_BS, _TRIU_MN_BS = 16, 256     # triu / tril batch
 
 
 def grid_sampler_2d_wrapper(inp, grid, interpolation_mode=0,
