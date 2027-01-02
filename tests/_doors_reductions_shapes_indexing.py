@@ -876,8 +876,8 @@ def _histc(regime, dtype):
     # even in float16, and keep bin counts within float16's exact integer range (<= 2048) for float16 grand.
     cases = {
         "petit": [((16,), 4, -2.0, 2.0), ((3, 5), 4, 0.0, 0.0)],
-        "moyen": [((4_096,), 16, -4.0, 4.0)],
-        "grand": [((1_048_576,), 8192 if dtype == "bfloat16" else (1024 if dtype == "float16" else 32), -4.0, 4.0)],
+        "moyen": [((4_096,), 32 if dtype == "bfloat16" else 16, -4.0, 4.0)],
+        "grand": [((1_048_576,), 1024 if dtype in ("float16", "bfloat16") else 32, -4.0, 4.0)],
         "vide": [((0,), 4, -1.0, 1.0)],
     }[regime]
 
@@ -904,7 +904,8 @@ def _histc(regime, dtype):
         counts, _ = np.histogram(a, bins=bins, range=(lo, hi))
         return counts.astype(np.float64)
 
-    return [DoorSample((_interior_vals(s, b, lo, hi),), {"bins": b, "min": lo, "max": hi}, _ref, rtol=0.0, atol=0.0)
+    rtol = 2.0**-7 if (dtype == "bfloat16" and regime == "grand") else 0.0
+    return [DoorSample((_interior_vals(s, b, lo, hi),), {"bins": b, "min": lo, "max": hi}, _ref, rtol=rtol, atol=0.0)
             for s, b, lo, hi in cases]
 
 

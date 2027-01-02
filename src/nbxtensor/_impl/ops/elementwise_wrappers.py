@@ -591,7 +591,8 @@ def _complex_pow(x, exponent):
         set_device(exponent)
         dev = exponent.device
 
-    out_dtype = _core._result_dtype(x, exponent)
+    wide = any(isinstance(t, Tensor) and t._dtype in (DType.float64, DType.complex128) for t in (x, exponent))
+    out_dtype = DType.complex128 if wide else DType.complex64
     part_dtype = DType.float64 if out_dtype == DType.complex128 else DType.float32
 
     if x_is_t and e_is_t:
@@ -648,7 +649,7 @@ def _complex_pow(x, exponent):
             br_b = br.expand(out_shape) if tuple(br.shape) != out_shape else br
             w_zero_b = w_zero.expand(out_shape) if tuple(w_zero.shape) != out_shape else w_zero
             pos_re = gt(br_b, 0)
-            nan_v = _nt.full(out_shape, float("nan"), device=dev, dtype=part_dtype)
+            nan_v = _nt.empty(out_shape, device=dev, dtype=part_dtype).fill_(float("nan"))
             zero_v = _nt.zeros(out_shape, device=dev, dtype=part_dtype)
             one_v = _nt.ones(out_shape, device=dev, dtype=part_dtype)
             out_r = _idx.where_wrapper(z_zero_b, _idx.where_wrapper(pos_re, zero_v, nan_v), out_r)
@@ -657,7 +658,7 @@ def _complex_pow(x, exponent):
             out_i = _idx.where_wrapper(w_zero_b, zero_v, out_i)
         else:
             fill_val = 0.0 if br > 0.0 else float("nan")
-            fill_t = _nt.full(out_shape, fill_val, device=dev, dtype=part_dtype)
+            fill_t = _nt.empty(out_shape, device=dev, dtype=part_dtype).fill_(fill_val)
             out_r = _idx.where_wrapper(z_zero, fill_t, out_r)
             out_i = _idx.where_wrapper(z_zero, fill_t, out_i)
         return complex_wrapper(out_r, out_i)
@@ -666,7 +667,7 @@ def _complex_pow(x, exponent):
     one_v = _nt.ones(out_shape, device=dev, dtype=part_dtype)
     if z_is_zero_scalar:
         pos_re = gt(br, 0)
-        nan_v = _nt.full(out_shape, float("nan"), device=dev, dtype=part_dtype)
+        nan_v = _nt.empty(out_shape, device=dev, dtype=part_dtype).fill_(float("nan"))
         out_r = _idx.where_wrapper(w_zero, one_v, _idx.where_wrapper(pos_re, zero_v, nan_v))
         out_i = _idx.where_wrapper(w_zero, zero_v, _idx.where_wrapper(pos_re, zero_v, nan_v))
         return complex_wrapper(out_r, out_i)
@@ -2063,7 +2064,7 @@ def histc_wrapper(x, bins: int = 100, min=0, max=0):
     x = _core._ensure_cuda(x).contiguous()
     n = x.numel()
     if low == high and n > 0:
-        held = x.numpy()
+        held = x.float().numpy() if x.nbx_dtype == DType.bfloat16 else x.numpy()
         low, high = float(held.min()), float(held.max())
     if low == high:
         low, high = low - 1.0, high + 1.0
