@@ -186,7 +186,6 @@ from nbxtensor._impl.ops.logical_xor import logical_xor_kernel
 from nbxtensor._impl.ops.bitwise_left_shift import bitwise_left_shift_kernel
 from nbxtensor._impl.ops.bitwise_right_shift import bitwise_right_shift_kernel
 from nbxtensor._impl.ops.rand_op import rand_kernel, randn_kernel
-from nbxtensor._impl.ops.clamp_min import clamp_min_forward_kernel
 from nbxtensor._impl.ops.conv_transpose2d import conv_transpose2d_kernel
 from nbxtensor._impl.ops.cummax import scan_part_max_kernel
 from nbxtensor._impl.ops.cummin import scan_part_min_kernel

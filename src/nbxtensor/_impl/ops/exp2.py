@@ -9,7 +9,21 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
-from nbxtensor._impl.ops._common import float_dtype
+from nbxtensor._impl.ops.exp import _exp_reduced
+
+
+@kernel_identity("exp2.single")
+@triton.jit
+def _exp2(x):
+    """2 ** x in fp32, within one unit in the last place: the whole part of `x` is exact, the rest is exp(rest * ln 2)."""
+    over, under = x > 140.0, x < -160.0
+    x = tl.where(over | under, 0.0, x)
+    n = tl.floor(x + 0.5)
+    rest = x - n
+    r = rest * 0.6931471824645996
+    r_low = tl.math.fma(rest, 0.6931471824645996, -r) + rest * -1.904654299957768e-09
+    out = _exp_reduced(r, r_low, n)
+    return tl.where(over, float("inf"), tl.where(under, 0.0, out))
 
 
 @tile_independent
@@ -25,5 +39,8 @@ def exp2_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    out = tl.exp2(x.to(float_dtype(x.dtype)))
+    if x.dtype == tl.float64:
+        out = tl.exp2(x)
+    else:
+        out = _exp2(x.to(tl.float32))
     tl.store(output_ptr + offset, out, mask=mask)

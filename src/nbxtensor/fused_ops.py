@@ -22,8 +22,15 @@ def _require_gpu_same_shape(a: Tensor, b: Tensor, op_name: str) -> None:
         raise ValueError(
             f"ZERO FALLBACK: {op_name} shape mismatch {tuple(int(d) for d in a.shape)} vs {tuple(int(d) for d in b.shape)}"
         )
-    if str(getattr(a, "device", "")).startswith("cpu") or str(getattr(b, "device", "")).startswith("cpu"):
-        raise RuntimeError(f"ZERO FALLBACK: {op_name} requires GPU tensors (CPU tensors are refused)")
+    _refuse_host(a, b)
+
+
+def _refuse_host(*tensors: Tensor) -> None:
+    """A tensor of the host refused by the library's one refusal (`backend.runtime.set_device`), which names it."""
+    from nbxtensor.backend.runtime import set_device
+    for t in tensors:
+        if t.is_cpu:
+            set_device(t)
 
 
 def fused_residual_rms_norm(
@@ -45,8 +52,7 @@ def fused_residual_rms_norm(
             raise ValueError(
                 f"ZERO FALLBACK: fused_residual_rms_norm weight shape {tuple(int(d) for d in weight.shape)} != ({feat_dim},)"
             )
-        if str(getattr(weight, "device", "")).startswith("cpu"):
-            raise RuntimeError("ZERO FALLBACK: fused_residual_rms_norm weight requires a GPU tensor")
+        _refuse_host(weight)
 
     target_out_dt = parse_dtype(out_dtype) if out_dtype is not None else x.nbx_dtype
 

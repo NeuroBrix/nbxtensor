@@ -7,8 +7,8 @@ from triton.language.extra import libdevice
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
-
-LOG10_E = tl.constexpr(0.4342944819032518)     # 1 / ln(10); `tl.math` has no log10
+from nbxtensor._impl.ops._common import real
+from nbxtensor._impl.ops.log import _log_in_base
 
 
 @tile_independent
@@ -26,5 +26,6 @@ def log10_forward_kernel(
     x = tl.load(input_ptr + offset, mask=mask)
     if x.dtype == tl.float64:
         tl.store(output_ptr + offset, libdevice.log10(x), mask=mask)
-    else:
-        tl.store(output_ptr + offset, tl.log(x.to(tl.float32)) * LOG10_E, mask=mask)
+    else:                                                    # `tl.math` has no log10
+        out = _log_in_base(real(x), 0.43432617188, -3.1689971365e-05, 0.30102920532, 7.9034151668e-07)
+        tl.store(output_ptr + offset, out, mask=mask)

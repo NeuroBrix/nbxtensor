@@ -6,7 +6,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
-from nbxtensor._impl.ops._common import float_dtype
+from nbxtensor._impl.ops.exp import _exp
 
 
 @tile_independent
@@ -22,6 +22,10 @@ def sigmoid_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    xf = x.to(float_dtype(x.dtype))
-    out = 1.0 / (1.0 + tl.exp(-xf))
+    if x.dtype == tl.float64:
+        out = 1.0 / (1.0 + tl.exp(-x))
+    else:
+        x = x.to(tl.float32)
+        small = _exp(-tl.abs(x))                                 # under 1 on either side: 1 / (1 + e) or e / (1 + e)
+        out = tl.math.div_rn(tl.where(x < 0.0, small, 1.0), 1.0 + small)
     tl.store(output_ptr + offset, out, mask=mask)

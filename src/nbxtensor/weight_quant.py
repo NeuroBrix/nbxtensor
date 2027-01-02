@@ -249,13 +249,18 @@ def dequantize_weight_2d(qw: QuantizedWeight, *, out_dtype: Optional[DType] = No
 
     if not _is_cpu_tensor(qw.data):
         from nbxtensor._impl.ops.weight_quant import dequantize_weight_gpu, fwht_last_dim_gpu
+        # a rotated weight is turned back in float32 and rounded to `dt` once: the inverse transform sums `group_size`
+        # codes, and a half-precision input would carry their rounding into every element of the group
         out = dequantize_weight_gpu(
-            qw.data, qw.scale, qw.mode, qw.orig_shape, qw.group_size, qw.pretransposed, dt,
+            qw.data, qw.scale, qw.mode, qw.orig_shape, qw.group_size, qw.pretransposed,
+            DType.float32 if qw.hadamard else dt,
         )
         if qw.hadamard:
             out = fwht_last_dim_gpu(out.t().contiguous() if qw.pretransposed else out, group_size=qw.group_size)
             if qw.pretransposed:
                 out = out.t().contiguous()
+            if dt != DType.float32:
+                out = out.to(dt)
         return out
 
     if dt not in (DType.float16, DType.float32):
@@ -366,7 +371,11 @@ def quantized_matmul(a: Tensor, b: QuantizedWeight | Tensor) -> Tensor:
 
 
 def quantized_addmm(bias: Tensor, a: Tensor, b: QuantizedWeight | Tensor) -> Tensor:
-    """Compute `bias + a @ b` where `b` may be a `QuantizedWeight`."""
+    """Compute `bias + a @ b`, `b` read as `quantized_matmul` reads it: a dense `[K, N]` Tensor, or a `QuantizedWeight`
+    (pretransposed or `[N, K]`)."""
+    if not isinstance(b, QuantizedWeight):
+        _require_same_device_family(a, bias, "bias")
+        return quantized_matmul(a, b) + bias
     return quantized_linear(a, b, bias=bias)
 
 

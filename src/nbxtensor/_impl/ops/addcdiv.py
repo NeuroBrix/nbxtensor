@@ -15,6 +15,8 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import real
+from nbxtensor._impl.ops.div import _quotient
 
 
 @synthetic(flat("n_elements"))
@@ -38,5 +40,5 @@ def addcdiv_forward_kernel(
     t1 = tl.load(tensor1_ptr + offset, mask=mask)
     t2 = tl.load(tensor2_ptr + offset, mask=mask)
 
-    result = x + value * (t1 / t2)
+    result = real(x) + value * _quotient(t1, t2)
     tl.store(output_ptr + offset, result, mask=mask)
