@@ -130,9 +130,16 @@ def test_a_matmul_of_a_vector_and_a_stack_is_keyed_as_the_matrix_it_stands_for(m
     from nbxtensor._impl.ops.baddbmm_op import baddbmm_kernel as K_
     seen = _capture(monkeypatch, K_)
     a, b = _t(a_shape, dt), _t(b_shape, dt)
+    want = LK.matmul_launches(a_shape, b_shape, dt, dt, *_flags())
+    if LK.matrix_unit_takes(dt, dt, a_shape[-2] if len(a_shape) > 1 else 1):
+        # a card's matrix unit takes the stack (70 rows on a V100): no key, and no launch of the keyed kernel
+        got = _nbx.matmul(a, b).numpy().astype(np.float64)
+        exact = np.matmul(a.numpy().astype(np.float64), b.numpy().astype(np.float64))
+        assert want == [] and seen == [] and got.shape == exact.shape
+        assert np.abs(got - exact).max() <= 1e-3 * np.abs(exact).max()
+        return
     with pytest.raises(_Launched):
         _nbx.matmul(a, b)
-    want = LK.matmul_launches(a_shape, b_shape, dt, dt, *_flags())
     assert seen == [want[0][1]], (seen, want)
 
 

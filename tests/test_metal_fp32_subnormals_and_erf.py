@@ -298,24 +298,30 @@ def test_a_gate_below_the_normal_numbers_is_not_read_as_zero():
 
 
 def _eye_product(door, x):
-    """`door` on x and the identity: the product is x itself, so the answer is the epilogue's alone."""
+    """`door` on x and the identity, without then with the gelu. The product is x to the rounding of a product: a V100
+    carries an fp32 operand in two fp16 halves, and one float32 of x is two hundred of the gelu at -13."""
     table = x[:x.size // 64 * 64].reshape(-1, 64)
     eye = np.eye(64, dtype=np.float32)
     if door == "mm":
-        return table, nt.mm_epilogue(_card(table), _card(eye), epilogue="gelu")
-    if door == "addmm":
-        return table, nt.addmm_epilogue(_card(np.zeros_like(table)), _card(table), _card(eye), epilogue="gelu")
-    three = table[:table.shape[0] // 4 * 4].reshape(4, -1, 64)
-    return three, nt.bmm_epilogue(_card(three), _card(np.stack([eye] * 4)), epilogue="gelu")
+        operands = table, eye
+    elif door == "addmm":
+        operands = np.zeros_like(table), table, eye
+    else:
+        table = table[:table.shape[0] // 4 * 4].reshape(4, -1, 64)
+        operands = table, np.stack([eye] * 4)
+    operands = [_card(o) for o in operands]
+    product = getattr(nt, door)(*operands).numpy()
+    bound = np.abs(table).max(-1, keepdims=True).astype(np.float64) * 2.0 ** -21
+    assert (np.abs(product.astype(np.float64) - table) <= bound).all()
+    return product, getattr(nt, f"{door}_epilogue")(*operands, epilogue="gelu").numpy()
 
 
 @pytest.mark.parametrize("door", ["mm", "addmm", "bmm"])
 @pytest.mark.parametrize("name", GELU_RANGES)
 def test_a_gelu_epilogue_is_within_two_steps(name, door):
-    x = _gelu_inputs(name, 64 * 256)
-    source, ours = _eye_product(door, x)
-    source = source.reshape(-1)
-    _within(ours.numpy().reshape(-1), _gelu(source), 2, source, f"{door}_epilogue")
+    product, ours = _eye_product(door, _gelu_inputs(name, 64 * 256))
+    product = product.reshape(-1)
+    _within(ours.reshape(-1), _gelu(product), 2, product, f"{door}_epilogue")
 
 
 def test_gelu_of_the_named_values():
