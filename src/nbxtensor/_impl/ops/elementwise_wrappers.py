@@ -441,7 +441,7 @@ def prelu_kernel_wrapper(x, weight) :
 
 
 def elu(x, alpha: float = 1.0, scale: float = 1.0, input_scale: float = 1.0, out=None) :
-    """aten::elu: x where positive, alpha * (exp(x) - 1) elsewhere. The kernel computes `scale` and `input_scale` at 1;
+    """x where positive, alpha * (exp(x) - 1) elsewhere. The kernel computes `scale` and `input_scale` at 1;
     another value is refused by name."""
     for name, given in (("scale", scale), ("input_scale", input_scale)):
         if given != 1:
@@ -561,16 +561,134 @@ def reciprocal(x) :
     return _flat_unary(_promote_int_unary(x), reciprocal_forward_kernel)
 
 
+def _complex_pow(x, exponent):
+    """Complex power x ** exponent when either operand is complex (complex64 or complex128).
+
+    Computed in the result's component width (float32 for complex64, float64 for complex128):
+      z ** w = exp(c * ln|z| - d * arg(z)) * (cos(d * ln|z| + c * arg(z)) + i * sin(d * ln|z| + c * arg(z)))
+    Special cases match IEEE / NumPy complex128:
+      - z ** 0 = 1 + 0j for any z
+      - 0 ** w = 0 + 0j when Re(w) > 0, and nan + nanj when Re(w) <= 0 and w != 0.
+    """
+    from nbxtensor.shape import broadcast_shapes
+
+    x_is_t = isinstance(x, Tensor)
+    e_is_t = isinstance(exponent, Tensor)
+    if not x_is_t and not e_is_t:
+        return complex(x) ** complex(exponent)
+    if x_is_t and e_is_t:
+        if exponent.ndim == 0 and exponent._device == "cpu" and x._device != "cpu":
+            return _complex_pow(x, exponent.item())
+        if x.ndim == 0 and x._device == "cpu" and exponent._device != "cpu":
+            return _complex_pow(x.item(), exponent)
+        _core.refuse_apart("pow", input=x, exponent=exponent)
+        dev = x.device
+    elif x_is_t:
+        set_device(x)
+        dev = x.device
+    else:
+        set_device(exponent)
+        dev = exponent.device
+
+    wide = any(isinstance(t, Tensor) and t._dtype in (DType.float64, DType.complex128) for t in (x, exponent))
+    out_dtype = DType.complex128 if wide else DType.complex64
+    part_dtype = DType.float64 if out_dtype == DType.complex128 else DType.float32
+
+    if x_is_t and e_is_t:
+        out_shape = broadcast_shapes(tuple(x.shape), tuple(exponent.shape))
+    elif x_is_t:
+        out_shape = tuple(x.shape)
+    else:
+        out_shape = tuple(exponent.shape)
+
+    if 0 in out_shape:
+        return _nt.empty(out_shape, device=dev, dtype=out_dtype)
+
+    if x_is_t:
+        x_c = x.to(out_dtype) if x.is_complex() else None
+        ar = x_c.real if x_c is not None else x.to(part_dtype)
+        ai = x_c.imag if x_c is not None else _nt.zeros_like(ar)
+        r = abs_wrapper(x_c) if x_c is not None else abs_wrapper(ar)
+        theta = angle_wrapper(x_c) if x_c is not None else angle_wrapper(ar)
+        z_zero = logical_and_wrapper(eq(ar, 0), eq(ai, 0))
+    else:
+        zc = complex(x)
+        r_val = abs(zc)
+        z_is_zero_scalar = (r_val == 0.0)
+        theta_val = math.atan2(zc.imag, zc.real)
+        log_r_val = math.log(r_val) if not z_is_zero_scalar else 0.0
+
+    if e_is_t:
+        e_c = exponent.to(out_dtype) if exponent.is_complex() else None
+        br = e_c.real if e_c is not None else exponent.to(part_dtype)
+        bi = e_c.imag if e_c is not None else _nt.zeros_like(br)
+        w_zero = logical_and_wrapper(eq(br, 0), eq(bi, 0))
+    else:
+        wc = complex(exponent)
+        br, bi = wc.real, wc.imag
+        if br == 0.0 and bi == 0.0:
+            return complex_wrapper(
+                _nt.ones(out_shape, device=dev, dtype=part_dtype),
+                _nt.zeros(out_shape, device=dev, dtype=part_dtype),
+            )
+
+    if x_is_t:
+        log_r = log_wrapper(r)
+        if e_is_t:
+            re_exp = sub(mul(br, log_r), mul(bi, theta))
+            im_exp = add(mul(bi, log_r), mul(br, theta))
+        else:
+            re_exp = sub(mul(log_r, br), mul(theta, bi)) if bi != 0.0 else mul(log_r, br)
+            im_exp = add(mul(log_r, bi), mul(theta, br)) if bi != 0.0 else mul(theta, br)
+        mag = exp(re_exp)
+        out_r = mul(mag, cos(im_exp))
+        out_i = mul(mag, sin(im_exp))
+        if e_is_t:
+            z_zero_b = z_zero.expand(out_shape) if tuple(z_zero.shape) != out_shape else z_zero
+            br_b = br.expand(out_shape) if tuple(br.shape) != out_shape else br
+            w_zero_b = w_zero.expand(out_shape) if tuple(w_zero.shape) != out_shape else w_zero
+            pos_re = gt(br_b, 0)
+            nan_v = _nt.empty(out_shape, device=dev, dtype=part_dtype).fill_(float("nan"))
+            zero_v = _nt.zeros(out_shape, device=dev, dtype=part_dtype)
+            one_v = _nt.ones(out_shape, device=dev, dtype=part_dtype)
+            out_r = _idx.where_wrapper(z_zero_b, _idx.where_wrapper(pos_re, zero_v, nan_v), out_r)
+            out_i = _idx.where_wrapper(z_zero_b, _idx.where_wrapper(pos_re, zero_v, nan_v), out_i)
+            out_r = _idx.where_wrapper(w_zero_b, one_v, out_r)
+            out_i = _idx.where_wrapper(w_zero_b, zero_v, out_i)
+        else:
+            fill_val = 0.0 if br > 0.0 else float("nan")
+            fill_t = _nt.empty(out_shape, device=dev, dtype=part_dtype).fill_(fill_val)
+            out_r = _idx.where_wrapper(z_zero, fill_t, out_r)
+            out_i = _idx.where_wrapper(z_zero, fill_t, out_i)
+        return complex_wrapper(out_r, out_i)
+
+    zero_v = _nt.zeros(out_shape, device=dev, dtype=part_dtype)
+    one_v = _nt.ones(out_shape, device=dev, dtype=part_dtype)
+    if z_is_zero_scalar:
+        pos_re = gt(br, 0)
+        nan_v = _nt.empty(out_shape, device=dev, dtype=part_dtype).fill_(float("nan"))
+        out_r = _idx.where_wrapper(w_zero, one_v, _idx.where_wrapper(pos_re, zero_v, nan_v))
+        out_i = _idx.where_wrapper(w_zero, zero_v, _idx.where_wrapper(pos_re, zero_v, nan_v))
+        return complex_wrapper(out_r, out_i)
+    re_exp = sub(mul(br, log_r_val), mul(bi, theta_val))
+    im_exp = add(mul(bi, log_r_val), mul(br, theta_val))
+    mag = exp(re_exp)
+    out_r = _idx.where_wrapper(w_zero, one_v, mul(mag, cos(im_exp)))
+    out_i = _idx.where_wrapper(w_zero, zero_v, mul(mag, sin(im_exp)))
+    return complex_wrapper(out_r, out_i)
+
+
 def pow_wrapper(x, exponent) :
-    # aten::pow has four forms - the base and/or exponent may be a scalar:
-    #   tensor ** scalar  → fused kernel (fast path)
-    #   scalar ** tensor  → e.g. 10000.0 ** (arange/dim), the sinusoidal/RoPE
-    #                       frequency base (Flex DiT)
-    #   tensor ** tensor  → both read element by element
-    #   scalar ** scalar  → constant
+    # pow has four forms - the base and/or exponent may be a scalar:
+    #   tensor ** scalar  -> fused kernel (fast path)
+    #   scalar ** tensor  -> e.g. 10000.0 ** (arange/dim), the sinusoidal/RoPE
+    #                        frequency base
+    #   tensor ** tensor  -> both read element by element
+    #   scalar ** scalar  -> constant
     # A whole result is computed in the integers, whichever operand is the scalar.
-    # All non-fast cases route through exp/mul/log (R33-pure, no torch).
-    _core._refuse_complex("pow", x, exponent)
+    # Complex operands route through _complex_pow (complex64 / complex128).
+    if _core._is_complex(x, exponent):
+        return _complex_pow(x, exponent)
     x_is_t = isinstance(x, Tensor)
     e_is_t = isinstance(exponent, Tensor)
     if x_is_t and e_is_t:
@@ -1945,7 +2063,7 @@ def histc_wrapper(x, bins: int = 100, min=0, max=0):
     x = _core._ensure_cuda(x).contiguous()
     n = x.numel()
     if low == high and n > 0:
-        held = x.numpy()
+        held = x.float().numpy() if x.nbx_dtype == DType.bfloat16 else x.numpy()
         low, high = float(held.min()), float(held.max())
     if low == high:
         low, high = low - 1.0, high + 1.0
@@ -1986,7 +2104,7 @@ def sort_wrapper(x, dim: int = -1,
     if x.numel() == 0:
         return x.clone(), _nt.empty(x.shape, device=x.device, dtype=DType.int64)
     if dim != x.ndim - 1:
-        vals, idxs = sort_wrapper(x.movedim(dim, -1).contiguous(), -1, descending=descending)
+        vals, idxs = sort_wrapper(x.movedim(dim, -1).contiguous(), -1, descending=descending, stable=stable)
         return vals.movedim(-1, dim).contiguous(), idxs.movedim(-1, dim).contiguous()
 
     n = x.shape[dim]
@@ -2173,7 +2291,7 @@ def topk_wrapper(x, k: int, dim: int = -1,
     if dim < 0:
         dim = dim + x.ndim
     if dim != x.ndim - 1:
-        vals, idxs = topk_wrapper(x.movedim(dim, -1).contiguous(), k, -1, largest=largest)
+        vals, idxs = topk_wrapper(x.movedim(dim, -1).contiguous(), k, -1, largest=largest, sorted=sorted)
         return vals.movedim(-1, dim).contiguous(), idxs.movedim(-1, dim).contiguous()
 
     topk_n = x.shape[dim]

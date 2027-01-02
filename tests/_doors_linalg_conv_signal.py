@@ -377,11 +377,19 @@ def _convolutions(rank, transposed=False):
             tail, window = (4,) * rank if rank < 3 else (2,) * rank, (2,) * rank
             x = _operand((1, 2, *tail), dtype)
             right = _operand((2, 3, *window) if transposed else (3, 2, *window), dtype)
+            bad_group_w = _operand((3, 2, *window) if transposed else (3, 1, *window), dtype)
+            bad_group_x = _operand((1, 3, *tail), dtype) if transposed else x
             samples += [
                 _refusal((x, _operand((1, 3, *window), dtype)), {}, ValueError, "does not fit a weight"),
+                _refusal((bad_group_x, bad_group_w), {"groups": 2}, ValueError, "does not fit a weight"),
                 _refusal((x, right, _operand((2,), dtype)), {}, ValueError, "for 3 output channels"),
                 _refusal((x, right), {"padding": 4} if transposed else {"dilation": 5}, ExtentImpossible,
                          "produces no output")]
+            if rank == 3 and not transposed:
+                samples += [
+                    _refusal((x, right), {"dilation": (1, 5, 1)}, ExtentImpossible, "produces no output"),
+                    _refusal((x, right), {"dilation": (1, 1, 5)}, ExtentImpossible, "produces no output"),
+                ]
         return samples
     return build
 

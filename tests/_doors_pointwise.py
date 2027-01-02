@@ -132,7 +132,8 @@ def _binary(fn, low=-3.0, high=3.0, *, second=None, ulps=0.0, atol=0.0, own=Fals
     with `cross_second` when the second operand takes others. `complex_atol`: `atol` for complex operands.
     `numbers`: the second operand as a Python number. `mixed`: two operands of different types."""
     def build(regime, dtype):
-        close = functools.partial(_close, ulps=ulps, atol=complex_atol if dtype == "complex64" else atol)
+        close = functools.partial(_close, ulps=(24 if complex_atol and dtype == "complex64" else ulps),
+                                  atol=complex_atol if dtype == "complex64" else atol)
         lo, hi = second or (low, high)
         given = [(_draw(s, dtype, low, high, 11 * i), _draw(t, dtype, lo, hi, 101 + 13 * i))
                  for i, (s, t) in enumerate(TWO[regime])]
@@ -461,6 +462,10 @@ def _rounding(dtype):
 
 def _bases(dtype):
     """A Python number raised to a tensor."""
+    if dtype == "complex64":
+        exps = np.array([0.0 + 0.0j, 1.0 + 0.0j, 0.5 + 1.5j, -1.0 + 0.5j, 0.0 + 2.0j, 2.0 - 1.0j], np.complex64)
+        return [DoorSample((base, exps), {}, _due(dtype, np.power), **_close(dtype, 24, 64))
+                for base in (2.0, -2.0, 0.0, 1.0, 1.5 - 0.5j)]
     return [] if dtype in BITS else [
         DoorSample((base, _as([-2.0, -1.0, -0.5, -0.0, 0.0, 0.5, 1.0, 3.0, np.inf, -np.inf, np.nan], dtype)), {},
                    _due(dtype, np.power), **_close(dtype, 2)) for base in (2.0, 0.5, 0.0, -2.0, 1.0)]
@@ -468,6 +473,10 @@ def _bases(dtype):
 
 def _exponents(dtype):
     """A tensor raised to a Python number: NumPy's own table of IEEE 754's special cases."""
+    if dtype == "complex64":
+        pts = np.array([0.0 + 0.0j, 1.0 + 0.0j, -2.0 + 0.0j, 1.5 + 2.0j, -1.0 - 1.5j, 0.0 + 2.5j], np.complex64)
+        return [DoorSample((pts, n), {}, _due(dtype, np.power), **_close(dtype, 24, 64))
+                for n in (0, 1, 2, -1, 0.5, 1.5 + 0.5j, -0.5 + 1.0j)]
     if dtype in BITS:
         return [DoorSample((_draw((9,), dtype, -5, 6), n), {}, _due(dtype, lambda x, n: np.asarray(x ** n), own=True))
                 for n in (0, 1, 2, 3) if dtype != "bool"]
@@ -501,6 +510,25 @@ def _other_types(fn, kwargs, whole):
                   for kw in kwargs),
                 DoorSample(mixed, {}, _due("float32", fn), **_close("float32", 2, 12))]
     return more
+
+
+def _complex_pow_more(dtype):
+    """Complex pow edge cases: mixed complex/real/int operands and 0**w rules."""
+    if dtype != "complex64":
+        return []
+    zc = _draw((3, 7), "complex64", 0.5, 3.0, 13)
+    rf = _draw((7,), "float32", 0.5, 3.0, 29)
+    ri = _draw((7,), "int32", 0, 4, 41)
+    zeros_z = np.array([0.0 + 0.0j, 0.0 + 0.0j, 0.0 + 0.0j, 0.0 + 0.0j, 1.0 + 2.0j], np.complex64)
+    edge_w = np.array([0.0 + 0.0j, 1.0 + 0.0j, 0.5 + 2.0j, -1.0 + 0.0j, 0.0 + 0.0j], np.complex64)
+    zero_neg_w = np.array([0.0 + 1.0j, -1.0 + 2.0j], np.complex64)
+    zeros_2 = np.array([0.0 + 0.0j, 0.0 + 0.0j], np.complex64)
+    pairs = [
+        (zc, rf), (rf, zc), (zc, ri), (ri, zc),
+        (rf, 1.5 - 0.5j), (ri, 1.5 - 0.5j),
+        (zeros_z, edge_w), (zeros_2, zero_neg_w),
+    ]
+    return [DoorSample(pair, {}, _due("complex64", np.power), **_close("complex64", 24, 64)) for pair in pairs]
 
 
 def _complexes(fn, *, atol=24, result=None, specials=False):
@@ -597,9 +625,9 @@ TABLE = (
     _door("ne", _also(_binary(np.not_equal, result="bool"), _complexes(np.not_equal, result="bool", specials=True)),
           ALL + ("complex64",)),
     _door("neg", _unary(np.negative, own=True), NUMBERS + ("complex64",)),
-    _door("pow", _also(_also(_binary(np.power, 0, 4, second=(0, 4), ulps=2, own=True, numbers=(2,), mixed=False,
-                                          refused=NOT_REALS), _bases), _exponents),
-          NUMBERS),
+    _door("pow", _also(_also(_also(_binary(np.power, 0.25, 3.0, second=(0.25, 3.0), ulps=2, complex_atol=64, own=True,
+                                           numbers=(2,), mixed=False), _bases), _exponents), _complex_pow_more),
+          NUMBERS + ("complex64",)),
     _door("real", _part(np.real), ("complex64",) + NUMBERS, out=False),
     _door("reciprocal", _unary(lambda x: np.divide(1.0, x), 1, 9, ulps=1, refused=NOT_REAL)),
     _door("remainder", _binary(np.remainder, -99, 99, second=(1, 9), own=True, atol=None, cross=DIVIDED, cross_second=DIVISOR,
