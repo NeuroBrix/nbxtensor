@@ -219,6 +219,8 @@ def _triton_fft_rows(x_real, x_imag, inverse: bool) -> tuple:
     assert N > 0 and (N & (N - 1)) == 0, f"FFT size must be power of 2, got {N}"
     orig_shape = x_real.shape
     rows = x_real.numel() // N
+    if rows == 0:                                          # no row: no launch
+        return _nt.empty_like(x_real), _nt.empty_like(x_imag)
     xr = x_real.reshape(rows, N).contiguous()
     xi = x_imag.reshape(rows, N).contiguous()
     out_real = _nt.empty_like(xr)
@@ -409,7 +411,7 @@ def fft_c2r_wrapper(x, dim=-1, normalization=2, last_dim_size: int = None) :
 
 
 def _resized(x, dim, length):
-    """`x` cut or padded with zeros at its end to `length` along `dim`, as torch.fft does with `n`."""
+    """`x` cut or padded with zeros at its end to `length` along `dim`."""
     have = x.shape[dim]
     if length < have:
         return x.narrow(dim, 0, length).contiguous()
@@ -421,10 +423,10 @@ def _resized(x, dim, length):
 
 
 def _norm_mode(op, norm, forward):
-    """ATen's normalization of torch.fft's `norm` word, in the direction of the transform."""
+    """The normalization code of a transform's `norm` word, in the direction of the transform."""
     modes = {None: 0 if forward else 2, "backward": 0 if forward else 2, "ortho": 1, "forward": 2 if forward else 0}
     if norm not in modes:
-        raise ValueError(f"ZERO FALLBACK: {op}: norm={norm!r}; torch.fft's are None, 'backward', 'ortho', 'forward'")
+        raise ValueError(f"ZERO FALLBACK: {op}: norm={norm!r}; the words are None, 'backward', 'ortho', 'forward'")
     return modes[norm]
 
 
@@ -465,7 +467,7 @@ def _centred_stft(x, n_fft, hop_length=None, win_length=None, window=None, cente
     if center:
         half = int(n_fft) // 2
         lead = x if x.ndim > 1 else x.unsqueeze(0)
-        padded = _shp.pad_wrapper(lead.contiguous().view(-1, 1, x.shape[-1]), [half, half], pad_mode)
+        padded = _shp.pad_wrapper(lead.contiguous().view(lead.numel() // max(x.shape[-1], 1), 1, x.shape[-1]), [half, half], pad_mode)
         x = padded.view(*x.shape[:-1], padded.shape[-1])
     return stft_wrapper(x, n_fft, hop_length, win_length, window, normalized, onesided, return_complex, align_to_window)
 
@@ -489,7 +491,7 @@ def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     explicit pad op, `nbxtensor.stft(center=True)`). `normalized` divides by sqrt(n_fft).
     A real-pair answer (`return_complex=False`) and `align_to_window=True` are refused by name.
 
-    Mirrors torch.stft: real input → onesided complex spectrogram. Used by the
+    Real input → onesided complex spectrogram. Used by the
     chatterbox/CosyVoice s3gen vocoder (n_fft=16, hop=4)."""
     if isinstance(n_fft, (list, tuple)):
         n_fft = n_fft[0]
@@ -507,7 +509,9 @@ def stft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
         x = x.unsqueeze(0)                                 # [1, signal]
 
     frames = x.unfold(-1, n_fft, hop_length).contiguous()     # [..., num_frames, n_fft]
-    window = _frame_window(window, win_length, n_fft, x)
+    if frames.nbx_dtype in (DType.float16, DType.bfloat16):   # the transform computes at float32: so does the window
+        frames = frames.to(DType.float32)
+    window = _frame_window(window, win_length, n_fft, frames)
     if window is not None:
         frames = _ew.mul(frames, window)
     if normalized:
@@ -557,7 +561,7 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     sig_len = (n_frames - 1) * hop_length + n_fft
     # overlap-add the windowed frames back into the signal
     signal = _cnv.unfold_backward_wrapper(frames, [batch, sig_len], 1, n_fft, hop_length)
-    # window-energy envelope (sum of squared windows at each position) - torch.istft
+    # window-energy envelope (sum of squared windows at each position), as the overlap-add inverse
     # divides by this so overlapping windows reconstruct unit gain.
     if window is not None:
         win_sq = _ew.mul(window, window)
@@ -570,15 +574,12 @@ def istft_wrapper(x, n_fft, hop_length=None, win_length=None, window=None,
     win_env = _cnv.unfold_backward_wrapper(win_sq_frames, [batch, sig_len], 1, n_fft, hop_length)
     signal = _ew.div(signal, _ew.clamp(win_env, 1e-11, None))
 
-    if center:
-        pad = n_fft // 2
-        signal = signal.narrow(-1, pad, sig_len - 2 * pad)
-    if length is not None:
-        cur = signal.shape[-1]
-        if length <= cur:
-            signal = signal.narrow(-1, 0, length)
-        else:
-            signal = _shp.constant_pad_nd_wrapper(signal, [0, length - cur], 0.0)
+    start = n_fft // 2 if center else 0
+    # a `length` past the centred signal reads on in the last frame's second half, then zeros
+    kept = sig_len - 2 * start if length is None else min(length, sig_len - start)
+    signal = signal.narrow(-1, start, kept)
+    if length is not None and length > kept:
+        signal = _shp.constant_pad_nd_wrapper(signal, [0, length - kept], 0.0)
     if squeezed:
         signal = signal.squeeze(0)
     return signal

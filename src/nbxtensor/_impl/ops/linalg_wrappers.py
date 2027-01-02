@@ -1023,10 +1023,17 @@ def matmul_wrapper(a, b, contract_half: bool = False):
     - 2D × 2D → mm
     - 3D × 3D → bmm
     - 2D × 1D → mv
+    - 1D × 1D → dot; a vector on the left is one row, on the right one column, and that axis leaves the result
     - ND × 2D → reshape to batched mm
     - ND × ND, 2D × ND, 3D × 3D of unequal batches → the leading dims broadcast, then folded into bmm's batch
     """
     _core.refuse_apart("matmul", input=a, other=b)
+    if a.ndim == 1 and b.ndim == 1:
+        return dot_wrapper(a, b)
+    if a.ndim == 1 and b.ndim > 1:
+        return matmul_wrapper(a.unsqueeze(0), b, contract_half=contract_half).squeeze(-2)
+    if b.ndim == 1 and a.ndim > 2:
+        return matmul_wrapper(a, b.unsqueeze(1), contract_half=contract_half).squeeze(-1)
     route = _lk.matmul_route(a.ndim, b.ndim)      # the route the derived census keys with
     if route == "mm":
         return mm(a, b, contract_half=contract_half)
@@ -1457,6 +1464,8 @@ def baddbmm_wrapper(
     _refuse_another_bias("baddbmm", input.shape, (B, M, N))
     _core.refuse_apart("baddbmm", input=input, batch1=batch1, batch2=batch2)
     input, batch1, batch2 = _in_out_dtype("baddbmm", out_dtype, input, batch1, batch2)
+    if beta == 0:                                      # a bias weighted by nothing is not read: its NaN stays out
+        input = _nt.zeros((1, 1, 1), device=batch1.device, dtype=input.nbx_dtype)
     if _lk.empty_product(M, N, K):                     # no launch, the key formers agree
         return _bias_alone(input, beta, (B, M, N), batch1.nbx_dtype)
     batch1, batch2 = _product_operand(batch1), _product_operand(batch2)
@@ -1516,6 +1525,8 @@ def addmv_wrapper(
     N, M = mat.shape
     _refuse_another_bias("addmv", input.shape, (N,))
     _core.refuse_apart("addmv", input=input, mat=mat, vec=vec)
+    if beta == 0:                                      # a bias weighted by nothing is not read: its NaN stays out
+        input = _nt.zeros((1,), device=mat.device, dtype=input.nbx_dtype)
     if _lk.empty_product(1, N, M):                     # no launch, the key formers agree
         return _bias_alone(input, beta, (N,), _matmul_out_dtype(mat, contract_half=contract_half))
     if tuple(input.shape) != (N,):
