@@ -6,7 +6,7 @@ import triton.language as tl
 
 from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa: F401  (ops/ew_tile.py)
 from nbxtensor._impl.kernel_identity import kernel_identity
-from nbxtensor._impl.ops._common import float_dtype
+from nbxtensor._impl.ops._common import real
 
 
 @tile_independent
@@ -22,4 +22,8 @@ def reciprocal_forward_kernel(
     mask = offset < n_elements
 
     x = tl.load(input_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, 1.0 / x.to(float_dtype(x.dtype)), mask=mask)
+    if x.dtype == tl.float64:
+        out = 1.0 / x
+    else:
+        out = tl.math.div_rn(1.0, real(x))
+    tl.store(output_ptr + offset, out, mask=mask)

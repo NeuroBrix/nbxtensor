@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import nbxtensor.tensor as _nt
+import functools
 import os
 from collections import OrderedDict
 import numpy as np
@@ -16,7 +17,7 @@ from nbxtensor.backend.launch_grid import block_within
 from nbxtensor.backend.runtime import set_device
 from nbxtensor.shape import MAX_NDIM as _NBX_MAX_NDIM, broadcast_shapes, is_one_run, max_linear_offset
 from nbxtensor.dtype.itemsize import canonical_name, kind
-from nbxtensor.dtype.promotion import binary_result, float_math_input
+from nbxtensor.dtype.promotion import binary_result, float_math_input, zero_dim_result
 from nbxtensor.dtype.nbx_dtype import parse_dtype
 from nbxtensor.backend.capabilities import fa_min_tile as _fa_min_tile
 from nbxtensor.backend.capabilities import reduce_tile_max as _reduce_tile_max
@@ -48,7 +49,7 @@ from nbxtensor._impl.ops.sin import sin_forward_kernel
 from nbxtensor._impl.ops.cos import cos_forward_kernel
 from nbxtensor._impl.ops.rsqrt import rsqrt_forward_kernel
 from nbxtensor._impl.ops.sqrt import sqrt_forward_kernel
-from nbxtensor._impl.ops.abs import abs_forward_kernel
+from nbxtensor._impl.ops.abs import abs_complex_kernel, abs_forward_kernel
 from nbxtensor._impl.ops.log import log_forward_kernel
 from nbxtensor._impl.ops.log10 import log10_forward_kernel
 from nbxtensor._impl.ops.log2 import log2_forward_kernel
@@ -191,7 +192,6 @@ from nbxtensor._impl.ops.logical_xor import logical_xor_kernel
 from nbxtensor._impl.ops.bitwise_left_shift import bitwise_left_shift_kernel
 from nbxtensor._impl.ops.bitwise_right_shift import bitwise_right_shift_kernel
 from nbxtensor._impl.ops.rand_op import rand_kernel, randn_kernel
-from nbxtensor._impl.ops.clamp_min import clamp_min_forward_kernel
 from nbxtensor._impl.ops.conv_transpose2d import conv_transpose2d_kernel
 from nbxtensor._impl.ops.cummax import scan_part_max_kernel
 from nbxtensor._impl.ops.cummin import scan_part_min_kernel
@@ -297,6 +297,7 @@ def _flat_unary(x, kernel, out=None, *constants, **static):
     keep a dense layout; a contiguous copy of it first cost one input-sized buffer the graph never priced
     (mochi-1-preview's VAE: a 3 GB silu input, 2026-10-28). `out` (a caller that proved the input dies here) keeps the
     contiguous path. `constants` and `static`: what the kernel reads after the count, and its own compile-time words."""
+    _core._refuse_complex("an operation over the reals", x)
     if out is None and not x.is_contiguous():
         span = _dense_span(x)
         if span is not None:
@@ -479,6 +480,8 @@ def selu_wrapper(x) :
 # ===========================================================================
 
 def neg(x) :
+    if x.is_complex():
+        return neg(x.view_as_real()).view_as_complex()
     return _flat_unary(x, neg_forward_kernel)
 
 
@@ -509,6 +512,9 @@ def _promote_int_unary(x):
     the Kokoro AdainResBlk1d residual `(h + sc) * rsqrt(2)` to all-zeros (the
     rsqrt(2) constant was built as an int64 scalar; torch auto-promotes it).
     No-op for tensors already in a floating dtype."""
+    if isinstance(x, Tensor) and x.is_complex():
+        raise TypeError(f"a tensor of real numbers is due, got {_dtype_named(x)}: this operation has no complex kernel, "
+                        "and would read the two parts as two elements")
     want = float_math_input(canonical_name(x.nbx_dtype)) if hasattr(x, "nbx_dtype") else None
     if want is not None and want != canonical_name(x.nbx_dtype):
         return x.to(parse_dtype(want))
@@ -530,11 +536,13 @@ def abs_wrapper(x) :
         # keeps the complex dtype AND the kernel runs over x.numel() interleaved
         # [re,im] floats (|interleaved float|, not the magnitude) - half the
         # storage, mis-typed output, heap corruption. Exposed by the Kokoro iSTFT
-        # source STFT (abs of _fft_r2c) feeding generator.noise_convs. Computed
-        # R33-pure from the stride-2 real/imag views.
-        re = x.real
-        im = x.imag
-        return sqrt_wrapper(add(mul(re, re), mul(im, im)))
+        # source STFT (abs of _fft_r2c) feeding generator.noise_convs. One kernel
+        # over the two parts: the sum of their squares alone overflows past 1.8e19.
+        re, im = x.real.contiguous(), x.imag.contiguous()
+        output, n = _nt.empty(tuple(re.shape), dtype=re._dtype, device=re.device), re.numel()
+        set_device(re)
+        abs_complex_kernel[_1d_grid(n)](re, im, output, n, **_ew_meta(n))
+        return output
     return _flat_unary(x, abs_forward_kernel)
 
 
@@ -558,12 +566,12 @@ def pow_wrapper(x, exponent) :
     # aten::pow has four forms - the base and/or exponent may be a scalar:
     #   tensor ** scalar  → fused kernel (fast path)
     #   scalar ** tensor  → e.g. 10000.0 ** (arange/dim), the sinusoidal/RoPE
-    #                       frequency base (Flex DiT) - a**b = exp(b·ln a)
-    #   tensor ** tensor  → exp(b·ln a)
+    #                       frequency base (Flex DiT)
+    #   tensor ** tensor  → both read element by element
     #   scalar ** scalar  → constant
     # A whole result is computed in the integers, whichever operand is the scalar.
     # All non-fast cases route through exp/mul/log (R33-pure, no torch).
-    import math
+    _core._refuse_complex("pow", x, exponent)
     x_is_t = isinstance(x, Tensor)
     e_is_t = isinstance(exponent, Tensor)
     if x_is_t and e_is_t:
@@ -586,42 +594,31 @@ def pow_wrapper(x, exponent) :
         x = x.to(_core._result_dtype(x, exponent)).contiguous()
         output = _nt.empty_like(x)
         set_device(x)
-        # A small integer exponent takes the exact multiplication route at
-        # compile time (kernels/ops/pow.py, INT_EXP); everything else the
-        # general exp/log route. Measured 2026-09-20 on CUDA: x**2 by exp/log is
-        # up to 15 ulps from the fp64 oracle, by multiplication within 1.
         _e = float(exponent)
         if _core._is_whole(x):
             if _e < 0:
                 raise RuntimeError(f"pow: a whole number to the negative power {exponent!r} is not a whole number; "
                                    "convert the tensor to a floating dtype first")
             return _whole_power(x, _nt._number_for(x._dtype, exponent))
-        # In fp64 the multiplications stop where ATen's do (1, 2, 3, -1, -2): past them the device library's `pow`
-        # is the more exact.
-        _whole = _e == int(_e) if math.isfinite(_e) else False
-        _exact = _e in (1, 2, 3, -1, -2) if x._dtype == DType.float64 else (_whole and 1 <= abs(_e) <= 8)
+        # Past these the kernel's own `pow` is the more exact; the square's inverse rounds twice, in fp64 as ATen's own.
+        _exact = _e in ((1, 2, 3, -1, -2) if x._dtype == DType.float64 else (1, 2, 3, -1))
         _int_exp = int(_e) if _exact else 0
         pow_forward_kernel[_1d_grid(x.numel())](
             x, output, x.numel(), _e,
             **_ew_meta(x.numel()), INT_EXP=_int_exp)
         return output
     if (not x_is_t) and e_is_t:
-        dtype = _core._result_dtype(x, exponent)
-        if dtype == DType.float64:
-            y = exponent.to(dtype).contiguous()
-            output = _nt.empty_like(y)
-            set_device(y)
-            pow_scalar_base_kernel[_1d_grid(y.numel())](y, output, y.numel(), float(x), **_ew_meta(y.numel()))
-            return output
-        # scalar ** tensor = exp(exponent · ln(scalar))
-        return exp(mul(exponent, math.log(float(x))))
+        y = exponent.to(_core._result_dtype(x, exponent)).contiguous()
+        output = _nt.empty_like(y)
+        set_device(y)
+        pow_scalar_base_kernel[_1d_grid(y.numel())](y, output, y.numel(), float(x), **_ew_meta(y.numel()))
+        return output
     if x_is_t and e_is_t:
-        if _core._result_dtype(x, exponent) == DType.float64:
-            x, y, output, n, walk, _sc = _core._prepare_binary(
-                *(t.expand(1) if t.ndim == 0 else t for t in (x, exponent)))
-            return _launch_elements(pow_elements_kernel, "pow", x, y, output, n, walk)
-        # tensor ** tensor = exp(exponent · ln(base))
-        return exp(mul(exponent, log_wrapper(x)))
+        both_0d = x.ndim == exponent.ndim == 0
+        x, y, output, n, walk, _sc = _core._prepare_binary(
+            *(t.expand(1) if t.ndim == 0 else t for t in (x, exponent)))
+        powers = _launch_elements(pow_elements_kernel, "pow", x, y, output, n, walk)
+        return powers.reshape(()) if both_0d else powers
     return float(x) ** float(exponent)
 
 
@@ -644,6 +641,7 @@ def clamp(x, min_val=None, max_val=None) :
     # DiT). The fused scalar kernel can't take a tensor bound, so route tensor
     # bounds through elementwise maximum/minimum (R33-pure); scalar bounds keep
     # the fused kernel. Mixed (one tensor, one scalar) handled per side.
+    _core._refuse_complex("clamp", x, min_val, max_val)
     if isinstance(min_val, Tensor) or isinstance(max_val, Tensor):
         _m_min = min_val if isinstance(min_val, Tensor) and not (min_val.ndim == 0 and min_val._device == "cpu" and x._device != "cpu") else None
         _m_max = max_val if isinstance(max_val, Tensor) and not (max_val.ndim == 0 and max_val._device == "cpu" and x._device != "cpu") else None
@@ -656,6 +654,8 @@ def clamp(x, min_val=None, max_val=None) :
             out = (minimum_wrapper(out, max_val) if isinstance(max_val, Tensor)
                    else clamp(out, min_val=None, max_val=max_val))
         return out
+    if _core._is_whole(x) and any(type(_core._number(x, bound)) is float for bound in (min_val, max_val) if bound is not None):
+        x = x.to(DType.float32)                              # a whole number held to a fraction: the answer is a float
     low, high = (_core._number(x, bound if bound is not None else 0) for bound in (min_val, max_val))
     return _flat_unary(x, clamp_forward_kernel, None, low, high, has_min=(min_val is not None), has_max=(max_val is not None))
 
@@ -686,6 +686,7 @@ def _rounded_divide(a, b, floor):
     integers (`int_div_kernel`), exact at every magnitude; a floating one is, toward zero, the true division (`div`)
     truncated, and, rounded down, the quotient the exact remainder leaves (`remainder.py`): the true division of a tiny
     negative by one has already lost the -1."""
+    _core._refuse_complex("a rounded division", a, b)
     dtype = _core._result_dtype(a, b)
     if kind(canonical_name(dtype)) in ("int", "uint"):
         return _int_elements(a, b, dtype, int_div_kernel, "int_floor_div" if floor else "int_div", FLOOR=floor)
@@ -702,7 +703,10 @@ def _rounded_divide(a, b, floor):
         if n:
             trunc_divide_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, inverse), **_ew_meta(n))
         return output
-    if not floor:
+    if not floor:                                            # a half's quotient rounded in its own type is whole too soon
+        if dtype in (DType.float16, DType.bfloat16):
+            a, b = (x.to(DType.float32) if isinstance(x, Tensor) else x for x in (a, b))
+            return trunc_wrapper(div(a, b)).to(dtype)
         return trunc_wrapper(div(a, b))
     if dtype == DType.bool_:
         a, b = (x.to(DType.float32) if isinstance(x, Tensor) else x for x in (a, b))
@@ -765,6 +769,33 @@ def trunc_wrapper(x):
 # BINARY ELEMENT-WISE WRAPPERS - use universal launch layer
 # ===========================================================================
 
+def _parts(x):
+    """The real and the imaginary part of an operand: two tensors, zeros for the second of a real one; of a Python
+    number, two numbers."""
+    if isinstance(x, Tensor):
+        return x.real, (x.imag if x.is_complex() else _nt.zeros_like(x))
+    return complex(x).real, complex(x).imag
+
+
+def _complex_div(a, b):
+    """a / b, one of the two complex: a * conj(b) / |b|^2, b first divided by its larger part so that no square
+    overflows or vanishes."""
+    ar, ai = _parts(a)
+    if not _core._is_complex(b):
+        return complex_wrapper(div(ar, b), div(ai, b))
+    br, bi = _parts(b)
+    if isinstance(b, Tensor):
+        size = maximum_wrapper(abs_wrapper(br), abs_wrapper(bi))
+        br, bi = div(br, size), div(bi, size)
+        square = add(mul(br, br), mul(bi, bi))
+    else:
+        size = max(abs(br), abs(bi)) or 1.0
+        br, bi = br / size, bi / size
+        square = br * br + bi * bi
+    return complex_wrapper(div(div(add(mul(ar, br), mul(ai, bi)), square), size),
+                           div(div(sub(mul(ai, br), mul(ar, bi)), square), size))
+
+
 def _complex_addsub(a, b, alpha: float, is_sub: bool):
     """Complex elementwise add/sub with correct broadcasting.
 
@@ -775,6 +806,10 @@ def _complex_addsub(a, b, alpha: float, is_sub: bool):
     Routing through view_as_real appends the [.,2] real/imag axis (broadcasts as
     2==2), keeping re aligned with re and im with im. R33-pure.
     """
+    if isinstance(a, complex) or isinstance(b, complex):
+        (ar, ai), (br, bi) = _parts(a), _parts(b)
+        fn = sub if is_sub else add
+        return complex_wrapper(fn(ar, br, alpha), fn(ai, bi, alpha))
     ac = isinstance(a, Tensor) and a.is_complex()
     bc = isinstance(b, Tensor) and b.is_complex()
     if ac and bc:
@@ -787,8 +822,9 @@ def _complex_addsub(a, b, alpha: float, is_sub: bool):
     vr = cplx.view_as_real().contiguous()
     re = vr.select(vr.ndim - 1, 0)
     im = vr.select(vr.ndim - 1, 1)
-    if is_sub and not ac:        # real - complex = (real-re) + i(-im)
-        re2 = sub(real, re, 1.0); im2 = mul(im, -1.0)
+    if not ac:                   # real +- alpha * complex
+        re2 = sub(real, re, alpha) if is_sub else add(real, re, alpha)
+        im2 = mul(im, -alpha if is_sub else alpha)
     elif is_sub:                 # complex - real
         re2 = sub(re, real, alpha); im2 = im
     else:                        # complex + real
@@ -797,7 +833,7 @@ def _complex_addsub(a, b, alpha: float, is_sub: bool):
 
 
 def add(a, b, alpha: float = 1.0) :
-    if (isinstance(a, Tensor) and a.is_complex()) or (isinstance(b, Tensor) and b.is_complex()):
+    if _core._is_complex(a, b):
         return _complex_addsub(a, b, alpha, is_sub=False)
     if isinstance(a, Tensor) and isinstance(b, Tensor) and a._dtype == b._dtype == DType.bool_:
         return logical_or_wrapper(a, b if alpha else _nt.zeros_like(b))    # true and true is true, not a byte of 2
@@ -1003,6 +1039,8 @@ def div(a, b, rounding_mode=None) :
         raise RuntimeError(
             f"ZERO FALLBACK: aten::div rounding_mode '{rounding_mode}' "
             "is not a known ATen mode (floor/trunc/None).")
+    if _core._is_complex(a, b):
+        return _complex_div(a, b)
     # A true division is floating math: integer or bool operands are read at the default float (`float_math_input`)
     result = _core._result_dtype(a, b)
     quotient = parse_dtype(float_math_input(canonical_name(result)))
@@ -1027,7 +1065,7 @@ def div(a, b, rounding_mode=None) :
 
 
 def sub(a, b, alpha: float = 1.0) :
-    if (isinstance(a, Tensor) and a.is_complex()) or (isinstance(b, Tensor) and b.is_complex()):
+    if _core._is_complex(a, b):
         return _complex_addsub(a, b, alpha, is_sub=True)
     a = _core._keep_first_operand(a, b)
     strided = _core._prepare_binary_strided(a, b)
@@ -1049,6 +1087,8 @@ def sub(a, b, alpha: float = 1.0) :
 
 def rsub(a, b, alpha=1) :
     """aten::rsub, reverse subtraction: b - alpha * a."""
+    if _core._is_complex(a, b):
+        return sub(b, a, alpha)
     if alpha != 1:
         a = mul(a, alpha)
     if isinstance(b, Tensor):
@@ -1128,6 +1168,8 @@ def lt(a, b) :
 
 
 def eq(a, b) :
+    if _core._is_complex(a, b):
+        return logical_and_wrapper(*(eq(p, q) for p, q in zip(_parts(a), _parts(b))))
     a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
         eq_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1136,6 +1178,8 @@ def eq(a, b) :
 
 
 def ne(a, b) :
+    if _core._is_complex(a, b):
+        return logical_or_wrapper(*(ne(p, q) for p, q in zip(_parts(a), _parts(b))))
     a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
         ne_scalar_kernel[_1d_grid(n)](a, output, n, _core._operand(a, b), **_ew_meta(n))
@@ -1190,13 +1234,10 @@ def isin_wrapper(elements, test_elements, *, invert: bool = False,
             raise TypeError(f"isin: {name} must be a Tensor, got {type(val).__name__}")
     if elements._device != test_elements._device or elements._device_idx != test_elements._device_idx:
         _core.refuse_apart("isin", elements=elements, test_elements=test_elements)
-    if elements._device == "cpu":
-        out_np = np.isin(elements.contiguous().numpy(), test_elements.contiguous().numpy(),
-                         assume_unique=bool(assume_unique), invert=bool(invert))
-        return Tensor.from_numpy(out_np.astype(np.bool_), device="cpu")
-    set_device(elements)
-    elements_np = _core._nbx_to_numpy(elements.contiguous())
-    test_np = _core._nbx_to_numpy(test_elements.contiguous())
+    if elements._device != "cpu":
+        set_device(elements)
+    elements_np, test_np = ((t.to(DType.float32) if t._dtype == DType.bfloat16 else t).contiguous().numpy()
+                            for t in (elements, test_elements))          # each in its own type: an int64 loses nothing
     out_np = np.isin(elements_np, test_np,
                      assume_unique=bool(assume_unique),
                      invert=bool(invert))
@@ -1525,6 +1566,8 @@ def log_sigmoid_wrapper(x) :
 
 
 def isfinite_wrapper(x) :
+    if x.is_complex():
+        return logical_and_wrapper(isfinite_wrapper(x.real), isfinite_wrapper(x.imag))
     x = x.contiguous()
     output = _nt.empty(x.shape, dtype=DType.bool_, device=x.device)
     set_device(x)
@@ -1533,6 +1576,8 @@ def isfinite_wrapper(x) :
 
 
 def isinf_wrapper(x) :
+    if x.is_complex():
+        return logical_or_wrapper(isinf_wrapper(x.real), isinf_wrapper(x.imag))
     x = x.contiguous()
     output = _nt.empty(x.shape, dtype=DType.bool_, device=x.device)
     set_device(x)
@@ -1541,6 +1586,8 @@ def isinf_wrapper(x) :
 
 
 def isnan_wrapper(x) :
+    if x.is_complex():
+        return logical_or_wrapper(isnan_wrapper(x.real), isnan_wrapper(x.imag))
     x = x.contiguous()
     output = _nt.empty(x.shape, dtype=DType.bool_, device=x.device)
     set_device(x)
@@ -1553,6 +1600,8 @@ def nan_to_num_wrapper(x, nan: float = 0.0,
                        neginf: float = -3.4028235e+38, inplace: bool = False) :
     """`inplace`: write over a contiguous `x` (an element-wise map: each element read once, then written) - the math
     attention's probabilities, whose copy was one more [B*H, Tq, Tk] buffer at its peak."""
+    if x.is_complex():
+        return nan_to_num_wrapper(x.view_as_real(), nan, posinf, neginf, inplace).view_as_complex()
     if not x.is_floating_point():
         return x if inplace else x.clone()          # a whole number is never nan nor infinite
     x = x.contiguous()
@@ -1576,11 +1625,32 @@ def threshold_wrapper(x, threshold: float, value: float) :
 # Addcdiv / Addcmul (3-tensor + scalar)
 # ---------------------------------------------------------------------------
 
+def _laid_out(t, shape):
+    """`t` spread to `shape`, contiguous."""
+    return (t if tuple(t.shape) == shape else t.expand(*shape)).contiguous()
+
+
+def _at_one_shape(*operands, floating=False):
+    """The operands of a kernel that reads each element by element, contiguous at their common shape and in their common
+    dtype (a 0-d one counts as it does in a binary operation); when `floating`, whole numbers and booleans are read at
+    the default float."""
+    names = [[canonical_name(t._dtype) for t in operands if (t.ndim == 0) == flat] for flat in (False, True)]
+    dtype = functools.reduce(binary_result, names[0] or names[1])
+    if names[0]:
+        dtype = functools.reduce(zero_dim_result, names[1], dtype)
+    dtype = parse_dtype(float_math_input(dtype) if floating else dtype)
+    shape = functools.reduce(lambda a, b: tuple(broadcast_shapes(a, b)), (tuple(t.shape) for t in operands))
+    return [_laid_out(t.to(dtype), shape) for t in operands]
+
+
 def addcdiv_wrapper(input, tensor1,
                     tensor2, value: float = 1.0) :
-    """result = input + value * (tensor1 / tensor2)"""
+    """result = input + value * (tensor1 / tensor2), the three read at their common shape and dtype; whole numbers are
+    divided in float32."""
     _core.refuse_apart("addcdiv", input=input, tensor1=tensor1, tensor2=tensor2)
-    input, tensor1, tensor2 = input.contiguous(), tensor1.contiguous(), tensor2.contiguous()
+    if _core._is_complex(input, tensor1, tensor2, value):
+        return add(input, mul(div(tensor1, tensor2), value))
+    input, tensor1, tensor2 = _at_one_shape(input, tensor1, tensor2, floating=True)
     output = _nt.empty_like(input)
     set_device(input)
     addcdiv_forward_kernel[_1d_grid(input.numel())](
@@ -1591,9 +1661,12 @@ def addcdiv_wrapper(input, tensor1,
 
 def addcmul_wrapper(input, tensor1,
                     tensor2, value: float = 1.0) :
-    """result = input + value * tensor1 * tensor2"""
+    """result = input + value * tensor1 * tensor2, the three read at their common shape and dtype; whole numbers are
+    computed in the integers, and in float32 when `value` is a fraction."""
     _core.refuse_apart("addcmul", input=input, tensor1=tensor1, tensor2=tensor2)
-    input, tensor1, tensor2 = input.contiguous(), tensor1.contiguous(), tensor2.contiguous()
+    if _core._is_complex(input, tensor1, tensor2, value):
+        return add(input, mul(mul(tensor1, tensor2), value))
+    input, tensor1, tensor2 = _at_one_shape(input, tensor1, tensor2, floating=value != value or value % 1 != 0)
     output = _nt.empty_like(input)
     set_device(input)
     addcmul_forward_kernel[_1d_grid(input.numel())](
@@ -1660,7 +1733,13 @@ def bitwise_not_wrapper(x) :
 # Logical ops (binary: AND/OR → bool, unary: NOT → bool)
 # ---------------------------------------------------------------------------
 
+def _truth(x):
+    """A complex operand as the boolean a logical operation reads: true where either part is not zero."""
+    return ne(x, 0) if isinstance(x, Tensor) and x.is_complex() else bool(x) if isinstance(x, complex) else x
+
+
 def logical_and_wrapper(a, b) :
+    a, b = _truth(a), _truth(b)
     # _prepare_comparison = the universal binary contract with a bool output
     # (dtype align, device align, BROADCAST). Same broadcast fix
     # as bitwise_and_wrapper - the former form silently ignored broadcasting.
@@ -1672,6 +1751,7 @@ def logical_and_wrapper(a, b) :
 
 
 def logical_or_wrapper(a, b) :
+    a, b = _truth(a), _truth(b)
     # Same universal binary contract as logical_and_wrapper (broadcast fix).
     a, b, output, n, walk, scalar = _core._prepare_comparison(a, b)
     if scalar:
@@ -1681,6 +1761,8 @@ def logical_or_wrapper(a, b) :
 
 
 def logical_not_wrapper(x) :
+    if x.is_complex():
+        return eq(x, 0)
     x = x.contiguous()
     output = _nt.empty(x.shape, dtype=DType.bool_, device=x.device)
     set_device(x)
@@ -1693,16 +1775,19 @@ def logical_not_wrapper(x) :
 # ---------------------------------------------------------------------------
 
 def lerp_wrapper(input, end, weight) :
-    """Linear interpolation: numerically stable two-branch formula."""
+    """Linear interpolation: numerically stable two-branch formula. The operands are read at their common shape and dtype,
+    whole numbers at the default float."""
     if isinstance(weight, Tensor) and weight.ndim == 0 and weight._device == "cpu" and input._device != "cpu":
         _core.refuse_apart("lerp", input=input, end=end)
         weight = float(weight.item())
     else:
         _core.refuse_apart("lerp", input=input, end=end, weight=weight if isinstance(weight, Tensor) else None)
-    input, end = input.contiguous(), end.contiguous()
+    if _core._is_complex(input, end, weight):
+        return add(input, mul(sub(end, input), weight))
+    input, end, *spread = _at_one_shape(input, end, *([weight] if isinstance(weight, Tensor) else []), floating=True)
     output = _nt.empty_like(input)
-    if isinstance(weight, Tensor):
-        weight = weight.contiguous()
+    if spread:
+        weight = spread[0]
         set_device(input)
         lerp_tensor_forward_kernel[_1d_grid(input.numel())](
             input, end, weight, output, input.numel(),
@@ -1993,6 +2078,7 @@ def sort_wrapper(x, dim: int = -1,
 
 
 def logical_xor_wrapper(a, b) :
+    a, b = _truth(a), _truth(b)
     # The universal binary contract (dtype align, device align,
     # BROADCAST) like logical_and / logical_or: the former form read a
     # broadcast operand flat past its end - 34 % of the bank's broadcast
@@ -2414,7 +2500,8 @@ def complex_wrapper(real, imag) :
     real = _core._ensure_cuda(real)
     imag = _core._ensure_cuda(imag)
     part = DType.float64 if DType.float64 in (real.nbx_dtype, imag.nbx_dtype) else DType.float32
-    real, imag = real.to(part), imag.to(part)
+    shape = tuple(broadcast_shapes(real.shape, imag.shape))
+    real, imag = (_laid_out(t.to(part), shape) for t in (real, imag))
     stacked = _nt.cat([real.unsqueeze(-1), imag.unsqueeze(-1)], dim=-1).contiguous()
     return stacked.view_as_complex()
 

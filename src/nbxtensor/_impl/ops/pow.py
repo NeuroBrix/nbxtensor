@@ -9,6 +9,8 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import real
+from nbxtensor._impl.ops.exp import _exp_pair
 
 
 @kernel_identity("pow.wide")
@@ -32,6 +34,78 @@ def _power_wide(x, exponent, INT_EXP: tl.constexpr):
     return y
 
 
+@kernel_identity("pow.normal")
+@triton.jit
+def _normal(bits):
+    """The fp32 magnitude `bits` (sign bit clear) as (the bits of a normal number, k): |x| = number * 2^k. A subnormal
+    is the whole number its mantissa holds, counted in units of 2^-149: a backend that flushes it still reads it."""
+    small = bits < 0x00800000
+    counted = bits.to(tl.float32).to(tl.int32, bitcast=True)
+    return tl.where(small, counted, bits), tl.where(small, -149, 0)
+
+
+@kernel_identity("pow.two_sum")
+@triton.jit
+def _two_sum(a, b):
+    """a + b as (the rounded sum, its rounding error), for |a| >= |b|."""
+    total = a + b
+    return total, b - (total - a)
+
+
+@kernel_identity("pow.two_product")
+@triton.jit
+def _two_product(ah, al, bh, bl):
+    """(ah + al) * (bh + bl) as (the rounded product, its error)."""
+    high = ah * bh
+    return high, tl.math.fma(ah, bh, -high) + (ah * bl + al * bh)
+
+
+@kernel_identity("pow.single")
+@triton.jit
+def _power(x, y):
+    """x ** y in fp32, within one unit in the last place, by 2^k * exp(y * ln|x|) with the logarithm carried in two
+    fp32 words: y multiplies the logarithm's error, and one word of it is wrong by up to y * ln|x| units. Every test is
+    made on the bits, which no backend flushes, and the special cases are IEEE 754's `pow`: 1 for y = 0 and for x = 1 even
+    against a NaN, a NaN for a finite negative x to a power that is not whole, the sign of an odd whole power kept."""
+    ONE: tl.constexpr = 0x3F800000
+    INF: tl.constexpr = 0x7F800000
+    x_bits = x.to(tl.int32, bitcast=True)
+    y_bits = y.to(tl.int32, bitcast=True)
+    ax, ay = x_bits & 0x7FFFFFFF, y_bits & 0x7FFFFFFF
+    # ln|x|: |x| = m * 2^k, m in [sqrt(1/2), sqrt(2)); q = (m - 1) / (m + 1); ln m = 2 q + q^3 (2/3 + ...)
+    held, k = _normal(ax)
+    turn = (held - 0x3F3504F3) >> 23
+    m = (held - (turn << 23)).to(tl.float32, bitcast=True)
+    k = (k + turn).to(tl.float32)
+    above, above_low = _two_sum(tl.where(m > 1.0, m, 1.0), tl.where(m > 1.0, 1.0, m))
+    qh = (m - 1.0) / above
+    ql = (tl.math.fma(-qh, above, m - 1.0) - qh * above_low) / above
+    sh, sl = _two_product(qh, ql, qh, ql)
+    t = tl.math.fma(tl.math.fma(0.24032036, sh, 0.28511268), sh, 0.400008) * sh
+    ch, cl = _two_sum(0.6666666269302368, t)
+    cl = cl + 3.69183861e-09
+    th, tl_ = _two_product(sh, sl, qh, ql)
+    th, tl_ = _two_product(th, tl_, ch, cl)
+    lh, ll = _two_sum(k * 0.693145751953125, 2.0 * qh)                  # exact: 13 bits of ln 2 are left for k
+    lh = tl.where(k == 0.0, 2.0 * qh, lh)
+    ll = tl.where(k == 0.0, 0.0, ll)
+    lh, more = _two_sum(lh, th)
+    ll = ll + more + (k * 1.428606765330187e-06 + 2.0 * ql + tl_)
+    # exp(y * ln|x|)
+    eh, el = _two_product(lh, ll, y, 0.0)
+    out = _exp_pair(eh, el)
+    # the cases no logarithm answers
+    grows = tl.where(y_bits < 0, ax < ONE, ax > ONE)
+    out = tl.where((ax == 0) | (ax == INF) | (ay == INF), tl.where(grows, float("inf"), 0.0), out)
+    whole = (tl.floor(y) == y) & ((ay >= ONE) | (ay == 0))
+    odd = whole & (tl.floor(y * 0.5) * 2.0 != y) & (ay < 0x4B800000)
+    out = tl.where(ax == ONE, 1.0, out)
+    out = (out.to(tl.int32, bitcast=True) | tl.where((x_bits < 0) & odd, -0x80000000, 0)).to(tl.float32, bitcast=True)
+    out = tl.where((x_bits < 0) & (ax != 0) & (ax != INF) & ~whole & (ay != INF), float("nan"), out)
+    out = tl.where((ax > INF) | (ay > INF), float("nan"), out)
+    return tl.where((ay == 0) | (x_bits == ONE), 1.0, out)
+
+
 @synthetic(flat("n_elements"))
 @tile_independent
 @kernel_identity("pow.forward")
@@ -51,124 +125,18 @@ def pow_forward_kernel(
     if x.dtype == tl.float64:
         out = _power_wide(x, tl.zeros_like(x) + exponent, INT_EXP)
     else:
-        x_fp32 = x.to(tl.float32)
-        # `tl.extra.CUDA.libdevice.pow` used to stand here. It is NVIDIA's device
-        # library, and asking any other backend to lower it fails at compile time -
-        # measured on triton-ext, Kokoro-82M dying at aten.pow::0 (1, 55, 2048) with
-        # "PassManager::run failed", and reproduced with a bare kernel containing no
-        # engine code (repro_pow_libdevice_cuda_namespace.py):
-        #     tl.extra.cuda.libdevice.pow   FAILED   PassManager::run failed
-        #     portable exp/log/sign         COMPILED max rel err 2.522e-07
-        # Triton 3.8.0 exposes no backend-neutral `pow`, so the semantics are built
-        # here rather than borrowed from one vendor.
-        #
-        # libm semantics, which is what the libdevice call was chosen for:
-        #   x > 0                     exp(e * ln x)
-        #   x < 0, e an integer       sign * exp(e * ln|x|), sign = -1 when e is odd
-        #   x < 0, e not an integer   NaN          (no real root)
-        #   x = +-0                   the THREE cases below, not one
-        #
-        # The zero lane read `0.0` for every exponent until 2026-09-19. That is
-        # wrong for two thirds of it, and the reference GPU host measured it on CUDA against an
-        # fp64 oracle: `0.0 ** 0.0` gave 0.0 where the oracle gives 1.0, and
-        # `0.0 ** -1.0` gave 0.0 where it gives inf. Mine, and the shape of the
-        # mistake is worth naming: replacing a vendor intrinsic means reimplementing
-        # its whole DOMAIN, and I reimplemented the interesting part and not the
-        # edges. C99 / IEEE-754 pow at zero:
-        #
-        #   pow(+-0, 0)                1              (even 0**0, and even nan**0)
-        #   pow(+-0, e) e > 0          +-0, negative only for -0 with e an odd int
-        #   pow(+-0, e) e < 0          +-inf, same sign rule
-        #
-        # The sign of the zero has to be read from the SIGN BIT, because `x < 0` is
-        # false for -0.0 and `x == 0` cannot tell the two apart. A bitcast to int32
-        # is negative exactly when the sign bit is set, which covers -0.0.
-        _ax = tl.abs(x_fp32)
-        _mag = tl.exp(exponent * tl.log(_ax))
-        _is_int = tl.floor(exponent) == exponent
-        _is_odd = _is_int & ((tl.floor(exponent * 0.5) * 2.0) != exponent)
-        _sign = tl.where(_is_odd, -1.0, 1.0)
-        _neg = tl.where(_is_int, _sign * _mag, float("nan"))
-
-        _signbit = x_fp32.to(tl.int32, bitcast=True) < 0      # true for -0.0 too
-        _zsign = tl.where(_signbit & _is_odd, -1.0, 1.0)
-        _zero = tl.where(exponent == 0.0, 1.0,
-                         tl.where(exponent > 0.0,
-                                  _zsign * 0.0,               # +-0
-                                  _zsign * float("inf")))     # +-inf
-        out = tl.where(x_fp32 > 0, _mag, tl.where(x_fp32 < 0, _neg, _zero))
-        # THE EXACT ROUTE FOR A SMALL INTEGER EXPONENT - the branch the comment
-        # below records as "available rather than taken". Taken on 2026-09-20,
-        # because the reference GPU host measured the general route on CUDA against the fp64
-        # oracle and it is not a rounding footnote: x**2 lands up to 15 ulps from
-        # the oracle where main's libdevice call sat within 2 (38 147 lanes, |x| a
-        # standard normal with zero lanes), x**0.5 at 5 vs 2, x**-1 at 7 vs 2. A
-        # square computed as exp(2 log|x|) is not a square. Repeated multiplication
-        # is correctly rounded at e=2 and within two roundings at e=3, needs no
-        # vendor library, and carries IEEE's own sign rules for free: (-0)**2 is
-        # +0, (-0)**3 is -0, 1/(+-0) is +-inf, so none of the select logic above is
-        # needed on this route. The wrapper sets INT_EXP when the exponent is an
-        # integer-valued scalar with 1 <= |e| <= 8; INT_EXP == 0 keeps the general
-        # route, which still owns e == 0, non-integers and large integers.
-        if INT_EXP != 0:
-            _n: tl.constexpr = INT_EXP if INT_EXP > 0 else -INT_EXP
-            _p = x_fp32
-            if _n >= 2:
-                _p = _p * x_fp32
-            if _n >= 3:
-                _p = _p * x_fp32
-            if _n >= 4:
-                _p = _p * x_fp32
-            if _n >= 5:
-                _p = _p * x_fp32
-            if _n >= 6:
-                _p = _p * x_fp32
-            if _n >= 7:
-                _p = _p * x_fp32
-            if _n >= 8:
-                _p = _p * x_fp32
-            if INT_EXP < 0:
-                _p = 1.0 / _p
-            out = _p
-        # ---------------------------------------------------------------------
-        # THE ACCURACY COST OF THIS ROUTE, AND WHAT IT IS AND IS NOT INHERENT TO.
-        #
-        # `exp(e * log|x|)` loses precision as |x| moves away from 1, because the
-        # error in `log|x|` is multiplied by `e` before `exp` amplifies it. the reference GPU host
-        # measured pow-to-the-third at 19x worse relative error than main's
-        # libdevice call on CUDA. Measured here against fp64, on the ranges a
-        # vocoder actually sees (probe_pow_error.py):
-        #
-        #   range                    e    this kernel   x*x(*x)     ratio
-        #   |x| in [0.5, 2]          2      2.56e-07   5.94e-08      4.3x
-        #   |x| in [0.5, 2]          3      3.95e-07   1.14e-07      3.4x
-        #   |x| in [1e-3, 1e3]       3      3.58e-06   1.15e-07       31x
-        #   |x| in [1e-6, 1e-3]      3      7.24e-06   1.13e-07       64x
-        #
-        # So the 19x is real and it is range-dependent: 3.4x on typical activations,
-        # 64x on small ones.
-        #
-        # WHAT IT COSTS ON THE MODELS THAT USE IT. `aten::pow` appears 194 times
-        # across the 16 cached containers, and only in the two vocoder TTS models:
-        #   exponent 2    182x   Kokoro-82M 49, chatterbox 133
-        #   exponent 3.0   12x   Kokoro-82M only
-        # Nothing else in the catalogue calls pow at all, and no site uses a
-        # non-integer exponent. Both models are judged by third-party ASR and both
-        # transcribe correctly; the error is ~1e-7 relative on their activation
-        # range, which is below fp32 round-off for the accumulations downstream of
-        # it. So the cost TODAY is not audible and not measurable at the artefact.
-        #
-        # BUT IT IS AVOIDABLE, and that is the part worth recording rather than
-        # accepting: the cost is inherent to `exp(e * log|x|)`, NOT to `pow`. Every
-        # exponent the catalogue uses is a small integer, and for those, repeated
-        # multiplication is 3-64x MORE accurate and no more expensive - one
-        # multiply for e=2 against a log, a multiply and an exp. A `POW_SMALL_INT`
-        # constexpr branch would take the exact route at compile time and leave this
-        # path for the general case.
-        #
-        # It is NOT done here, deliberately: it changes the numerics of two SHIPPED
-        # models, so it owes a fresh set of judged cells and a fresh CUDA column,
-        # and 0.5.4 has just been cut. Recorded as available rather than taken.
+        x = real(x)
+        if INT_EXP == 1:
+            out = x
+        elif INT_EXP == 2:                          # a square or a cube is a product: one rounding each, no logarithm
+            out = x * x
+        elif INT_EXP == 3:
+            out = x * x * x
+        elif INT_EXP == -1:
+            out = tl.math.div_rn(1.0, x)
+        else:
+            tl.static_assert(INT_EXP == 0, "pow.forward: this power has no product of its own")
+            out = _power(x, tl.zeros_like(x) + exponent)
     tl.store(output_ptr + offset, out, mask=mask)
 
 
@@ -182,12 +150,17 @@ def pow_scalar_base_kernel(
     base,
     BLOCK_SIZE: tl.constexpr,
 ):
-    """out = base ** x in fp64, `base` one number (a rotary table's 10000 ** (i / d))."""
+    """out = base ** x, `base` one number (a rotary table's 10000 ** (i / d))."""
     pid = tl.program_id(0).to(tl.int64)
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     mask = offset < n_elements
     x = tl.load(input_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, libdevice.pow(tl.zeros_like(x) + base, x), mask=mask)
+    if x.dtype == tl.float64:
+        out = libdevice.pow(tl.zeros_like(x) + base, x)
+    else:
+        x = real(x)
+        out = _power(tl.zeros_like(x) + base, x)
+    tl.store(output_ptr + offset, out, mask=mask)
 
 
 @tile_independent
@@ -198,13 +171,17 @@ def pow_elements_kernel(
     n_elements,
     BLOCK_SIZE: tl.constexpr,
 ):
-    """out = x ** y in fp64, element by element."""
+    """out = x ** y, element by element."""
     pid = tl.program_id(0).to(tl.int64)
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
     mask = offset < n_elements
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, libdevice.pow(x, y), mask=mask)
+    if x.dtype == tl.float64:
+        out = libdevice.pow(x, y)
+    else:
+        out = _power(real(x), real(y))
+    tl.store(output_ptr + offset, out, mask=mask)
 
 
 @kernel_identity("pow.of_integers")

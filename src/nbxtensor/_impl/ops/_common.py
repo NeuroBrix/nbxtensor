@@ -46,6 +46,18 @@ def highest(dtype: tl.dtype):
     return (1 << bits) - 1 if bits == 1 or dtype.is_int_unsigned() else (1 << (bits - 1)) - 1
 
 
+@kernel_identity("common.real")
+@triton.jit
+def real(x):
+    """The element `x` in the dtype it is computed in (`float_dtype`). A bfloat16 is the upper half of a float32 and is
+    widened by its bits: an Apple GPU reads a subnormal one as zero when it converts it."""
+    if x.dtype == tl.bfloat16:
+        out = (x.to(tl.int16, bitcast=True).to(tl.int32) << 16).to(tl.float32, bitcast=True)
+    else:
+        out = x.to(float_dtype(x.dtype))
+    return out
+
+
 @kernel_identity("common.sigmoid")
 @triton.jit
 def sigmoid(x):

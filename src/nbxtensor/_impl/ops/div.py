@@ -8,6 +8,19 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import real
+
+
+@kernel_identity("div.quotient")
+@triton.jit
+def _quotient(x, y):
+    """x / y correctly rounded, in fp64 for fp64 operands and in fp32 for every other dtype: the `/` of a fp32 is an
+    approximation, one unit off on a quotient as plain as 1 / 41."""
+    if (x.dtype == tl.float64) | (y.dtype == tl.float64):
+        out = x / y
+    else:
+        out = tl.math.div_rn(real(x), real(y))
+    return out
 
 
 @tile_independent
@@ -25,7 +38,7 @@ def div_forward_kernel(
 
     x = tl.load(x_ptr + offset, mask=mask)
     y = tl.load(y_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, x / y, mask=mask)
+    tl.store(output_ptr + offset, _quotient(x, y), mask=mask)
 
 @synthetic(flat("n_elements"))
 @tile_independent
@@ -43,7 +56,7 @@ def div_scalar_kernel(
     mask = offset < n_elements
 
     x = tl.load(x_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, x / scalar, mask=mask)
+    tl.store(output_ptr + offset, _quotient(x, scalar), mask=mask)
 
 
 @synthetic(flat("n_elements", s_ptr=1))
@@ -66,7 +79,7 @@ def div_scalar_dev_kernel(
     else:
         s = tl.load(s_ptr).to(tl.float64).to(tl.float32)
     x = tl.load(x_ptr + offset, mask=mask)
-    tl.store(output_ptr + offset, x / s, mask=mask)
+    tl.store(output_ptr + offset, _quotient(x, s), mask=mask)
 
 
 @tile_independent

@@ -18,6 +18,7 @@ from nbxtensor._impl.ops.ew_tile import tile_dependent, tile_independent  # noqa
 from nbxtensor._impl.ops.ew_tile import synthetic  # noqa: E402  the tile proof's synthetic recipe (ops/ew_synthetic.py)
 from nbxtensor._impl.ops.ew_synthetic import flat  # noqa: E402
 from nbxtensor._impl.kernel_identity import kernel_identity
+from nbxtensor._impl.ops._common import real
 
 
 @tile_independent
@@ -36,9 +37,9 @@ def lerp_tensor_forward_kernel(
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     mask = offset < n_elements
 
-    a = tl.load(input_ptr + offset, mask=mask)
-    b = tl.load(end_ptr + offset, mask=mask)
-    w = tl.load(weight_ptr + offset, mask=mask)
+    a = real(tl.load(input_ptr + offset, mask=mask))
+    b = real(tl.load(end_ptr + offset, mask=mask))
+    w = real(tl.load(weight_ptr + offset, mask=mask))
 
     result = tl.where(
         tl.abs(w) < 0.5,
@@ -64,8 +65,8 @@ def lerp_scalar_head_kernel(
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     mask = offset < n_elements
 
-    a = tl.load(input_ptr + offset, mask=mask)
-    b = tl.load(end_ptr + offset, mask=mask)
+    a = real(tl.load(input_ptr + offset, mask=mask))
+    b = real(tl.load(end_ptr + offset, mask=mask))
 
     result = a + weight * (b - a)
     tl.store(output_ptr + offset, result, mask=mask)
@@ -87,8 +88,8 @@ def lerp_scalar_tail_kernel(
     offset = pid.to(tl.int64) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)   # 64-bit from the program id: the product itself wraps past 2^31 elements (register 58)
     mask = offset < n_elements
 
-    a = tl.load(input_ptr + offset, mask=mask)
-    b = tl.load(end_ptr + offset, mask=mask)
+    a = real(tl.load(input_ptr + offset, mask=mask))
+    b = real(tl.load(end_ptr + offset, mask=mask))
 
     result = b - (b - a) * (1 - weight)
     tl.store(output_ptr + offset, result, mask=mask)
