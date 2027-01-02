@@ -158,12 +158,40 @@ def test_ranges_sums_and_scans():
     assert np.array_equal(red.cumsum_wrapper(_t(i), 0).numpy(), np.cumsum(i))
 
 
+def test_strided_tensor_pow_is_computed_in_fp64():
+    base = np.stack([POSITIVE[:64], POSITIVE[64:128]], -1)
+    exp_ = np.stack([_rng.uniform(-2.0, 2.0, 64), _rng.uniform(-2.0, 2.0, 64)], -1)
+    out = ew.pow_wrapper(_t(base)[:, 0], _t(exp_)[:, 0])
+    assert out.numpy().dtype == np.float64
+    ref = [M.power(M.mpf(float(a)), M.mpf(float(b))) for a, b in zip(base[:, 0], exp_[:, 0])]
+    err = _ulps(out.numpy(), ref)
+    print(f"[fp64] strided x ** y: {err:.3f} ulp")
+    assert err <= 2
+
+
 def test_a_complex128_product_is_computed_in_fp64():
     a, b = (_rng.normal(size=(3, 40, 6)) + 1j * _rng.normal(size=(3, 40, 6)) for _ in range(2))
     out = ew.mul(_t(a), _t(b[:, :1]))
     assert out.numpy().dtype == np.complex128
     assert np.abs(out.numpy() - a * b[:, :1]).max() < 1e-15 * 8
     assert np.array_equal(_t(a).to("complex64").numpy(), a.astype(np.complex64))
+
+
+def test_complex128_pow_is_computed_in_fp64():
+    a = _rng.uniform(0.3, 2.5, size=(4, 12)) + 1j * _rng.uniform(-2.0, 2.0, size=(4, 12))
+    b = _rng.uniform(-1.5, 2.0, size=(1, 12)) + 1j * _rng.uniform(-1.5, 1.5, size=(1, 12))
+    out = ew.pow_wrapper(_t(a), _t(b))
+    assert out.numpy().dtype == np.complex128
+    ref = np.power(a, b)
+    rel = np.abs(out.numpy() - ref) / np.maximum(1.0, np.abs(ref))
+    assert rel.max() < 1e-12
+    # 0**0 = 1+0j, 0**w = 0 for Re(w) > 0, nan+nanj for Re(w) <= 0
+    z0 = np.array([0 + 0j, 0 + 0j, 0 + 0j, 0 + 0j], np.complex128)
+    w0 = np.array([0 + 0j, 1.5 + 2j, -1 + 0j, 0 + 1j], np.complex128)
+    got0 = ew.pow_wrapper(_t(z0), _t(w0)).numpy()
+    assert got0[0] == 1.0 + 0.0j and got0[1] == 0.0 + 0.0j
+    assert np.isnan(got0[2].real) and np.isnan(got0[2].imag)
+    assert np.isnan(got0[3].real) and np.isnan(got0[3].imag)
 
 
 def _same_table(ours, ref, what):

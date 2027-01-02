@@ -60,7 +60,7 @@ def test_a_number_given_to_a_launch_over_fp64_elements_is_an_fp64_number(name, n
         assert _bound(name, narrow, **given)[number] == ("fp32", None)
 
 
-def _ptx(name, dtype, numbers):
+def _ptx(name, dtype, numbers, overrides=None):
     """The NVIDIA instructions of kernel `name` over `dtype`, from the compiler alone."""
     from triton.backends.compiler import GPUTarget
     from triton.backends.nvidia import compiler as nv
@@ -76,6 +76,8 @@ def _ptx(name, dtype, numbers):
                  for n, p in params.items() if "constexpr" in str(p.annotation)}
         if "act_func" in const:
             const["act_func"] = "gelu"
+        if overrides:
+            const.update(overrides)
         sig = {n: ("*i64" if re.search("shape|stride", n) else "*" + dtype) if re.search("_ptr$|_buf$|_strides$|^shape$|^X$|^Out$", n)
                and not re.search("^stride_", n) else (numbers if n in _NUMBERS else "i64") for n in params if n not in const}
         src = ASTSource(k, sig, const, {})
@@ -136,6 +138,20 @@ def test_the_instructions_of_an_element_wise_kernel_over_fp64_never_pass_through
 def test_an_fp32_number_would_be_seen():
     """The check above can fail: the number handed in fp32, as the launcher did, shows as a widening."""
     assert re.search(r"cvt\.f64\.f32", _ptx("div.scalar", "fp64", "fp32"))
+
+
+def test_binary_strided_pow_in_fp64_never_passes_through_fp32():
+    """`binary_strided.elements_strided_nd` with OP="pow" uses fp64 libdevice.pow, never the fp32 formula."""
+    code = _ptx("binary_strided.elements_strided_nd", "fp64", "fp64", overrides={"OP": "pow"})
+    assert ".f64" in code
+    assert not re.search(r"cvt\.\w+\.f32\.f64|cvt\.f64\.f32", code)
+
+
+def test_maximum_of_floats_is_registered_in_fp64_computes():
+    """`maximum.of_floats` stays registered in `fp64.COMPUTES` (cardless guard)."""
+    assert "maximum.of_floats" in fp64.COMPUTES
+    assert "maximum.of_floats" in kernel_identity.REGISTRY
+    assert "maximum.of_floats" not in fp64.REFUSES
 
 
 def _source(k):

@@ -291,13 +291,15 @@ def _refuse_no_output(x, weight, sizes):
                                f"{tuple(weight.shape)} -> {tuple(sizes)}")
 
 
-def _conv_of_none(x, weight, bias, shape, dtype):
+def _conv_of_none(x, weight, bias, shape, dtype, out=None):
     """The result of a convolution that launches no kernel, None for one that does: no value to write, or the sum of no
     term, 0, in each, plus the channel's bias."""
     if 0 in shape:
-        return _nt.empty(shape, device=x.device, dtype=dtype)
+        return out if out is not None else _nt.empty(shape, device=x.device, dtype=dtype)
     if 0 not in x.shape and 0 not in weight.shape:
         return None
+    if out is not None:
+        return out.zero_() if bias is None else out.copy_(bias.reshape(1, -1, *(1,) * (len(shape) - 2)))
     out = _nt.zeros(shape, device=x.device, dtype=dtype)
     return out if bias is None else out.copy_(bias.reshape(1, -1, *(1,) * (len(shape) - 2)))
 
@@ -608,8 +610,9 @@ def _conv3d_via_conv2d(x, weight, bias, stride, padding, dilation, groups, contr
             xs = x[:, :, start:start + T_out]                  # [B,Cin,T_out,H,W]
         else:
             import numpy as np
+            set_device(x)
             idx = Tensor.from_numpy(
-                (start + st * np.arange(T_out)).astype(np.int64))
+                (start + st * np.arange(T_out)).astype(np.int64), device=x.device)
             xs = _idx.index_select_wrapper(x, 2, idx)
         x2 = xs.permute(0, 2, 1, 3, 4).contiguous().reshape(B * T_out, Cin, H, W)
         # .contiguous() before reshape: weight[:, :, kti:kti+1] is a non-contiguous
@@ -644,7 +647,9 @@ def conv3d_chunked_wrapper(x, weight, bias=None, stride=1, padding=0, dilation=1
                            transposed=False, output_padding=0, groups=1, *args, contract_half: bool = False, **kwargs):
     """A 3-D convolution Prism planned to chunk (op-level tiling, `conv3d_chunks`): the chunked
     path, the chunk sized from the folded bytes per output frame (`tiling_sizes.chunk_frames`), at the store the
-    caller decided (`contract_half`, False: conservative)."""
+    caller decided (`contract_half`, False: conservative). `transposed=True` is refused with `ValueError`."""
+    if transposed:
+        raise ValueError("conv3d_chunked: transposed=True is not supported; chunked 3-D convolution runs forward convolutions only")
     def _triple(v):
         return (v[0], v[1], v[2]) if isinstance(v, (list, tuple)) else (v, v, v)
     st, sh, sw = _triple(stride)
@@ -702,8 +707,9 @@ def _conv3d_via_conv2d_chunked(x, weight, bias, st, sh, sw, pt, ph, pw,
                 xs = x[:, :, start:start + n]              # [B,Cin,n,H,W] view
             else:
                 import numpy as np
+                set_device(x)
                 idx = Tensor.from_numpy(
-                    (start + st * np.arange(n)).astype(np.int64))
+                    (start + st * np.arange(n)).astype(np.int64), device=x.device)
                 xs = _idx.index_select_wrapper(x, 2, idx)
             x2 = xs.permute(0, 2, 1, 3, 4).contiguous().reshape(
                 B * n, Cin, H, W)
@@ -910,10 +916,14 @@ def conv2d_wrapper(
     # Falls back to x.dtype when no TritonSequence is active.
     out_dtype = _conv_out_dtype(x.nbx_dtype, contract_half)
 
+    if out is not None and (tuple(out.shape) != (N, out_c, out_h, out_w) or bias is not None
+                            or out._dtype != out_dtype):
+        raise RuntimeError(f"conv2d out=: a {tuple(out.shape)} {out._dtype} view for a ({N}, {out_c}, {out_h}, "
+                           f"{out_w}) {out_dtype} result{' with a bias' if bias is not None else ''} - refused")
     # P-SANA-4KPX-RUNTIME Step 1 - kernel-level spatial band-streaming.
     # When the output tensor would exceed the per-launch threshold (default
     # 4 GiB), it runs tile by tile (`tiling_sizes.conv2d_tiles`).
-    nothing = _conv_of_none(x, weight, bias, (N, out_c, out_h, out_w), out_dtype) if out is None else None
+    nothing = _conv_of_none(x, weight, bias, (N, out_c, out_h, out_w), out_dtype, out=out)
     if nothing is not None:
         return nothing
     out_dtype_bytes = dtype_size(out_dtype)

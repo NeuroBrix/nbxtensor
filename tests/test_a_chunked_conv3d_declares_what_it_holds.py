@@ -136,3 +136,68 @@ def test_the_allocator_s_peak_is_the_declared_one_and_the_result_is_the_whole_pa
     width = nbxtensor.DType[dtype]
     derived = LK.conv_launches(x.shape, w.shape, stride, padding, 1, False, groups, width, width, width, 1 << 30, chunked=True)
     assert {k[1][0] for k in derived} == set(folds)                 # the batch every key names is one the run folded
+
+
+def test_conv3d_chunked_refuses_transposed():
+    with pytest.raises(ValueError, match="transposed=True"):
+        F.conv3d_chunked(None, None, transposed=True)
+
+
+def test_pixel_shuffle_broadcast_proxy_validates_factor_and_channels():
+    from nbxtensor._impl.ops.fused_upsample_conv import BroadcastClonePyroxy
+    from nbxtensor._impl.ops.shape_wrappers import pixel_shuffle_wrapper
+
+    class _FakeView:
+        ndim = 5
+        shape = (1, 3, 2, 4, 4)
+
+    proxy = BroadcastClonePyroxy(bcast_view=_FakeView(), bcast_dim=2, bcast_factor=2, post_clone_shape=(1, 3, 2, 4, 4), post_view_shape=(1, 6, 4, 4))
+    for bad in (0, -2, True, 1.5):
+        with pytest.raises(ValueError, match="factor"):
+            pixel_shuffle_wrapper(proxy, bad)
+    with pytest.raises(ValueError, match="does not divide"):
+        pixel_shuffle_wrapper(proxy, 2)
+
+
+@pytest.mark.skipif(not _gpu(), reason="no device")
+def test_conv2d_out_handles_empty_operands():
+    # 0-batch output: out is returned untouched without launching a kernel
+    x0 = nbxtensor.empty((0, 2, 5, 5), device=0, dtype="float32")
+    w = nbxtensor.ones((3, 2, 3, 3), device=0, dtype="float32")
+    out0 = nbxtensor.empty((0, 3, 3, 3), device=0, dtype="float32")
+    got0 = conv_wrappers.conv2d_wrapper(x0, w, out=out0)
+    assert got0 is out0 and tuple(got0.shape) == (0, 3, 3, 3)
+
+    # 0-input-channel: out is zeroed (sum of 0 terms)
+    xc0 = nbxtensor.empty((2, 0, 5, 5), device=0, dtype="float32")
+    wc0 = nbxtensor.empty((3, 0, 3, 3), device=0, dtype="float32")
+    out_z = nbxtensor.full((2, 3, 3, 3), 7.0, device=0, dtype="float32")
+    got_z = conv_wrappers.conv2d_wrapper(xc0, wc0, out=out_z)
+    assert got_z is out_z and np.array_equal(got_z.numpy(), np.zeros((2, 3, 3, 3), dtype=np.float32))
+
+    # Wrong out shape or bias with out= is refused even on empty operands
+    wrong_out = nbxtensor.empty((2, 4, 3, 3), device=0, dtype="float32")
+    with pytest.raises(RuntimeError, match="conv2d out="):
+        conv_wrappers.conv2d_wrapper(xc0, wc0, out=wrong_out)
+
+
+@pytest.mark.skipif(not _gpu(), reason="no device")
+@pytest.mark.parametrize("shape,wshape,stride,padding,dilation,groups,bias", [
+    ((1, 2, 3, 3, 3), (3, 2, 2, 2, 2), (1, 1, 1), (0, 0, 0), (1, 1, 1), 1, True),
+    ((1, 2, 3, 3, 3), (3, 2, 1, 1, 1), (1, 1, 1), (0, 0, 0), (1, 1, 1), 1, False),
+    ((1, 2, 3, 3, 3), (2, 2, 2, 3, 2), (2, 1, 2), (1, 1, 1), (2, 1, 1), 1, True),
+    ((1, 4, 2, 2, 3), (4, 2, 2, 2, 2), (1, 1, 1), (1, 1, 1), (1, 1, 1), 2, True),
+    ((1, 4, 2, 2, 3), (4, 1, 2, 3, 2), (1, 1, 1), (1, 1, 1), (1, 1, 1), 4, True),
+    ((2, 3, 5, 4, 4), (6, 3, 3, 3, 3), (1, 1, 1), (1, 1, 1), (1, 1, 1), 1, True),
+    ((2, 4, 7, 5, 3), (4, 1, 3, 2, 2), (2, 1, 1), (1, 0, 1), (1, 1, 1), 4, False),
+])
+def test_conv3d_chunked_small_float16_multi_shapes(monkeypatch, shape, wshape, stride, padding, dilation, groups, bias):
+    _chunks_of(monkeypatch, 1)  # force 1-frame chunks so multiple chunks + strided scatter always execute
+    rng = np.random.default_rng(4333)
+    x = nbxtensor.Tensor.from_numpy(rng.standard_normal(shape).astype(np.float16), device=0)
+    w = nbxtensor.Tensor.from_numpy((rng.standard_normal(wshape) / 8.0).astype(np.float16), device=0)
+    b = nbxtensor.Tensor.from_numpy(rng.standard_normal(wshape[0]).astype(np.float16), device=0) if bias else None
+    whole = F.conv3d(x, w, b, stride=stride, padding=padding, dilation=dilation, groups=groups, contract_half=True)
+    chunked = F.conv3d_chunked(x, w, b, stride=stride, padding=padding, dilation=dilation, groups=groups, contract_half=True)
+    assert tuple(chunked.shape) == tuple(whole.shape)
+    assert np.allclose(chunked.float().numpy(), whole.float().numpy(), rtol=1e-2, atol=1e-2)

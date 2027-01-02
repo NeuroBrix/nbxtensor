@@ -571,10 +571,9 @@ def pixel_shuffle_wrapper(x, upscale_factor: int) :
     """
     from nbxtensor._impl.ops.fused_upsample_conv import BroadcastClonePyroxy
 
-    if isinstance(x, BroadcastClonePyroxy):
-        return _pixel_shuffle_broadcast_aware(x, upscale_factor)
-
     r = _pixel_factor("pixel_shuffle", upscale_factor)
+    if isinstance(x, BroadcastClonePyroxy):
+        return _pixel_shuffle_broadcast_aware(x, r)
     lead, N, C_in, H, W = _pixel_sizes("pixel_shuffle", x)
     if C_in % (r * r):
         raise ValueError(f"pixel_shuffle: {C_in} channels in a tensor of shape {tuple(x.shape)}; the factor {r} spreads "
@@ -629,9 +628,9 @@ def _pixel_shuffle_broadcast_aware(proxy, upscale_factor: int):
             f"bcast factor {bcast} from static DAG analysis")
     C_in_view = C_pre * bcast
     if C_in_view % (r * r) != 0:
-        raise AssertionError(
-            f"_pixel_shuffle_broadcast_aware: post-view channels {C_in_view} "
-            f"not divisible by r*r={r*r}")
+        raise ValueError(
+            f"pixel_shuffle: {C_in_view} channels in a broadcast view of shape {tuple(view.shape)}; "
+            f"the factor {r} spreads them by {r * r}, which does not divide them")
     C_out = C_in_view // (r * r)
     OH, OW = H * r, W * r
 

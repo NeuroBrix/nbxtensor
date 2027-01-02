@@ -126,7 +126,7 @@ def ne(input, other, *, out=None)
 def neg(input, *, out=None)
     # -input, element-wise (op `neg`). A complex tensor is negated part by part.
 def pow(input, exponent, *, out=None)
-    # input ** exponent (op `pow`). Whole numbers to a whole power are computed in integers, and to a negative number a RuntimeError. A number given as `exponent` is read in the tensor's dtype, float32 for a half. A complex operand is a TypeError.
+    # input ** exponent (op `pow`). Whole numbers to a whole power are computed in integers, and to a negative number a RuntimeError. A number given as `exponent` is read in the tensor's dtype, float32 for a half. Complex operands (`complex64`, and `complex128` where float64 is carried) compute z ** w = exp(w * ln(z)) with 0 ** 0 = 1 + 0j and 0 ** w = 0 + 0j for Re(w) > 0.
 def real(input)
     # The real parts of a complex tensor; a real tensor as it is (op `real`).
 def reciprocal(input, *, out=None)
@@ -353,12 +353,14 @@ def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, 
     # ValueError, an output axis of no entry raises `errors.ExtentImpossible`.
 def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A 2-D convolution over [N, C, H, W] (op `conv2d`).
+    # Channels and groups are checked before any empty short-circuit (`in_channels % groups == 0`, `out_channels % groups == 0`, mismatch raises ValueError); a non-positive spatial output raises `errors.ExtentImpossible`; a zero batch, channel or input extent gives an empty tensor or zeros plus `bias`.
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
     # A batch or a channel count of 0 gives the empty result or the bias alone; channels that disagree with `weight` raise
     # ValueError, an output axis of no entry raises `errors.ExtentImpossible`.
 def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`).
+    # Channels and groups are checked before any empty short-circuit (`in_channels % groups == 0`, `out_channels % groups == 0`, mismatch raises ValueError); a non-positive spatial output raises `errors.ExtentImpossible`; a zero batch, channel or input extent gives an empty tensor or zeros plus `bias`.
 def dot(input, tensor, *, out=None)
     # The dot product of two 1-D tensors (op `dot`).
 def matmul(input, other, *, contract_half: bool=False, out=None)
@@ -625,13 +627,16 @@ def conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, 
     # A 1-D convolution over [N, C, L] (op `conv1d`).
 def conv2d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A 2-D convolution over [N, C, H, W] (op `conv2d`).
+    # Channels and groups are checked before any empty short-circuit (`in_channels % groups == 0`, `out_channels % groups == 0`, mismatch raises ValueError); a non-positive spatial output raises `errors.ExtentImpossible`; a zero batch, channel or input extent gives an empty tensor or zeros plus `bias`.
 def conv3d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1, *, contract_half: bool=False)
     # A three-dimensional convolution of `input` (N, C, D, H, W) by `weight` (O, C/groups, kD, kH, kW) (op `convolution`, its five-dimensional route).
     # The window is summed frame by frame: a half-precision result rounds each frame's sum, then the bias, at its own type.
+    # Channels and groups are checked before any empty short-circuit (mismatch raises ValueError); a non-positive spatial output raises `errors.ExtentImpossible`; a zero batch, channel or input extent gives an empty tensor or zeros plus `bias`.
 def conv_transpose1d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 1-D transposed convolution over [N, C, L] (op `conv_transpose1d`).
 def conv_transpose2d(input, weight, bias=None, stride=1, padding=0, output_padding=0, groups=1, dilation=1, *, contract_half: bool=False)
     # A 2-D transposed convolution over [N, C, H, W] (op `conv_transpose2d`).
+    # Channels and groups are checked before any empty short-circuit (`in_channels % groups == 0`, `out_channels % groups == 0`, mismatch raises ValueError); a non-positive spatial output raises `errors.ExtentImpossible`; a zero batch, channel or input extent gives an empty tensor or zeros plus `bias`.
 def dropout(input, p=0.5, training=True, inplace=False)
     # Each entry zeroed with probability `p` and the rest scaled by 1 / (1 - p) when `training`; `input` itself otherwise (op `dropout`). `p` outside [0, 1] is a ValueError.
 def elu(input, alpha=1.0, inplace=False)
@@ -761,7 +766,7 @@ F.mse_loss(a, b)
 F.mse_loss(a, b, reduction='none')
 F.nll_loss(F.log_softmax(a, dim=1), t)
 F.nll_loss(F.log_softmax(a, dim=1), t, reduction='sum')
-def conv3d_chunked(*args, **kwargs)   # Run chunked 3D convolution (no op: chunked conv3d wrapper); summed frame by frame, as conv3d
+def conv3d_chunked(*args, **kwargs)   # Run chunked 3D convolution (no op: chunked conv3d wrapper); summed frame by frame, as conv3d; transposed=True raises ValueError; same channel/empty contract as conv3d
 ```
 
 ### The namespaces: `nbxtensor.memory`, `dtype`, `random`, `io`, `quant`, `interop`

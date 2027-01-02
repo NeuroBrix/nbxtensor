@@ -781,9 +781,9 @@ def _unique_rows(shape, dtype, dim):
 
 def _sort(regime, dtype):
     cases = {
-        "petit": [((7,), -1, False), ((3, 5), 1, True), ((3, 5), 0, False)],
-        "moyen": [((32, 41), -1, False), ((32, 41), -1, True), ((41, 32), 0, False)],
-        "grand": [((4_096, 257), -1, False), ((257, 4_096), 0, False)],
+        "petit": [((7,), -1, False), ((3, 5), 1, True), ((3, 5), 0, False), ((3, 5), 0, True)],
+        "moyen": [((32, 41), -1, False), ((32, 41), -1, True), ((41, 32), 0, False), ((41, 32), 0, True)],
+        "grand": [((4_096, 257), -1, False), ((257, 4_096), 0, False), ((257, 4_096), 0, True)],
         "vide": [((0,), -1, False), ((2, 0, 4), 1, False)],
     }[regime]
 
@@ -845,6 +845,8 @@ def _quantile(regime, dtype):
                for s, q, d, kd in cases]
     if regime == "petit":
         samples.append(DoorSample((_vals((7,), dtype), 1.5), expected_error=ValueError))
+        for bad_dt in ("float16", "bfloat16", "int32"):
+            samples.append(DoorSample((_vals((7,), bad_dt), 0.5), expected_error=TypeError))
     return samples
 
 
@@ -875,7 +877,7 @@ def _histc(regime, dtype):
     cases = {
         "petit": [((16,), 4, -2.0, 2.0), ((3, 5), 4, 0.0, 0.0)],
         "moyen": [((4_096,), 16, -4.0, 4.0)],
-        "grand": [((1_048_576,), 1024 if dtype == "float16" else 32, -4.0, 4.0)],
+        "grand": [((1_048_576,), 8192 if dtype == "bfloat16" else (1024 if dtype == "float16" else 32), -4.0, 4.0)],
         "vide": [((0,), 4, -1.0, 1.0)],
     }[regime]
 
@@ -1122,9 +1124,9 @@ def _flip(regime, dtype):
 
 def _movedim(regime, dtype):
     cases = {
-        "petit": [((2, 3, 4), 0, 2), ((2, 3, 4), (0, 2), (2, 0))],
-        "moyen": [((4, 17, 19), 2, 0), ((4, 17, 19), (0, 2), (2, 0))],
-        "grand": [((64, 128, 129), 0, -1), ((64, 128, 129), (0, 2), (2, 0))],
+        "petit": [((2, 3, 4), 0, 2), ((2, 3, 4), (0, 2), (2, 0)), ((2, 3, 4), (0, 1), (2, 0))],
+        "moyen": [((4, 17, 19), 2, 0), ((4, 17, 19), (0, 2), (2, 0)), ((4, 17, 19), (0, 1), (2, 0))],
+        "grand": [((64, 128, 129), 0, -1), ((64, 128, 129), (0, 2), (2, 0)), ((64, 128, 129), (0, 1), (2, 0))],
         "vide": [((2, 0, 4), 0, 2)],
     }[regime]
     ref = lambda x, src, dst: np.moveaxis(_raw(x), src, dst).astype(_ref_dtype(dtype))
@@ -1564,13 +1566,20 @@ def _scatter_reduce(regime, dtype):
         idx_hi = max(1, s[d] - 1) if (regime == "petit" and not inc and s[d] > 1) else s[d]
         idx = values(si, "int64", 0, idx_hi)
         if dtype == "uint8":
-            lo, hi = (1, 2) if red == "prod" else (0, 5)
+            lo, hi = (1, 3) if red == "prod" else (0, 5)
         elif dtype in ("int32", "int64"):
             lo, hi = (-2, 3) if red == "prod" else (-5, 5)
         else:
             lo, hi = (0.5, 1.5) if red == "prod" else (-2.0, 2.0)
         samples.append(DoorSample((_vals(s, dtype, lo, hi), d, idx, _vals(si, dtype, lo, hi, start=37), red),
                                   {"include_self": inc}, _ref, rtol=rtol, atol=atol))
+    if regime == "moyen" and dtype in ("float16", "bfloat16"):
+        # Many repeated indices hitting one slot (256 * ~500 > 65504): kills a half-precision accumulator while fp32 stays exact.
+        rep_idx = np.zeros((4, 256), dtype=np.int64)
+        rep_x = _vals((4, 4), dtype, 1.0, 2.0)
+        rep_src = _vals((4, 256), dtype, 400.0, 600.0, start=91)
+        samples.append(DoorSample((rep_x, 1, rep_idx, rep_src, "mean"),
+                                  {"include_self": False}, _ref, rtol=rtol, atol=atol))
     return samples
 
 
@@ -1785,7 +1794,7 @@ TABLE = (
                     aliases=(("nbxtensor.functional", "quantile"),)),
     DoorInfo.tensor("nbxtensor", "bincount", dtypes=("int32", "int64"), sample_builder=_bincount,
                     aliases=(("nbxtensor.functional", "bincount"),)),
-    DoorInfo.tensor("nbxtensor", "histc", dtypes=_FLOATS_F16_F32, sample_builder=_histc,
+    DoorInfo.tensor("nbxtensor", "histc", dtypes=_FLOATS, sample_builder=_histc,
                     aliases=(("nbxtensor.functional", "histc"),)),
     DoorInfo.tensor("nbxtensor", "nonzero", dtypes=("bool", "int32", "float32", "float16"), sample_builder=_nonzero,
                     aliases=(("nbxtensor.functional", "nonzero"),)),

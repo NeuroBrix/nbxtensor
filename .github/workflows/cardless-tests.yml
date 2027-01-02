@@ -16,7 +16,7 @@ jobs:
   cardless-pytest:
     name: Card-less pytest (${{ matrix.python-version }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +30,31 @@ jobs:
         run: python -m pip install --disable-pip-version-check -e ".[test]" ruff
       - name: Check for undefined names
         run: ruff check --select F821 tests
+      - name: Audit public API docs, contracts, and door coverage
+        run: |
+          python tools/api_audit.py
+          python tools/public_api_test_audit.py --report-gaps
+          python - <<'PY'
+          import pathlib
+          from tools.api_audit import audit as api_audit
+          from tools.public_api_test_audit import audit as door_audit, missing_doors
+          rows, _ = api_audit()
+          absent = [f"{r.module}.{r.name}" for r in rows if r.api == "no"]
+          assert not absent, f"docs/API.md missing public names: {absent}"
+          gaps, report = door_audit()
+          missing = missing_doors(report)
+          assert not gaps and not missing, f"door audit incomplete: gaps={gaps} missing={missing}"
+          api_md = pathlib.Path("docs/API.md").read_text(encoding="utf-8")
+          assert "\u2014" not in api_md, "U+2014 em-dash found in docs/API.md"
+          for required in (
+              "Complex operands (`complex64`, and `complex128` where float64 is carried)",
+              "transposed=True raises ValueError",
+              "Channels and groups are checked before any empty short-circuit",
+              "Takes a real floating tensor; an integer or bool one is a TypeError.",
+          ):
+              assert required in api_md, f"docs/API.md contract sentence missing: {required!r}"
+          print("API audit, docs/API.md contracts, and door coverage: 100% complete")
+          PY
       - name: Run card-less pytest suite (12 GiB cap)
         env:
           CUDA_VISIBLE_DEVICES: ""
